@@ -91,5 +91,9 @@ tasks.register<Zip>("windowsPortable") {
 }
 
 tasks.test {
+    // Classes are independent; each fork gets its own JVM and Skiko cache.
+    maxParallelForks = (Runtime.getRuntime().availableProcessors() / 4).coerceIn(1, 4)
+    maxHeapSize = "768m"
+    inputs.property("nativeSmoke", providers.environmentVariable("THYSTTV_NATIVE_SMOKE").orElse("0"))
     systemProperty("skiko.data.path", layout.buildDirectory.dir("test-skiko").get().asFile.absolutePath)
 }

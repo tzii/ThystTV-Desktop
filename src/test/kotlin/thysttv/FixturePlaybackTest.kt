@@ -10,6 +10,7 @@ import org.openani.mediamp.MediaStatus
 import org.openani.mediamp.mpv.MPVHandle
 import org.openani.mediamp.mpv.MpvMediampPlayer
 import org.openani.mediamp.playUri
+import org.junit.Assume.assumeTrue
 import kotlin.test.Test
 import kotlin.test.assertEquals
 import kotlin.test.assertTrue
@@ -17,7 +18,8 @@ import kotlin.test.assertTrue
 /** Real native transport without a render surface. This does not validate the Windows GPU path. */
 class FixturePlaybackTest {
     @Test fun optionalNativeTransportOnBuildHost() {
-        if (System.getenv("THYSTTV_NATIVE_SMOKE") != "1") return
+        // Report an actual skip: an early return would show up as a passing decode test.
+        assumeTrue("Set THYSTTV_NATIVE_SMOKE=1 to decode natively", System.getenv("THYSTTV_NATIVE_SMOKE") == "1")
         Fixture.open().use { fixture ->
             runBlocking {
                 withContext(Dispatchers.Main) {
