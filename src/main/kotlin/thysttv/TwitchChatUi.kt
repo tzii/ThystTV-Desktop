@@ -108,7 +108,12 @@ internal fun TwitchChatContent(
         }
     }
     val scope = rememberCoroutineScope()
-    val awayFromBottom by remember { derivedStateOf { list.canScrollBackward } }
+    // The list keeps its place by message, so without this a new message would leave it one line behind.
+    var following by remember { mutableStateOf(true) }
+    LaunchedEffect(list) {
+        snapshotFlow { list.isScrollInProgress to list.canScrollBackward }.collect { (moving, away) -> if (moving) following = !away }
+    }
+    SideEffect { if (following && !list.isScrollInProgress) list.requestScrollToItem(0) }
     val shape = RoundedCornerShape(14.dp)
     val panelModifier = if (compact) modifier else modifier.clip(shape).background(Color(0xFF1B1D29))
     Column(panelModifier.fillMaxSize().padding(if (compact) 4.dp else 12.dp)) {
@@ -146,9 +151,9 @@ internal fun TwitchChatContent(
                     ChatLineText(row, settings, compact, assets, ticker)
                 }
             }
-            if (awayFromBottom && state.lines.isNotEmpty()) {
+            if (!following && state.lines.isNotEmpty()) {
                 Box(Modifier.align(Alignment.BottomCenter).padding(bottom = 5.dp)) {
-                    ChatAction("Jump to latest") { scope.launch { list.scrollToItem(0) } }
+                    ChatAction("Jump to latest") { following = true }
                 }
             }
         }
@@ -190,7 +195,7 @@ internal fun TwitchChatComposer(
                             else "Chat messages must fit on one line."
                     }
                 },
-                modifier = Modifier.weight(1f),
+                modifier = Modifier.weight(1f).keepTyping(),
                 singleLine = true,
                 readOnly = sending,
                 placeholder = { Text("Message", color = chatQuiet, fontSize = 13.sp) },

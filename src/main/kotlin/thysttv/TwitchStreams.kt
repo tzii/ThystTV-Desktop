@@ -45,8 +45,10 @@ internal fun parseQualities(playlist: String): List<TwitchQuality> {
                 source = tags["IVS-VARIANT-SOURCE"] == "source" || id == "chunked")
         }
     }
-    return found.distinctBy { it.name }.sortedWith(compareBy<TwitchQuality> { it.audioOnly }
+    val sorted = found.distinctBy { it.name }.sortedWith(compareBy<TwitchQuality> { it.audioOnly }
         .thenByDescending { it.height ?: 0 }.thenByDescending { it.fps ?: 0 })
+    // Some channels upload every quality themselves. The label only helps when it tells one apart.
+    return if (sorted.count { it.source } <= 1) sorted else sorted.map { it.copy(source = false) }
 }
 
 /** An exact earlier choice wins; otherwise the best quality no taller than it, then the smallest available. */

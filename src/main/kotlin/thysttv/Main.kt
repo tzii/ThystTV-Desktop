@@ -105,6 +105,8 @@ fun main() {
             var chatFileError by remember { mutableStateOf(false) }
             var fileError by remember { mutableStateOf(false) }
             var beforeFullscreen by remember { mutableStateOf(WindowPlacement.Floating) }
+            var frame by remember { mutableStateOf<java.awt.Window?>(null) }
+            var floatingBounds by remember { mutableStateOf<java.awt.Rectangle?>(null) }
             // Twitch browsing/video uses a separate backend. Instantiate just one native player
             // only after the user requests valid local/sample playback; retain it across visits.
             var wantLocalPlayer by remember { mutableStateOf(false) }
@@ -215,8 +217,12 @@ fun main() {
             }
 
             fun toggleFullscreen() {
-                if (!isFull) beforeFullscreen = windowState.placement
-                windowState.placement = if (isFull) beforeFullscreen else WindowPlacement.Fullscreen
+                if (!isFull) {
+                    beforeFullscreen = windowState.placement
+                    floatingBounds = frame?.bounds?.takeIf { windowState.placement == WindowPlacement.Floating }
+                }
+                // Going straight back to maximized would leave the window in fullscreen; see LaunchedEffect(isFull).
+                windowState.placement = if (isFull) WindowPlacement.Floating else WindowPlacement.Fullscreen
             }
 
             fun saveSettings(next: DesktopSettings) {
@@ -276,7 +282,7 @@ fun main() {
                 sleepStep = 0
                 sleepDeadline = 0
                 open = null
-                if (isFull) windowState.placement = beforeFullscreen
+                if (isFull) toggleFullscreen()
             }
 
             fun restart() {
@@ -550,38 +556,62 @@ fun main() {
                 }
             }
 
-            Window(
-                onCloseRequest = { saveCheckpoint(); flushWatchTime(); exitApplication() }, state = windowState,
-                title = "ThystTV Desktop • Windows preview",
-                // Bubble shortcuts after buttons, sliders and text fields have handled the key.
-                onKeyEvent = { event ->
-                    if (event.type != KeyEventType.KeyDown || event.isAltPressed || event.isMetaPressed ||
-                        event.isShiftPressed || activeDialog != null || pickingFile || pickingChat || pickingFeed || fileError || chatFileError || feedError) false
-                    else if (event.isCtrlPressed) {
-                        if (event.key == Key.O) { pickingFile = true; true } else false
-                    } else {
-                        when (event.key) {
-                            Key.M -> if (current != null) { toggleMute(); player != null } else false
-                            Key.F, Key.F11 -> if (current != null) { toggleFullscreen(); true } else false
-                            Key.K, Key.Spacebar -> if (current != null && playbackMode != "Chat only") { togglePlayback(); true } else false
-                            Key.J -> skip(false)
-                            Key.L -> skip(true)
-                            Key.DirectionUp, Key.DirectionDown -> if (current != null && playbackMode != "Chat only") {
-                                val change = if (event.key == Key.DirectionUp) 5 else -5
-                                saveSettings(settings.withVolume(settings.volume + change))
-                                true
-                            } else false
-                            Key.Escape -> when {
-                                isFull -> { toggleFullscreen(); true }
-                                current != null -> { goBack(); true }
-                                else -> false
-                            }
+            // Window keeps the first handlers it is given, so reach the current ones through state. Otherwise
+            // shortcuts and the close button would still see the app as it was before anything was opened.
+            val closeApp by rememberUpdatedState { saveCheckpoint(); flushWatchTime(); exitApplication() }
+            val handleKey by rememberUpdatedState<(KeyEvent) -> Boolean> { event ->
+                if (event.type != KeyEventType.KeyDown || event.isAltPressed || event.isMetaPressed ||
+                    event.isShiftPressed || activeDialog != null || pickingFile || pickingChat || pickingFeed || fileError || chatFileError || feedError) false
+                else if (event.isCtrlPressed) {
+                    if (event.key == Key.O) { pickingFile = true; true } else false
+                } else {
+                    when (event.key) {
+                        Key.M -> if (current != null) { toggleMute(); player != null } else false
+                        Key.F, Key.F11 -> if (current != null) { toggleFullscreen(); true } else false
+                        Key.K, Key.Spacebar -> if (current != null && playbackMode != "Chat only") { togglePlayback(); true } else false
+                        Key.J -> skip(false)
+                        Key.L -> skip(true)
+                        Key.DirectionUp, Key.DirectionDown -> if (current != null && playbackMode != "Chat only") {
+                            val change = if (event.key == Key.DirectionUp) 5 else -5
+                            saveSettings(settings.withVolume(settings.volume + change))
+                            true
+                        } else false
+                        Key.Escape -> when {
+                            isFull -> { toggleFullscreen(); true }
+                            current != null -> { goBack(); true }
                             else -> false
                         }
+                        else -> false
                     }
                 }
+            }
+
+            Window(
+                onCloseRequest = { closeApp() }, state = windowState,
+                title = "ThystTV Desktop • Windows preview",
+                // Bubble shortcuts after buttons, sliders and text fields have handled the key.
+                onKeyEvent = { handleKey(it) }
             ) {
-                SideEffect { window.minimumSize = java.awt.Dimension(560, 360) }
+                SideEffect {
+                    window.minimumSize = java.awt.Dimension(560, 360)
+                    frame = window
+                }
+                // With a display scale above 100%, leaving fullscreen restores the window in unscaled pixels while
+                // AWT still reports the right size. A changed size makes it apply the scale again.
+                LaunchedEffect(isFull) {
+                    if (isFull) return@LaunchedEffect
+                    if (beforeFullscreen == WindowPlacement.Maximized) {
+                        beforeFullscreen = WindowPlacement.Floating
+                        delay(60)
+                        windowState.placement = WindowPlacement.Maximized
+                        return@LaunchedEffect
+                    }
+                    val bounds = floatingBounds ?: return@LaunchedEffect
+                    floatingBounds = null
+                    delay(60)
+                    window.setBounds(bounds.x, bounds.y, bounds.width + 1, bounds.height)
+                    window.bounds = bounds
+                }
                 LaunchedEffect(pickingFile) {
                     if (!pickingFile) return@LaunchedEffect
                     try {
@@ -758,8 +788,11 @@ fun main() {
                                             playerScope.launch {
                                                 val found = try {
                                                     twitchAccount.playRecording(media.play.item, null)
-                                                } catch (e: HelixException) {
-                                                    modeNotice = e.message
+                                                } catch (e: CancellationException) {
+                                                    throw e
+                                                } catch (e: Exception) {
+                                                    if (open?.twitch === media) modeNotice =
+                                                        if (e is HelixException || e is PlaybackUnavailable) e.message else "Couldn’t open the recording."
                                                     return@launch
                                                 }
                                                 if (!found && open?.twitch === media) modeNotice = "This broadcast isn’t being recorded."

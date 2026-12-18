@@ -207,6 +207,14 @@ internal fun LibraryUi(
     }
 }
 
+/**
+ * Text fields react to typed characters and leave the key press itself unused. Stop it here, so writing a
+ * message cannot mute, pause or resize the player through the window's one-letter shortcuts.
+ */
+internal fun Modifier.keepTyping() = onKeyEvent {
+    !it.isCtrlPressed && !it.isAltPressed && !it.isMetaPressed && it.key != Key.Escape && it.key != Key.F11 && it.key != Key.Tab
+}
+
 @Composable
 private fun LibrarySearch(query: String, search: FocusRequester, change: (String) -> Unit) {
     var focused by remember { mutableStateOf(false) }
@@ -214,7 +222,7 @@ private fun LibrarySearch(query: String, search: FocusRequester, change: (String
     BasicTextField(
         value = query, onValueChange = { change(it.take(128)) }, singleLine = true,
         textStyle = TextStyle(color = White, fontSize = 14.sp), cursorBrush = SolidColor(Lilac),
-        modifier = Modifier.widthIn(max = 280.dp).fillMaxWidth().height(38.dp)
+        modifier = Modifier.widthIn(max = 280.dp).fillMaxWidth().height(38.dp).keepTyping()
             .focusRequester(search).onFocusChanged { focused = it.isFocused }
             .semantics { contentDescription = "Search title or channel" }
             .clip(shape).background(Surface)

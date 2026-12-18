@@ -8,8 +8,10 @@ import androidx.compose.material3.Text
 import androidx.compose.runtime.*
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
+import androidx.compose.ui.graphics.Color
 import androidx.compose.ui.semantics.contentDescription
 import androidx.compose.ui.semantics.semantics
+import androidx.compose.ui.text.font.FontWeight
 import androidx.compose.ui.unit.dp
 import androidx.compose.ui.unit.sp
 import kotlinx.coroutines.coroutineScope
@@ -229,7 +231,7 @@ internal fun RowScope.TwitchControls(
             )
             if (!window.atLive) Choice("+10s", false, "Forward 10 seconds") { onLiveSeek(window.target(window.behindMillis - 10_000)) }
         }
-        if (window.atLive) Text("LIVE", Modifier.align(Alignment.CenterVertically).padding(horizontal = 6.dp), fontSize = 12.sp)
+        if (window.atLive) Text("LIVE", Modifier.align(Alignment.CenterVertically).padding(horizontal = 6.dp), color = Color(0xFF85E7C3), fontSize = 12.sp, fontWeight = FontWeight.Bold)
         else Choice("Go live  −${seconds / 60}:${(seconds % 60).toString().padStart(2, '0')}", true, "Go live") { onLiveSeek(window.target(0)) }
     }
     onGoLive?.let { Choice("Go live", true, click = it) }

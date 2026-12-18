@@ -1,5 +1,13 @@
 package thysttv
 
+import androidx.compose.runtime.mutableStateOf
+import androidx.compose.ui.ExperimentalComposeUiApi
+import androidx.compose.ui.ImageComposeScene
+import androidx.compose.ui.geometry.Offset
+import androidx.compose.ui.input.key.Key
+import androidx.compose.ui.input.key.KeyEvent
+import androidx.compose.ui.input.key.KeyEventType
+import androidx.compose.ui.input.pointer.PointerEventType
 import kotlinx.coroutines.*
 import kotlinx.coroutines.channels.Channel
 import kotlinx.coroutines.flow.first
@@ -146,6 +154,48 @@ class NativeChatTest {
         val text = "Shared Kappa Shared, Shared"
         val spans = withThirdPartyEmotes(text, listOf(ChatEmoteSpan(7, 12, "25")), assets.emotes)
         assertEquals(listOf(0 to 6, 7 to 12, 21 to 27), spans.map { it.start to it.end })
+    }
+
+    @OptIn(ExperimentalComposeUiApi::class)
+    @Test fun chatFollowsNewMessagesUntilTheReaderScrollsUp() {
+        fun lines(count: Int) = List(count) { TwitchChatLine("m$it", "1", "viewer$it", "Message number $it", null, null, null) }
+        fun ImageComposeScene.pixels(at: Long) = render(at).use { image -> assertNotNull(image.encodeToData()).use { it.bytes.toList() } }
+        val shown = mutableStateOf(lines(30))
+        val live = ImageComposeScene(320, 280)
+        val fresh = ImageComposeScene(320, 280)
+        try {
+            live.setContent { TwitchChatContent(TwitchChatState("Live", shown.value, true), "sample", {}, {}, compact = true) }
+            live.pixels(0)
+            for (count in 31..45) { shown.value = lines(count); live.pixels((count - 30) * 16_000_000L) }
+            fresh.setContent { TwitchChatContent(TwitchChatState("Live", lines(45), true), "sample", {}, {}, compact = true) }
+            assertEquals(fresh.pixels(0), live.pixels(400_000_000L), "The newest message stays in view")
+
+            live.sendPointerEvent(PointerEventType.Scroll, Offset(150f, 150f), scrollDelta = Offset(0f, -5f), timeMillis = 500)
+            for (step in 0..40) live.pixels(500_000_000L + step * 16_000_000L)
+            val reading = live.pixels(1_300_000_000L)
+            assertNotEquals(fresh.pixels(0), reading, "Scrolled up")
+            shown.value = lines(46)
+            live.pixels(1_400_000_000L)
+            assertEquals(reading, live.pixels(1_500_000_000L), "A new message leaves the reader in place")
+        } finally { live.close(); fresh.close() }
+    }
+
+    @OptIn(androidx.compose.ui.InternalComposeUiApi::class)
+    @Test fun writingAMessageDoesNotTriggerPlaybackShortcuts() {
+        fun ImageComposeScene.press(key: Key, ctrl: Boolean = false) = sendKeyEvent(KeyEvent(key, KeyEventType.KeyDown, isCtrlPressed = ctrl))
+        val scene = ImageComposeScene(320, 200)
+        try {
+            scene.setContent { TwitchChatComposer("viewer", true) { ChatSendResult.Sent } }
+            scene.render(0).close()
+            assertFalse(scene.press(Key.F), "Nothing is being written yet")
+            for (type in listOf(PointerEventType.Press, PointerEventType.Release))
+                scene.sendPointerEvent(type, Offset(80f, 65f), button = androidx.compose.ui.input.pointer.PointerButton.Primary)
+            scene.render(16_000_000).close()
+            for (key in listOf(Key.F, Key.M, Key.K, Key.J, Key.L, Key.Spacebar)) assertTrue(scene.press(key), "$key stays in the text field")
+            assertFalse(scene.press(Key.Escape))
+            assertFalse(scene.press(Key.F11))
+            assertFalse(scene.press(Key.O, ctrl = true))
+        } finally { scene.close() }
     }
 
     @Test fun animationPicksTheFrameForTheTime() {

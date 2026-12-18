@@ -108,8 +108,9 @@ private class RealTwitchGateway : TwitchGateway {
         }
     }
 
+    /** Checked before the live stream is closed: a recording can be for subscribers only. */
     override suspend fun recording(item: HelixItem): TwitchRecording? =
-        public.recording(item.login, item.id.takeIf { item.kind == HelixKind.STREAM })
+        public.recording(item.login, item.id.takeIf { item.kind == HelixKind.STREAM })?.also { TwitchStreams(public).video(it.videoId) }
 }
 
 // State is owned by the window, not a catalog card or a route. Nothing here is saveable.
@@ -690,7 +691,7 @@ private fun TwitchInput(
     BasicTextField(
         value = value, onValueChange = onChange, singleLine = true,
         cursorBrush = SolidColor(Accent), textStyle = TextStyle(color = MainText, fontSize = 14.sp),
-        modifier = modifier.height(42.dp).onFocusChanged { focused = it.isFocused }
+        modifier = modifier.height(42.dp).keepTyping().onFocusChanged { focused = it.isFocused }
             .semantics { contentDescription = hint }
             .clip(shape).background(Ink).border(1.dp, if (focused) Accent else Color(0xFF49445D), shape)
             .onPreviewKeyEvent {
