@@ -63,7 +63,7 @@ private val Muted = Color(0xFFB4B5C5)
 private val Paper = Color(0xFFF5F5FB)
 private val Capsule = RoundedCornerShape(50)
 private enum class ChatStyle { Clear, Shade, Solid, Off }
-private enum class Glyph { Back, Play, Pause, Replay, Sound, Quiet, Muted, Expand, Shrink, Close, Minus, Plus }
+private enum class Glyph { Back, Play, Pause, Replay, Sound, Quiet, Muted, Expand, Shrink, Close, Minus, Plus, Mini }
 
 /** Positions are fractions of *remaining* video space, not screen coordinates. */
 data class DesktopChatLayout(val x: Float = 1f, val y: Float = .5f, val scale: Float = 1f) {
@@ -125,6 +125,8 @@ fun SpikeUi(
     liveChat: (@Composable (Modifier) -> Unit)? = null,
     sourceName: String? = null,
     extraControls: (@Composable RowScope.() -> Unit)? = null,
+    mini: Boolean = false,
+    onMini: (() -> Unit)? = null,
     video: @Composable (Modifier) -> Unit,
 ) {
     var mode by remember(chatLayoutKey, initialChatMode) {
@@ -135,19 +137,21 @@ fun SpikeUi(
     val showDemo = !localFile
     val hasChat = showDemo || liveChat != null
     val chatOnly = playbackMode == "Chat only" && hasChat
-    val toggleFull by rememberUpdatedState(onFullscreen)
+    val toggleFull by rememberUpdatedState(if (mini && onMini != null) onMini else onFullscreen)
+    // Both views give the whole window to the video.
+    val floating = fullscreen || mini
     val ratio = if (videoAspect.isFinite() && videoAspect in 0.1f..10f) videoAspect else 16f / 9f
     val audioOnly = playbackMode == "Audio only"
     val fontScale = if (chatFontScale.isFinite()) chatFontScale.coerceIn(.70f, 2f) else 1f
     val level = if (muted) 0 else volume.coerceIn(0, 100)
     val quiet = level == 0
     MaterialTheme(colorScheme = darkColorScheme(primary = Accent, background = Ink)) {
-        // In fullscreen the controls float over the video and hide once the mouse rests.
+        // In fullscreen and the mini player the controls float over the video and hide once the mouse rests.
         var moves by remember { mutableIntStateOf(0) }
-        BoxWithConstraints(Modifier.fillMaxSize().background(Ink).pointerInput(fullscreen) {
+        BoxWithConstraints(Modifier.fillMaxSize().background(Ink).pointerInput(floating) {
             // A layout change can resend the pointer's position; only a real movement counts.
             var last = Offset.Unspecified
-            if (fullscreen) awaitPointerEventScope {
+            if (floating) awaitPointerEventScope {
                 while (true) {
                     val position = awaitPointerEvent(PointerEventPass.Initial).changes.firstOrNull()?.position ?: continue
                     if (position != last) { last = position; moves++ }
@@ -156,9 +160,9 @@ fun SpikeUi(
         }) {
             val wide = maxWidth >= 720.dp
             var controlsShown by remember { mutableStateOf(true) }
-            LaunchedEffect(moves, fullscreen, playing) {
+            LaunchedEffect(moves, floating, playing) {
                 controlsShown = true
-                if (fullscreen && playing) {
+                if (floating && playing) {
                     delay(3_000)
                     controlsShown = false
                 }
@@ -210,7 +214,7 @@ fun SpikeUi(
                             onEnableLiveChat()
                         }
                     } else if (!hasChat && wide && !fullscreen) {
-                        Text("Space  Play / pause     J / L  Skip 10s     F  Fullscreen", color = Muted, fontSize = 12.sp)
+                        Text("Space  Play / pause     J / L  Skip 10s     F  Fullscreen     I  Mini player", color = Muted, fontSize = 12.sp)
                     }
                     if (wide && !chatOnly && hasChat) {
                         Text("Chat", Modifier.padding(end = 6.dp), color = Muted, fontSize = 13.sp)
@@ -223,6 +227,7 @@ fun SpikeUi(
                             burst = true
                         } else burst = !burst
                     }
+                    onMini?.let { IconAction(Glyph.Mini, "Mini player", onClick = it) }
                     IconAction(if (fullscreen) Glyph.Shrink else Glyph.Expand,
                         if (fullscreen) "Exit fullscreen" else "Fullscreen", onClick = onFullscreen)
                 }
@@ -252,7 +257,7 @@ fun SpikeUi(
                 }
             }
             Column(Modifier.fillMaxSize().then(if (hideCursor) Modifier.pointerHoverIcon(BlankCursor) else Modifier)) {
-                if (!fullscreen) {
+                if (!floating) {
                     Row(
                         Modifier.fillMaxWidth().height(48.dp).padding(horizontal = 16.dp),
                         verticalAlignment = Alignment.CenterVertically,
@@ -296,7 +301,7 @@ fun SpikeUi(
                             }
                         }
                         // Single chat composition across Video, Audio only, and Chat only.
-                        if (hasChat && (chatOnly || mode != ChatStyle.Off)) {
+                        if (hasChat && (chatOnly || !mini && mode != ChatStyle.Off)) {
                             ChatOverlay(mode, burst, placement, fontScale, chatTimestamps, onChatLayout,
                                 liveChatTitle, liveChat, wholePane = chatOnly) {
                                 mode = ChatStyle.Off
@@ -304,10 +309,19 @@ fun SpikeUi(
                         }
                     }
                 }
-                if (!fullscreen) controls()
+                if (!floating) controls()
             }
-            if (fullscreen && controlsShown) {
-                Column(Modifier.align(Alignment.BottomCenter).fillMaxWidth().background(Ink.copy(alpha = .88f)), content = controls)
+            if (floating && controlsShown) {
+                Column(Modifier.align(Alignment.BottomCenter).fillMaxWidth().background(Ink.copy(alpha = .88f))) {
+                    if (!mini) controls()
+                    else Row(Modifier.fillMaxWidth().padding(horizontal = 6.dp, vertical = 3.dp), verticalAlignment = Alignment.CenterVertically,
+                        horizontalArrangement = Arrangement.spacedBy(4.dp)) {
+                        IconAction(if (playing) Glyph.Pause else Glyph.Play, if (playing) "Pause" else "Play", highlight = true, onClick = onPlayPause)
+                        IconAction(if (quiet) Glyph.Muted else Glyph.Sound, if (quiet) "Unmute stream" else "Mute stream", onClick = onMute)
+                        Text(status, Modifier.weight(1f).padding(horizontal = 6.dp), color = Muted, fontSize = 12.sp, maxLines = 1, overflow = TextOverflow.Ellipsis)
+                        onMini?.let { IconAction(Glyph.Expand, "Leave mini player", onClick = it) }
+                    }
+                }
             }
         }
     }
@@ -503,6 +517,10 @@ private fun IconAction(glyph: Glyph, label: String, highlight: Boolean = false, 
                 Glyph.Minus, Glyph.Plus -> {
                     line(4f, 10f, 16f, 10f)
                     if (glyph == Glyph.Plus) line(10f, 4f, 10f, 16f)
+                }
+                Glyph.Mini -> {
+                    line(2f, 4f, 18f, 4f); line(2f, 4f, 2f, 16f); line(2f, 16f, 8f, 16f); line(18f, 4f, 18f, 8f)
+                    drawRect(tint, Offset(10.5f*s, 10.5f*s), Size(8.5f*s, 6.5f*s))
                 }
                 Glyph.Close -> { line(5f, 5f, 15f, 15f); line(5f, 15f, 15f, 5f) }
             }

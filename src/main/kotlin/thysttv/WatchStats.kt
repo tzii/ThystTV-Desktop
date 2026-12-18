@@ -38,7 +38,12 @@ private val sources = linkedMapOf(
     "live-demo" to "Signal check",
     "vod-demo" to "Replay lab",
     "local-file" to "Local files",
+    "twitch-live" to "Twitch live",
+    "twitch-video" to "Twitch videos",
+    "twitch-clip" to "Twitch clips",
 )
+/** The second file version ends here. New sources are only ever added at the end. */
+private const val V2_SOURCES = 3
 
 internal enum class StatsRange(val label: String, val days: Int?) {
     WEEK("7 days", 7), MONTH("30 days", 30), ALL("All time", null)
@@ -139,7 +144,8 @@ class WatchStatsStore(private val path: Path = defaultPath()) {
             val lines = bytes.toString(Charsets.UTF_8).lines()
             val legacy = lines.first() == LEGACY
             if (legacy && (bytes.size > 4096 || lines.size > DemoLibrary.items.size + 1)) return empty
-            if (!legacy && (lines.first() != HEADER || lines.size > DETAIL_DAYS + sources.size + 1)) return empty
+            val known = if (lines.first() == HEADER_V2) sources.keys.take(V2_SOURCES) else sources.keys.toList()
+            if (!legacy && ((lines.first() != HEADER && lines.first() != HEADER_V2) || lines.size > DETAIL_DAYS + sources.size + 1)) return empty
             val totals = mutableMapOf<String, Long>()
             val days = mutableMapOf<LocalDate, WatchDay>()
             for (line in lines.drop(1)) {
@@ -149,14 +155,14 @@ class WatchStatsStore(private val path: Path = defaultPath()) {
                     val values = line.substringAfter('=', "").split(',').map {
                         it.toLongOrNull()?.takeIf { n -> n in 0..MAX_WATCH_MS } ?: return empty
                     }
-                    if (values.size != sources.size + 24) return empty
-                    val dayTotals = sources.keys.zip(values).toMap().filterValues { it > 0 }
+                    if (values.size != known.size + 24) return empty
+                    val dayTotals = known.zip(values).toMap().filterValues { it > 0 }
                     val hours = values.takeLast(24)
                     if (dayTotals.isEmpty() || dayTotals.values.sum() != hours.sum()) return empty
                     days[date] = WatchDay(dayTotals, hours)
                 } else {
                     val id = line.substringBefore('=')
-                    if (id !in sources || (legacy && id !in DemoLibrary.ids) || id in totals) return empty
+                    if (id !in known || (legacy && id !in DemoLibrary.ids) || id in totals) return empty
                     val ms = line.substringAfter('=', "").toLongOrNull() ?: return empty
                     if (ms <= 0 || ms > MAX_WATCH_MS - totals.values.sum()) return empty
                     totals[id] = ms
@@ -214,7 +220,8 @@ class WatchStatsStore(private val path: Path = defaultPath()) {
 
     private companion object {
         const val LEGACY = "thysttv-local-watch-stats/1"
-        const val HEADER = "thysttv-local-watch-stats/2"
+        const val HEADER_V2 = "thysttv-local-watch-stats/2"
+        const val HEADER = "thysttv-local-watch-stats/3"
         const val MAX_BYTES = 160 * 1024
 
         fun defaultPath(): Path {
@@ -238,17 +245,23 @@ internal fun watchDuration(millis: Long): String {
 }
 
 @Composable
-fun WatchStatsDialog(stats: WatchStats, onDismiss: () -> Unit) {
+internal fun WatchStatsDialog(stats: WatchStats, twitch: TwitchWatchLog, onClear: () -> Unit, onDismiss: () -> Unit) {
+    var clearing by remember { mutableStateOf(false) }
     AlertDialog(
         onDismissRequest = onDismiss,
         title = { Text("Local watch time") },
-        text = { WatchStatsContent(stats) },
+        text = { WatchStatsContent(stats, twitch = twitch) },
+        dismissButton = {
+            if (stats.totalMillis > 0) TextButton(onClick = { if (clearing) { onClear(); clearing = false } else clearing = true }) {
+                Text(if (clearing) "Delete all watch time?" else "Clear")
+            }
+        },
         confirmButton = { TextButton(onClick = onDismiss) { Text("Done") } },
     )
 }
 
 @Composable
-internal fun WatchStatsContent(stats: WatchStats, today: LocalDate = LocalDate.now()) {
+internal fun WatchStatsContent(stats: WatchStats, today: LocalDate = LocalDate.now(), twitch: TwitchWatchLog = TwitchWatchLog()) {
     var range by remember { mutableStateOf(StatsRange.ALL) }
     val data = remember(stats, range, today) { stats.summary(range, today) }
     val colors = MaterialTheme.colorScheme
@@ -303,6 +316,8 @@ internal fun WatchStatsContent(stats: WatchStats, today: LocalDate = LocalDate.n
                 for ((date, millis) in data.byDay.entries.toList().takeLast(7).asReversed()) {
                     StatLine(date.format(dateFormat), millis)
                 }
+                WatchRanking("Most watched channels", remember(twitch, range, today) { twitch.top(range, today, categories = false) })
+                WatchRanking("Most watched categories", remember(twitch, range, today) { twitch.top(range, today, categories = true) })
             }
             HorizontalDivider()
             Text("Playback by source", style = style.labelLarge)

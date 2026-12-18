@@ -142,7 +142,7 @@ class TwitchOAuthTest {
         assertTrue(assertFailsWith<TwitchAuthException> { denied.signIn("desktop", readChat = false) }.message!!.contains("declined"))
         val write = TwitchOAuth(browse = { uri ->
             val q = fields(uri.rawQuery)
-            assertEquals("user:read:follows user:read:chat user:write:chat", q["scope"])
+            assertEquals("user:read:follows user:read:chat user:write:chat clips:edit", q["scope"])
             throw IOException("privateCode")
         })
         val failure = assertFailsWith<TwitchAuthException> { write.signIn("desktop", writeChat = true) }
@@ -155,6 +155,45 @@ class TwitchOAuthTest {
         listOf("", "a/b", "client&state=z", "too long", "a".repeat(129)).forEach {
             assertFailsWith<TwitchAuthException> { auth.signIn(it) }
         }
+    }
+
+    @Test fun deviceCodeSignInWaitsForApprovalWithoutShowingTheSecretCode() = runBlocking {
+        val replies = ArrayDeque(listOf(
+            TwitchAuthReply(200, """{"device_code":"secretDevice","expires_in":1800,"interval":5,"user_code":"ABCDEFGH","verification_uri":"https://evil.example"}"""),
+            TwitchAuthReply(400, """{"status":400,"message":"authorization_pending"}"""),
+            TwitchAuthReply(503, ""),
+            TwitchAuthReply(400, """{"status":400,"message":"slow_down"}"""),
+            issued, valid()))
+        val waits = mutableListOf<Long>()
+        val opened = mutableListOf<URI>()
+        var shown: TwitchDevicePrompt? = null
+        val auth = TwitchOAuth(send = { endpoint, _, form ->
+            if (endpoint == "token") assertEquals(mapOf("client_id" to "desktop", "scopes" to sessionScopes.joinToString(" "),
+                "device_code" to "secretDevice", "grant_type" to "urn:ietf:params:oauth:grant-type:device_code"), fields(form!!))
+            replies.removeFirst()
+        }, browse = { opened += it }, pause = { waits += it })
+        val result = auth.deviceSignIn("desktop", sessionScopes) { shown = it }
+        assertEquals("newPrivateAccess", result.accessToken)
+        assertEquals("rotatedToken", result.refreshToken)
+        assertEquals(listOf(5_000L, 5_000L, 5_000L, 10_000L), waits)
+        assertEquals("ABCDEFGH", shown?.userCode)
+        assertEquals(listOf(URI("https://www.twitch.tv/activate?public=true&device-code=ABCDEFGH")), opened)
+    }
+
+    @Test fun deviceCodeSignInStopsWhenDeclinedExpiredOrMalformed() = runBlocking {
+        val code = """{"device_code":"secretDevice","expires_in":60,"interval":30,"user_code":"ABCD-1234"}"""
+        suspend fun fails(vararg replies: TwitchAuthReply): String {
+            val queue = ArrayDeque(replies.toList())
+            val auth = TwitchOAuth(send = { _, _, _ -> if (queue.size > 1) queue.removeFirst() else queue.first() },
+                browse = { throw IOException("no browser") }, pause = {})
+            return assertFailsWith<TwitchAuthException> { auth.deviceSignIn("desktop", sessionScopes) {} }.message!!
+        }
+        val pending = TwitchAuthReply(400, """{"message":"authorization_pending"}""")
+        assertTrue(fails(TwitchAuthReply(200, code), pending).contains("expired"))
+        assertTrue(fails(TwitchAuthReply(200, code), TwitchAuthReply(400, """{"message":"access_denied"}""")).contains("declined"))
+        assertTrue(fails(TwitchAuthReply(200, code), TwitchAuthReply(400, """{"message":"invalid device code"}""")).contains("expired"))
+        assertTrue(fails(TwitchAuthReply(400, "{}")).contains("couldn’t start"))
+        assertFalse(fails(TwitchAuthReply(200, code.replace("ABCD-1234", "<b>"))).contains("<b>"))
     }
 
     @Test fun validatesIdentityScopeAndServerErrorsWithoutLeakingBody() = runBlocking {

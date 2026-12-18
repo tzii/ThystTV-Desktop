@@ -1,12 +1,7 @@
 package thysttv
 
 import kotlinx.serialization.json.*
-import java.io.IOException
-import java.nio.file.AtomicMoveNotSupportedException
-import java.nio.file.Files
 import java.nio.file.Path
-import java.nio.file.StandardCopyOption.ATOMIC_MOVE
-import java.nio.file.StandardCopyOption.REPLACE_EXISTING
 
 /** Channels followed, videos saved and recent history kept on this computer, with or without an account. */
 internal data class TwitchShelf(
@@ -47,26 +42,11 @@ internal data class TwitchShelf(
     }
 }
 
-internal class TwitchShelfStore(private val file: Path = defaultPath()) {
-    fun load(): TwitchShelf = try {
-        if (!Files.isRegularFile(file)) TwitchShelf()
-        else {
-            val bytes = Files.newInputStream(file).use { it.readNBytes(MAX_BYTES + 1) }
-            if (bytes.size > MAX_BYTES) TwitchShelf() else read(bytes.toString(Charsets.UTF_8))
-        }
-    } catch (_: IOException) { TwitchShelf() } catch (_: SecurityException) { TwitchShelf() } catch (_: IllegalArgumentException) { TwitchShelf() }
+internal class TwitchShelfStore(private val file: Path = LocalData.path("twitch-shelf-v1.json")) {
+    fun load(): TwitchShelf = LocalData.json(file, MAX_BYTES, FORMAT)?.let(::read) ?: TwitchShelf()
 
     @Synchronized
-    fun save(shelf: TwitchShelf): Boolean = try {
-        val parent = Files.createDirectories(file.toAbsolutePath().parent)
-        val temp = Files.createTempFile(parent, ".twitch-shelf-", ".tmp")
-        try {
-            Files.writeString(temp, write(shelf))
-            try { Files.move(temp, file, ATOMIC_MOVE, REPLACE_EXISTING) }
-            catch (_: AtomicMoveNotSupportedException) { Files.move(temp, file, REPLACE_EXISTING) }
-        } finally { Files.deleteIfExists(temp) }
-        true
-    } catch (_: IOException) { false } catch (_: SecurityException) { false }
+    fun save(shelf: TwitchShelf): Boolean = LocalData.write(file, write(shelf).toByteArray())
 
     private fun write(shelf: TwitchShelf) = buildJsonObject {
         put("format", FORMAT)
@@ -88,9 +68,7 @@ internal class TwitchShelfStore(private val file: Path = defaultPath()) {
         if (item.sourceVodId.isNotEmpty()) { put("vodId", item.sourceVodId); put("vodOffset", item.sourceOffsetMillis) }
     }
 
-    private fun read(text: String): TwitchShelf {
-        val root = Json.parseToJsonElement(text) as? JsonObject ?: return TwitchShelf()
-        if ((root["format"] as? JsonPrimitive)?.contentOrNull != FORMAT) return TwitchShelf()
+    private fun read(root: JsonObject): TwitchShelf {
         fun items(name: String, limit: Int) = (root[name] as? JsonArray).orEmpty().mapNotNull(::readItem)
             .distinctBy { it.kind to it.id }.take(limit)
         return TwitchShelf(items("follows", TwitchShelf.MAX_FOLLOWS).filter { it.kind == HelixKind.CHANNEL },
@@ -122,11 +100,5 @@ internal class TwitchShelfStore(private val file: Path = defaultPath()) {
         const val MAX_BYTES = 4 * 1024 * 1024
         val idPattern = Regex("[A-Za-z0-9_-]{1,160}")
         val loginPattern = Regex("[a-z0-9_]{1,25}")
-
-        fun defaultPath(): Path {
-            val local = System.getenv("LOCALAPPDATA")?.takeIf { it.isNotBlank() }
-            val dir = if (local != null) Path.of(local, "ThystTV-Preview") else Path.of(System.getProperty("user.home"), ".thysttv-preview")
-            return dir.resolve("twitch-shelf-v1.json")
-        }
     }
 }

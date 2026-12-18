@@ -59,6 +59,72 @@ class TwitchAccountUiTest {
         assertEquals(true to true, backend.consent)
     }
 
+    private fun vault(dir: Path) = TwitchSessionStore(dir.resolve("session.bin"), { it.reversedArray() }, { it.reversedArray() })
+
+    @Test fun savedSignInIsRestoredRenewedAndForgottenOnSignOut() = runBlocking {
+        val dir = Files.createTempDirectory("thysttv-session")
+        try {
+            val one = TwitchAccountState(scope, backend, vault = vault(dir))
+            one.signInWithCode()
+            assertEquals("12", one.session?.userId)
+            assertTrue(vault(dir).exists())
+
+            // The next launch checks the saved sign-in and keeps the renewed one.
+            backend.verify = { sampleSession(value = "renewed") }
+            val two = TwitchAccountState(scope, backend, vault = vault(dir))
+            withTimeout(5_000) { while (two.restoring) delay(5) }
+            assertEquals("renewed", two.session?.accessToken)
+            assertEquals("renewed", vault(dir).load()?.accessToken)
+
+            // Offline at launch: an unexpired sign-in stays usable.
+            backend.verify = { throw TwitchAuthException("offline", retryable = true) }
+            val three = TwitchAccountState(scope, backend, vault = vault(dir))
+            withTimeout(5_000) { while (three.restoring) delay(5) }
+            assertEquals("renewed", three.session?.accessToken)
+            three.disconnect()
+            assertNull(three.session)
+            assertFalse(vault(dir).exists())
+
+            three.staySignedIn = false
+            three.signInWithCode()
+            assertNotNull(three.session)
+            assertFalse(vault(dir).exists(), "Kept in memory only")
+        } finally { dir.toFile().deleteRecursively() }
+    }
+
+    @Test fun rejectedOrDamagedSavedSignInIsDeleted() = runBlocking {
+        val dir = Files.createTempDirectory("thysttv-session")
+        try {
+            assertTrue(vault(dir).save(sampleSession()))
+            backend.verify = { throw TwitchAuthException("revoked") }
+            val one = TwitchAccountState(scope, backend, vault = vault(dir))
+            withTimeout(5_000) { while (one.restoring) delay(5) }
+            assertNull(one.session)
+            assertNotNull(one.accountError)
+            assertFalse(vault(dir).exists())
+            Files.writeString(dir.resolve("session.bin"), "not a session")
+            val two = TwitchAccountState(scope, backend, vault = vault(dir))
+            withTimeout(5_000) { while (two.restoring) delay(5) }
+            assertNull(two.session)
+            assertFalse(vault(dir).exists())
+        } finally { dir.toFile().deleteRecursively() }
+    }
+
+    @Test fun windowsEncryptsTheSavedSignIn() {
+        if (!com.sun.jna.Platform.isWindows()) return
+        val dir = Files.createTempDirectory("thysttv-session")
+        try {
+            val store = TwitchSessionStore(dir.resolve("session.bin"))
+            assertTrue(store.save(sampleSession()))
+            val raw = Files.readAllBytes(dir.resolve("session.bin")).toString(Charsets.ISO_8859_1)
+            for (secret in listOf("fake-access", "sample_account", "publicid")) assertFalse(raw.contains(secret))
+            val read = assertNotNull(store.load())
+            assertEquals("fake-access", read.accessToken)
+            assertEquals(setOf("user:read:follows", "user:read:chat"), read.scopes)
+            assertNull(read.refreshToken)
+        } finally { dir.toFile().deleteRecursively() }
+    }
+
     @Test fun signingOutDropsEveryAccountBoundValueAndCancelsStaleResponses() = runBlocking {
         val delayed = CompletableDeferred<List<HelixItem>>()
         backend.fetch = { _, _ -> withContext(NonCancellable) { delayed.await() } }

@@ -5,6 +5,7 @@ import com.sun.net.httpserver.HttpServer
 import kotlinx.coroutines.CancellationException
 import kotlinx.coroutines.CompletableDeferred
 import kotlinx.coroutines.Dispatchers
+import kotlinx.coroutines.delay
 import kotlinx.coroutines.runInterruptible
 import kotlinx.coroutines.sync.Mutex
 import kotlinx.coroutines.sync.withLock
@@ -118,6 +119,21 @@ internal class TwitchPkce {
     }
 }
 
+/** The code the viewer confirms on twitch.tv. The secret half of the pair never leaves [TwitchOAuth]. */
+internal class TwitchDevicePrompt(val userCode: String) {
+    val url: URI = URI.create("https://www.twitch.tv/activate?public=true&device-code=$userCode")
+}
+
+/** ThystTV for Android's public Twitch app. A public app has no secret to keep. */
+internal const val THYSTTV_CLIENT_ID = "ilfexgv3nnljz3isbm257gzwrzr7bi"
+internal const val CLIP_SCOPE = "clips:edit"
+
+internal fun signInScopes(readChat: Boolean, writeChat: Boolean): Set<String> = buildSet {
+    add("user:read:follows")
+    if (readChat || writeChat) add("user:read:chat")
+    if (writeChat) { add("user:write:chat"); add(CLIP_SCOPE) }
+}
+
 /**
  * Public-client PKCE: https://dev.twitch.tv/docs/authentication/getting-tokens-oauth/
  * The caller owns the coroutine; leaving the sign-in flow cancels it and closes the loopback socket.
@@ -127,6 +143,7 @@ internal class TwitchOAuth(
     private val browse: (URI) -> Unit = { Desktop.getDesktop().browse(it) },
     private val loginTimeoutMillis: Long = 300_000,
     private val clock: () -> Long = System::currentTimeMillis,
+    private val pause: suspend (Long) -> Unit = { delay(it) },
 ) {
     companion object {
         const val REDIRECT_URI = "http://localhost:37417/callback"
@@ -136,11 +153,7 @@ internal class TwitchOAuth(
     suspend fun signIn(clientId: String, readChat: Boolean = true, writeChat: Boolean = false): TwitchSession {
         val client = clientId.trim()
         if (!clientIdPattern.matches(client)) throw TwitchAuthException("Enter a public Twitch client ID.")
-        val scopes = buildSet {
-            add("user:read:follows")
-            if (readChat || writeChat) add("user:read:chat")
-            if (writeChat) add("user:write:chat")
-        }
+        val scopes = signInScopes(readChat, writeChat)
         val attempt = TwitchPkce()
         val code = withTimeoutOrNull(loginTimeoutMillis) { browserCode(attempt, client, scopes) }
             ?: throw TwitchAuthException("Twitch sign-in timed out. Please try again.")
@@ -148,6 +161,46 @@ internal class TwitchOAuth(
             "client_id" to client, "code" to code, "code_verifier" to attempt.verifier,
             "grant_type" to "authorization_code", "redirect_uri" to REDIRECT_URI,
         ))
+    }
+
+    /**
+     * Sign in by confirming a short code on twitch.tv, which needs no redirect address:
+     * https://dev.twitch.tv/docs/authentication/getting-tokens-oauth/#device-code-grant-flow
+     */
+    suspend fun deviceSignIn(clientId: String, scopes: Set<String>, show: (TwitchDevicePrompt) -> Unit): TwitchSession {
+        if (!clientIdPattern.matches(clientId)) throw TwitchAuthException("Enter a public Twitch client ID.")
+        val requested = scopes.joinToString(" ")
+        val started = request("device", form = encodeForm("client_id" to clientId, "scopes" to requested))
+        if (started.status != 200) throw TwitchAuthException("Twitch couldn’t start sign-in. Please try again later.")
+        val json = started.parse()
+        fun seconds(key: String, fallback: Long, range: LongRange) =
+            ((json[key] as? JsonPrimitive)?.content?.toLongOrNull() ?: fallback).coerceIn(range)
+        val device = json.string("device_code")
+        val prompt = TwitchDevicePrompt(json.string("user_code").takeIf(Regex("[A-Za-z0-9-]{1,32}")::matches) ?: invalidSession())
+        var interval = seconds("interval", 5, 5L..60L)
+        var remaining = seconds("expires_in", 1_800, 60L..3_600L)
+        show(prompt)
+        // The same page can be opened again from the app, so a missing browser is not the end.
+        try { runInterruptible(Dispatchers.IO) { browse(prompt.url) } }
+        catch (e: CancellationException) { throw e } catch (_: Exception) {}
+        val form = encodeForm("client_id" to clientId, "scopes" to requested, "device_code" to device,
+            "grant_type" to "urn:ietf:params:oauth:grant-type:device_code")
+        while (remaining > 0) {
+            pause(interval * 1_000)
+            remaining -= interval
+            val reply = try { request("token", form = form) }
+                catch (e: TwitchAuthException) { if (e.retryable) continue else throw e }
+            if (reply.status == 200) return accept(reply, clientId, scopes, null)
+            val reason = try { (Json.parseToJsonElement(reply.body.take(4096)) as? JsonObject)?.get("message") as? JsonPrimitive }
+                catch (_: IllegalArgumentException) { null }?.content.orEmpty().replace(' ', '_')
+            when (reason) {
+                "authorization_pending" -> {}
+                "slow_down" -> interval = (interval + 5).coerceAtMost(60)
+                "access_denied" -> throw TwitchAuthException("Twitch sign-in was declined.")
+                else -> break
+            }
+        }
+        throw TwitchAuthException("The sign-in code expired. Please try again.")
     }
 
     private suspend fun browserCode(attempt: TwitchPkce, clientId: String, scopes: Set<String>) = withContext(Dispatchers.IO) {
@@ -243,12 +296,18 @@ internal class TwitchOAuth(
     private suspend fun exchange(
         clientId: String, scopes: Set<String>, expectedUser: String?, form: String,
         onRotated: (String, String) -> Unit = { _, _ -> },
+    ): TwitchSession = accept(request("token", form = form), clientId, scopes, expectedUser, onRotated)
+
+    private suspend fun accept(
+        reply: TwitchAuthReply, clientId: String, scopes: Set<String>, expectedUser: String?,
+        onRotated: (String, String) -> Unit = { _, _ -> },
     ): TwitchSession {
-        val json = request("token", form = form).parse()
+        val json = reply.parse()
         if (!json.string("token_type").equals("bearer", ignoreCase = true)) invalidSession()
         val access = json.string("access_token")
-        val refresh = json.string("refresh_token")
-        onRotated(access, refresh)
+        // Without one the sign-in simply ends when it expires. A renewal must return a new one.
+        val refresh = if (expectedUser == null && json["refresh_token"] == null) null else json.string("refresh_token")
+        if (refresh != null) onRotated(access, refresh)
         return verified(request("validate", access), clientId, scopes, expectedUser, access, refresh)
     }
 

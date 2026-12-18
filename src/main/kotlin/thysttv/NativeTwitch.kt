@@ -199,6 +199,7 @@ internal fun RowScope.TwitchControls(
     onFromStart: (() -> Unit)?,
     onGoLive: (() -> Unit)?,
     onTwitchPlayer: (() -> Unit)?,
+    channel: @Composable () -> Unit = {},
 ) {
     var choosing by remember { mutableStateOf(false) }
     Box {
@@ -236,6 +237,7 @@ internal fun RowScope.TwitchControls(
     }
     onGoLive?.let { Choice("Go live", true, click = it) }
     onFromStart?.let { Choice("From the beginning", false, click = it) }
+    channel()
     onTwitchPlayer?.let { Choice("Twitch’s player", false, "Open in Twitch’s own player", click = it) }
 }
 

@@ -51,6 +51,8 @@ internal data class CatalogPage(
 
 internal interface TwitchGateway {
     suspend fun login(client: String, readChat: Boolean, writeChat: Boolean): TwitchSession
+    /** Sign in by confirming a code on twitch.tv, without a Client ID of one's own. */
+    suspend fun deviceLogin(readChat: Boolean, writeChat: Boolean, show: (TwitchDevicePrompt) -> Unit): TwitchSession = login(THYSTTV_CLIENT_ID, readChat, writeChat)
     suspend fun validate(session: TwitchSession): TwitchSession
     suspend fun revoke(session: TwitchSession)
     suspend fun list(session: TwitchSession, page: CatalogPage): List<HelixItem>
@@ -64,6 +66,8 @@ internal interface TwitchGateway {
 private class RealTwitchGateway : TwitchGateway {
     private val oauth = TwitchOAuth()
     override suspend fun login(client: String, readChat: Boolean, writeChat: Boolean) = oauth.signIn(client, readChat, writeChat)
+    override suspend fun deviceLogin(readChat: Boolean, writeChat: Boolean, show: (TwitchDevicePrompt) -> Unit) =
+        oauth.deviceSignIn(THYSTTV_CLIENT_ID, signInScopes(readChat, writeChat), show)
     override suspend fun validate(session: TwitchSession) = oauth.validate(session)
     override suspend fun revoke(session: TwitchSession) { oauth.revoke(session) }
     override suspend fun liveArchive(session: TwitchSession, item: HelixItem): TwitchLiveArchive? =
@@ -121,6 +125,8 @@ internal class TwitchAccountState(
     private val gateway: TwitchGateway = RealTwitchGateway(),
     initialClientId: String = System.getenv("THYSTTV_TWITCH_CLIENT_ID").orEmpty(),
     private val shelfStore: TwitchShelfStore? = null,
+    private val vault: TwitchSessionStore? = null,
+    val shield: SpoilerShield = SpoilerShield(),
 ) {
     /** The next item for the native player. The window takes it and sets this back to null. */
     var nativePlay by mutableStateOf<TwitchPlay?>(null)
@@ -161,6 +167,16 @@ internal class TwitchAccountState(
     var clientId by mutableStateOf(initialClientId.take(128))
     var wantChat by mutableStateOf(true)
     var wantChatWrite by mutableStateOf(false)
+    /** Whether the next sign-in is kept, encrypted, for the next launch. */
+    var staySignedIn by mutableStateOf(true)
+    val canStaySignedIn get() = vault != null
+    /** Use the viewer's own Twitch app instead of a code. */
+    var ownApp by mutableStateOf(initialClientId.isNotBlank())
+    var devicePrompt by mutableStateOf<TwitchDevicePrompt?>(null)
+        private set
+    var restoring by mutableStateOf(false)
+        private set
+    private var remembered = false
     var watchSelection by mutableStateOf<TwitchWatchSelection?>(null)
         private set
     val watchProgress = TwitchVodSessionProgress(scope, activeUser = { session?.userId })
@@ -276,38 +292,89 @@ internal class TwitchAccountState(
     private var validationJob: Job? = null
     private val validationLock = Mutex()
 
+    init { if (vault?.exists() == true) restore(vault) }
+
+    /** Continue the saved sign-in. Twitch asks apps to check it again at every launch. */
+    private fun restore(vault: TwitchSessionStore) {
+        restoring = true
+        val run = epoch
+        scope.launch {
+            try {
+                val saved = withContext(Dispatchers.IO) { vault.load() }
+                if (epoch != run) return@launch
+                if (saved == null) { vault.clear(); return@launch }
+                val current = try { gateway.validate(saved) }
+                    catch (e: TwitchAuthException) {
+                        if (!e.retryable) throw e
+                        // Offline: keep using a sign-in that has not expired, and check it as soon as possible.
+                        if (saved.expiresAtMillis <= System.currentTimeMillis()) {
+                            if (epoch == run) accountError = "Couldn’t reach Twitch to restore your sign-in. Restart the app to try again."
+                            return@launch
+                        }
+                        saved
+                    }
+                if (epoch != run || session != null) return@launch
+                if (current.accessToken != saved.accessToken) vault.save(current)
+                remembered = true
+                session = current
+                startValidation(run, if (current === saved) 60_000L else null)
+                load(CatalogPage())
+            } catch (e: CancellationException) {
+                throw e
+            } catch (_: Exception) {
+                vault.clear()
+                if (epoch == run) accountError = "Your saved sign-in is no longer valid. Please sign in again."
+            } finally {
+                restoring = false
+            }
+        }
+    }
+
+    /** Sign in with a code confirmed on twitch.tv. */
+    fun signInWithCode() = start { run ->
+        gateway.deviceLogin(wantChat, wantChat && wantChatWrite) { if (epoch == run) devicePrompt = it }
+    }
+
+    /** Sign in through the viewer's own Twitch app. */
     fun signIn() {
-        if (signingIn || session != null) return
         val id = clientId.trim()
-        if (!id.matches(Regex("[A-Za-z0-9]{1,128}"))) {
+        if (!signingIn && session == null && !id.matches(Regex("[A-Za-z0-9]{1,128}"))) {
             accountError = "Enter the public Client ID of your Twitch desktop app."
             return
         }
+        start { gateway.login(id, wantChat, wantChat && wantChatWrite) }
+    }
+
+    private fun start(login: suspend (Long) -> TwitchSession) {
+        if (signingIn || session != null) return
         accountError = null
+        devicePrompt = null
         signingIn = true
         val run = ++epoch
         loginJob = scope.launch {
             try {
-                val signedIn = gateway.login(id, wantChat, wantChat && wantChatWrite)
+                val signedIn = login(run)
                 if (epoch != run || !isActive) return@launch
                 session = signedIn
                 showLogin = false
+                remembered = vault != null && staySignedIn && vault.save(signedIn)
+                if (!remembered) vault?.clear()
                 startValidation(run)
                 load(CatalogPage())
             } catch (e: CancellationException) {
                 throw e
             } catch (e: Exception) {
                 if (epoch == run) accountError = (e as? TwitchAuthException)?.message
-                    ?: "Sign-in failed. Check the Client ID and your network, then retry."
+                    ?: "Sign-in failed. Check your network, then retry."
             } finally {
-                if (epoch == run) signingIn = false
+                if (epoch == run) { signingIn = false; devicePrompt = null }
             }
         }
     }
 
-    private fun startValidation(run: Long) {
+    private fun startValidation(run: Long, firstCheck: Long? = null) {
         validationJob = scope.launch {
-            var retryAfter: Long? = null
+            var retryAfter = firstCheck
             while (isActive && epoch == run) {
                 val active = session ?: break
                 delay(retryAfter ?: validationDelay(active.expiresAtMillis, System.currentTimeMillis()))
@@ -336,6 +403,8 @@ internal class TwitchAccountState(
                 return@withLock null
             }
             session = replacement
+            // Twitch replaces the refresh token on every use, so the saved copy must follow.
+            if (remembered && replacement.accessToken != active.accessToken) vault?.save(replacement)
             replacement
         } catch (e: CancellationException) {
             throw e
@@ -343,7 +412,8 @@ internal class TwitchAccountState(
             if (epoch != run) return@withLock null
             if (e is TwitchAuthException && e.retryable && System.currentTimeMillis() < active.expiresAtMillis)
                 throw e
-            clear("Twitch couldn’t validate this session. Please sign in again.")
+            // A network problem at expiry must not delete a sign-in that can still be renewed at the next launch.
+            clear("Twitch couldn’t validate this session. Please sign in again.", forget = !(e is TwitchAuthException && e.retryable))
             null
         }
     }
@@ -366,12 +436,17 @@ internal class TwitchAccountState(
         }
     }
 
-    private fun clear(message: String?) {
+    private fun clear(message: String?, forget: Boolean = true) {
+        if (forget && remembered) vault?.clear()
+        remembered = false
         ++epoch
         ++request
         loginJob?.cancel()
         loadJob?.cancel()
         validationJob?.cancel()
+        liveJob?.cancel()
+        liveNow = emptyList()
+        loadingLive = false
         loginJob = null
         loadJob = null
         validationJob = null
@@ -379,6 +454,7 @@ internal class TwitchAccountState(
         chatRoom = null
         stopWatching()
         signingIn = false
+        devicePrompt = null
         loading = false
         pageError = null
         accountError = message
@@ -436,6 +512,53 @@ internal class TwitchAccountState(
 
     fun reload() = load(page, origin)
 
+    /** Live channels offered inside the player: the ones followed, or popular ones when none of those is live. */
+    var liveNow by mutableStateOf<List<HelixItem>>(emptyList())
+        private set
+    var livePopular by mutableStateOf(false)
+        private set
+    var loadingLive by mutableStateOf(false)
+        private set
+    private var liveJob: Job? = null
+
+    fun refreshLive() {
+        if (loadingLive) return
+        val run = epoch
+        loadingLive = true
+        liveJob = scope.launch {
+            try {
+                val followed = if (session == null && shelf.follows.isEmpty()) emptyList() else fetch(CatalogPage(TwitchSection.Following), run) ?: return@launch
+                val rows = followed.ifEmpty { fetch(CatalogPage(TwitchSection.Popular), run) ?: return@launch }
+                if (epoch != run) return@launch
+                livePopular = followed.isEmpty()
+                liveNow = rows.filter { it.live }
+            } catch (e: CancellationException) {
+                throw e
+            } catch (_: Exception) {
+                // The previous list stays; the menu says when there is none.
+            } finally {
+                if (epoch == run) loadingLive = false
+            }
+        }
+    }
+
+    /** One page from the account or, without one, from public data. Null when the sign-in ended meanwhile. */
+    private suspend fun fetch(target: CatalogPage, run: Long): List<HelixItem>? {
+        val initial = session ?: return gateway.guest(target, shelf.follows)
+        return try {
+            val own = gateway.list(initial, target)
+            // Channels followed on this computer are listed next to the account's own follows.
+            val local = shelf.follows.takeIf { it.isNotEmpty() && (target.section == TwitchSection.Following || target.section == TwitchSection.Channels) }
+            if (local == null) own
+            else own + gateway.guest(target, local).filter { extra -> own.none { it.broadcasterId == extra.broadcasterId } }
+        } catch (e: HelixException) {
+            if (e.status != 401) throw e
+            currentCoroutineContext().ensureActive()
+            val replacement = checkSession(initial, run) ?: return null
+            gateway.list(replacement, target)
+        }
+    }
+
     fun load(target: CatalogPage, parent: CatalogPage? = null) {
         val initial = session
         val run = epoch
@@ -454,18 +577,7 @@ internal class TwitchAccountState(
         if (!loading) return
         loadJob = scope.launch {
             try {
-                val result = if (initial == null) gateway.guest(target, shelf.follows) else try {
-                    val own = gateway.list(initial, target)
-                    // Channels followed on this computer are listed next to the account's own follows.
-                    val local = shelf.follows.takeIf { it.isNotEmpty() && (target.section == TwitchSection.Following || target.section == TwitchSection.Channels) }
-                    if (local == null) own
-                    else own + gateway.guest(target, local).filter { extra -> own.none { it.broadcasterId == extra.broadcasterId } }
-                } catch (e: HelixException) {
-                    if (e.status != 401) throw e
-                    ensureActive()
-                    val replacement = checkSession(initial, run) ?: return@launch
-                    gateway.list(replacement, target)
-                }
+                val result = fetch(target, run) ?: return@launch
                 if (isActive && epoch == run && serial == request) rows = result
             } catch (e: CancellationException) {
                 throw e
@@ -490,7 +602,8 @@ internal fun validationDelay(expiry: Long, now: Long) =
 @Composable
 internal fun rememberTwitchAccount(): TwitchAccountState {
     val scope = rememberCoroutineScope()
-    return remember(scope) { TwitchAccountState(scope, shelfStore = TwitchShelfStore()) }
+    return remember(scope) { TwitchAccountState(scope, shelfStore = TwitchShelfStore(), vault = TwitchSessionStore.forThisComputer(),
+        shield = SpoilerShield(SpoilerRulesStore())) }
 }
 
 private val Ink = Color(0xFF101118)
@@ -509,6 +622,7 @@ internal fun TwitchAccountUi(
     preferences: (() -> Unit)? = null,
     stats: (() -> Unit)? = null,
     openFile: (() -> Unit)? = null,
+    onSettings: ((DesktopSettings) -> Unit)? = null,
 ) {
     val user = account.session
     val search = remember { FocusRequester() }
@@ -567,7 +681,7 @@ internal fun TwitchAccountUi(
             }
             HorizontalDivider(color = Color(0xFF2D303D))
             if (user == null && (account.showLogin || account.signingIn)) {
-                LoginView(account, canWatch, Modifier.fillMaxSize().verticalScroll(rememberScrollState())
+                LoginView(account, Modifier.fillMaxSize().verticalScroll(rememberScrollState())
                     .padding(horizontal = gutter, vertical = 24.dp))
             } else if (selection != null && user != null) {
                 key(account.epoch, selection) {
@@ -580,14 +694,14 @@ internal fun TwitchAccountUi(
                 }
             } else key(account.epoch) {
                 val room = account.chatRoom.takeIf { user != null }
-                LaunchedEffect(Unit) {
-                    if (user == null && account.rows.isEmpty() && !account.loading && account.pageError == null)
+                LaunchedEffect(account.restoring) {
+                    if (!account.restoring && user == null && account.rows.isEmpty() && !account.loading && account.pageError == null)
                         account.load(CatalogPage(if (account.shelf.follows.isEmpty()) TwitchSection.Popular else TwitchSection.Following))
                 }
                 Row(Modifier.fillMaxSize()) {
                     if (room == null || viewportWidth >= 900.dp) {
                         Column(Modifier.weight(1f).fillMaxHeight().padding(horizontal = gutter)) {
-                            Catalog(account, user, search, settings.spoilerShield, canWatch)
+                            Catalog(account, user, search, settings, onSettings)
                         }
                     }
                     if (room != null && user != null) {
@@ -625,7 +739,7 @@ private fun LiveArchiveControls(account: TwitchAccountState) {
 }
 
 @Composable
-private fun LoginView(account: TwitchAccountState, canWatch: Boolean, modifier: Modifier) {
+private fun LoginView(account: TwitchAccountState, modifier: Modifier) {
     Column(modifier, horizontalAlignment = Alignment.CenterHorizontally) {
         Column(Modifier.widthIn(max = 700.dp).fillMaxWidth().clip(RoundedCornerShape(22.dp))
             .background(Brush.linearGradient(listOf(Color(0xFF33274F), Color(0xFF1C1D2D))))
@@ -634,42 +748,38 @@ private fun LoginView(account: TwitchAccountState, canWatch: Boolean, modifier: 
                 letterSpacing = 1.4.sp, fontWeight = FontWeight.ExtraBold)
             Text("See who’s live", fontSize = 30.sp, lineHeight = 36.sp,
                 fontWeight = FontWeight.Bold, color = MainText)
-            Text(if (canWatch) "Bring your follows, games, videos and clips into ThystTV. Open live streams and videos in the Twitch player, with live chat alongside."
-                else "Bring your follows, games, videos and clips into ThystTV. Watch on Twitch in your browser and open live chat here.",
+            Text("See the channels you follow on Twitch, write in chat and create clips. Watching and browsing work without an account.",
                 fontSize = 15.sp, lineHeight = 22.sp, color = MainText)
-            if (account.signingIn) {
+            val prompt = account.devicePrompt
+            if (prompt != null) DeviceCodeView(prompt) { account.disconnect() }
+            else if (account.signingIn) {
                 LinearProgressIndicator(Modifier.fillMaxWidth(), color = Accent)
-                Text("Finish signing in in your browser. This window will update automatically.", color = Quiet)
+                Text(if (account.ownApp) "Finish signing in in your browser. This window will update automatically." else "Asking Twitch for a sign-in code…", color = Quiet)
                 LibraryAction("Cancel sign-in", false) { account.disconnect() }
             } else {
-                TwitchInput(account.clientId, "Public Twitch Client ID", Modifier.fillMaxWidth(),
-                    onChange = { account.clientId = it.take(128) }, submit = account::signIn)
-                SelectionContainer {
-                    Text("Use a Public Twitch app with this exact redirect URL:\n${TwitchOAuth.REDIRECT_URI}",
-                        color = Quiet, fontSize = 13.sp, lineHeight = 19.sp)
-                }
-                Row(verticalAlignment = Alignment.CenterVertically) {
-                    Checkbox(checked = account.wantChat, onCheckedChange = {
+                if (account.ownApp) {
+                    TwitchInput(account.clientId, "Public Twitch Client ID", Modifier.fillMaxWidth(),
+                        onChange = { account.clientId = it.take(128) }, submit = account::signIn)
+                    SelectionContainer {
+                        Text("Use a Public Twitch app with this exact redirect URL:\n${TwitchOAuth.REDIRECT_URI}",
+                            color = Quiet, fontSize = 13.sp, lineHeight = 19.sp)
+                    }
+                    LoginOption("Read live chat", account.wantChat) {
                         account.wantChat = it
                         if (!it) account.wantChatWrite = false
-                    },
-                        modifier = Modifier.semantics { contentDescription = "Read live chat" })
-                    Text("Read live chat", color = MainText, fontSize = 14.sp)
-                }
-                if (account.wantChat) Row(verticalAlignment = Alignment.CenterVertically) {
-                    Checkbox(checked = account.wantChatWrite, onCheckedChange = { account.wantChatWrite = it },
-                        modifier = Modifier.semantics { contentDescription = "Allow sending chat messages" })
-                    Column(verticalArrangement = Arrangement.spacedBy(3.dp)) {
-                        Text("Allow sending chat messages", color = MainText, fontSize = 14.sp)
-                        Text("Messages you send post from your Twitch account.", color = Quiet, fontSize = 12.sp)
                     }
                 }
+                if (account.wantChat) LoginOption("Allow sending chat messages and creating clips", account.wantChatWrite,
+                    "Messages and clips are posted from your Twitch account.") { account.wantChatWrite = it }
+                if (account.canStaySignedIn) LoginOption("Stay signed in on this PC", account.staySignedIn,
+                    "Windows encrypts the sign-in for your Windows account.") { account.staySignedIn = it }
                 account.accountError?.let { Text(it, color = Warning, fontSize = 14.sp) }
                 Row(horizontalArrangement = Arrangement.spacedBy(8.dp)) {
-                    LibraryAction("Sign in with Twitch", true, account::signIn)
+                    LibraryAction("Sign in with Twitch", true) { if (account.ownApp) account.signIn() else account.signInWithCode() }
                     LibraryAction("Not now", false) { account.showLogin = false }
+                    LibraryAction(if (account.ownApp) "Use a code instead" else "Use your own Twitch app", false) { account.ownApp = !account.ownApp }
                 }
-                Text("Your password stays with Twitch. This preview keeps the sign-in in memory until you quit.",
+                Text("Your password stays with Twitch." + if (account.canStaySignedIn) "" else " The sign-in is kept in memory until you quit.",
                     color = Quiet, fontSize = 12.sp, lineHeight = 18.sp)
             }
         }
@@ -677,6 +787,36 @@ private fun LoginView(account: TwitchAccountState, canWatch: Boolean, modifier: 
             Spacer(Modifier.height(18.dp))
             Text("You can browse, watch and follow channels on this computer without signing in.",
                 color = Quiet, fontSize = 13.sp, lineHeight = 19.sp)
+        }
+    }
+}
+
+/** Twitch shows the same code, which proves the page belongs to this sign-in. */
+@Composable
+private fun DeviceCodeView(prompt: TwitchDevicePrompt, cancel: () -> Unit) {
+    var browserError by remember(prompt) { mutableStateOf(false) }
+    Text("Confirm this code on twitch.tv", color = MainText, fontSize = 16.sp, fontWeight = FontWeight.SemiBold)
+    SelectionContainer {
+        Text(prompt.userCode, color = Accent, fontSize = 38.sp, lineHeight = 46.sp, fontWeight = FontWeight.Bold, letterSpacing = 4.sp)
+    }
+    Text("Your browser should open by itself. Approve only if the page shows this exact code.", color = Quiet, fontSize = 14.sp, lineHeight = 20.sp)
+    LinearProgressIndicator(Modifier.fillMaxWidth(), color = Accent)
+    if (browserError) Text("Couldn’t open your browser. Go to twitch.tv/activate and enter the code.", color = Warning, fontSize = 13.sp)
+    Row(horizontalArrangement = Arrangement.spacedBy(8.dp)) {
+        LibraryAction("Open twitch.tv again", true) {
+            browserError = runCatching { java.awt.Desktop.getDesktop().browse(prompt.url) }.isFailure
+        }
+        LibraryAction("Cancel sign-in", false, cancel)
+    }
+}
+
+@Composable
+private fun LoginOption(label: String, checked: Boolean, detail: String? = null, change: (Boolean) -> Unit) {
+    Row(verticalAlignment = Alignment.CenterVertically) {
+        Checkbox(checked, change, modifier = Modifier.semantics { contentDescription = label })
+        Column(verticalArrangement = Arrangement.spacedBy(3.dp)) {
+            Text(label, color = MainText, fontSize = 14.sp)
+            detail?.let { Text(it, color = Quiet, fontSize = 12.sp) }
         }
     }
 }
@@ -714,9 +854,11 @@ private fun ColumnScope.Catalog(
     account: TwitchAccountState,
     user: TwitchSession?,
     search: FocusRequester,
-    shield: Boolean,
-    canWatch: Boolean,
+    settings: DesktopSettings,
+    onSettings: ((DesktopSettings) -> Unit)?,
 ) {
+    var shieldDialog by remember { mutableStateOf(false) }
+    if (shieldDialog) SpoilerShieldDialog(account.shield, settings.spoilerShield, { onSettings?.invoke(settings.copy(spoilerShield = it)) }) { shieldDialog = false }
     val scope = rememberCoroutineScope()
     var browserError by remember { mutableStateOf(false) }
     fun browse(item: HelixItem) {
@@ -727,7 +869,9 @@ private fun ColumnScope.Catalog(
     }
     Row(Modifier.fillMaxWidth().padding(vertical = 11.dp),
         horizontalArrangement = Arrangement.spacedBy(7.dp), verticalAlignment = Alignment.CenterVertically) {
-        Text(if (user == null) "Browsing without an account" else "@${user.login}", color = if (user == null) Quiet else Active, fontSize = 14.sp, fontWeight = FontWeight.SemiBold,
+        val problem = account.accountError.takeIf { user == null }
+        Text(if (user != null) "@${user.login}" else problem ?: if (account.restoring) "Restoring your sign-in…" else "Browsing without an account",
+            color = if (user != null) Active else if (problem != null) Warning else Quiet, fontSize = 14.sp, fontWeight = FontWeight.SemiBold,
             maxLines = 1, overflow = TextOverflow.Ellipsis, modifier = Modifier.weight(1f))
         LibraryAction("Refresh", false) { account.reload() }
         if (user == null) LibraryAction("Sign in", true) { account.showLogin = true }
@@ -754,7 +898,7 @@ private fun ColumnScope.Catalog(
             modifier = Modifier.weight(1f), maxLines = 1, overflow = TextOverflow.Ellipsis)
         if (account.page.section == TwitchSection.History && account.rows.isNotEmpty())
             LibraryAction("Clear history", false) { account.clearHistory() }
-        if (shield) Text("Spoiler Shield", color = Accent, fontSize = 12.sp)
+        LibraryAction("Spoiler Shield", settings.spoilerShield || account.shield.rules.rules.isNotEmpty()) { shieldDialog = true }
     }
     if (browserError) Text("Couldn’t open your default browser.", color = Warning, fontSize = 13.sp)
     if (account.loading) {
@@ -788,7 +932,7 @@ private fun ColumnScope.Catalog(
                 horizontalArrangement = Arrangement.spacedBy(14.dp),
             ) {
                 items(account.rows, key = { "${it.kind}:${it.id}" }) { item ->
-                    CatalogCard(item, shield, allowChat,
+                    CatalogCard(item, account.shield, settings.spoilerShield, allowChat,
                         onOpen = { browse(item) },
                         onWatch = if (TwitchPlay.from(item) != null) { { account.play(item); Unit } } else null,
                         drill = { account.drill(it, item) },
@@ -805,16 +949,17 @@ private fun ColumnScope.Catalog(
 
 @Composable
 private fun CatalogCard(
-    item: HelixItem, shield: Boolean, allowChat: Boolean, onOpen: () -> Unit,
+    item: HelixItem, shield: SpoilerShield, shieldAll: Boolean, allowChat: Boolean, onOpen: () -> Unit,
     onWatch: (() -> Unit)?,
     drill: (TwitchSection) -> Unit, chat: () -> Unit,
     following: Boolean, onFollow: (() -> Unit)?, saved: Boolean, onSave: (() -> Unit)?,
 ) {
     val game = item.kind == HelixKind.GAME
     val channel = item.kind == HelixKind.CHANNEL || item.kind == HelixKind.STREAM
-    val hidden = shield && !game
+    val spoilers = shield.view(item, shieldAll)
+    var spoilerMenu by remember { mutableStateOf(false) }
     val label = when {
-        item.live -> if (hidden) "LIVE" else item.viewers?.let { "LIVE   ·   $it viewers" } ?: "LIVE"
+        item.live -> if (spoilers.title) "LIVE" else item.viewers?.let { "LIVE   ·   $it viewers" } ?: "LIVE"
         item.kind == HelixKind.STREAM -> "STREAM"
         item.kind == HelixKind.GAME -> "GAME"
         item.kind == HelixKind.CHANNEL -> "CHANNEL"
@@ -834,24 +979,24 @@ private fun CatalogCard(
             .background(Brush.linearGradient(listOf(Color(0xFF3A335F), Color(0xFF212B42))))
             .clickable(onClickLabel = openLabel, onClick = open),
             contentAlignment = Alignment.Center) {
-            val url = if (hidden) "" else item.thumbnail
+            val url = if (spoilers.thumbnail) "" else item.thumbnail
             val bitmap by produceState<ImageBitmap?>(null, url) {
                 value = null
                 if (url.isNotEmpty()) value = fetchThumbnail(url)
             }
-            bitmap?.takeUnless { hidden }?.let {
+            bitmap?.takeUnless { spoilers.thumbnail }?.let {
                 Image(it, null, Modifier.fillMaxSize(),
                     contentScale = if (game || item.kind == HelixKind.CHANNEL) ContentScale.Fit else ContentScale.Crop)
-            } ?: Text(if (hidden) "Preview hidden" else item.title.take(2).uppercase(),
-                color = Accent, fontSize = if (hidden) 14.sp else 32.sp, fontWeight = FontWeight.Bold)
+            } ?: Text(if (spoilers.thumbnail) "Preview hidden" else item.title.take(2).uppercase(),
+                color = Accent, fontSize = if (spoilers.thumbnail) 14.sp else 32.sp, fontWeight = FontWeight.Bold)
             Text(label, color = if (item.live) Active else MainText, fontWeight = FontWeight.Bold, fontSize = 11.sp,
                 modifier = Modifier.align(Alignment.TopStart).padding(9.dp)
                     .background(Color(0xE6101118), RoundedCornerShape(5.dp)).padding(horizontal = 8.dp, vertical = 4.dp))
         }
         Column(Modifier.fillMaxWidth().padding(12.dp), verticalArrangement = Arrangement.spacedBy(7.dp)) {
-            Text(if (hidden && !channel) "Title hidden" else item.title, color = MainText, fontSize = 17.sp,
+            Text(if (spoilers.title && !channel) "Title hidden" else item.title, color = MainText, fontSize = 17.sp,
                 fontWeight = FontWeight.Bold, maxLines = 1, overflow = TextOverflow.Ellipsis)
-            if (!game) Text(if (hidden && channel) "@${item.login}" else item.subtitle, color = Quiet, fontSize = 13.sp,
+            if (!game) Text(if (spoilers.title) listOf("@${item.login}", item.gameName).filter { it.length > 1 }.joinToString(" · ") else item.subtitle, color = Quiet, fontSize = 13.sp,
                 lineHeight = 17.sp, maxLines = 2, minLines = 2, overflow = TextOverflow.Ellipsis)
             Row(Modifier.fillMaxWidth(), horizontalArrangement = Arrangement.spacedBy(6.dp)) {
                 LibraryAction(openLabel, true, open)
@@ -859,9 +1004,15 @@ private fun CatalogCard(
                 if (channel) onFollow?.let { LibraryAction(if (following) "Following ✓" else "Follow", false, it) }
                 if (channel && allowChat) LibraryAction("Chat", false, chat)
             }
-            if (channel) Row(horizontalArrangement = Arrangement.spacedBy(6.dp)) {
-                if (onWatch != null) LibraryAction("Videos", false) { drill(TwitchSection.Videos) }
-                LibraryAction("Clips", false) { drill(TwitchSection.Clips) }
+            if (!game) Row(horizontalArrangement = Arrangement.spacedBy(6.dp)) {
+                if (channel) {
+                    if (onWatch != null) LibraryAction("Videos", false) { drill(TwitchSection.Videos) }
+                    LibraryAction("Clips", false) { drill(TwitchSection.Clips) }
+                }
+                Box {
+                    LibraryAction("Spoilers", spoilers.covered) { spoilerMenu = true }
+                    SpoilerMenu(shield, item, spoilers, spoilerMenu) { spoilerMenu = false }
+                }
             }
         }
     }

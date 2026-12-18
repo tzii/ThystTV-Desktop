@@ -192,7 +192,7 @@ fun DesktopSettingsDialog(
                 SettingSwitch("Animated emotes", draft.animatedEmotes) { draft = draft.copy(animatedEmotes = it) }
                 SettingSwitch("7TV, BTTV and FFZ emotes", draft.thirdPartyEmotes) { draft = draft.copy(thirdPartyEmotes = it) }
                 SettingSwitch("Show messages from before you joined", draft.recentMessages) { draft = draft.copy(recentMessages = it) }
-                SettingSwitch("Spoiler Shield", draft.spoilerShield) { draft = draft.copy(spoilerShield = it) }
+                SettingSwitch("Hide spoilers everywhere", draft.spoilerShield) { draft = draft.copy(spoilerShield = it) }
             }
         },
         confirmButton = {
@@ -222,7 +222,7 @@ private fun <T : Enum<T>> SettingChoices(values: List<T>, selected: T, pick: (T)
 }
 
 @Composable
-private fun SettingSwitch(label: String, enabled: Boolean, change: (Boolean) -> Unit) {
+internal fun SettingSwitch(label: String, enabled: Boolean, change: (Boolean) -> Unit) {
     Row(
         modifier = Modifier.fillMaxWidth().toggleable(value = enabled, role = Role.Switch, onValueChange = change),
         verticalAlignment = Alignment.CenterVertically,

@@ -89,6 +89,18 @@ private class SampleFixture : AutoCloseable {
     }
 }
 
+/** The mini player's place: the lower right corner of the window's screen, clear of the taskbar. */
+private fun miniBounds(window: java.awt.Window, video: Pair<Int, Int>?): java.awt.Rectangle {
+    val config = window.graphicsConfiguration
+    val edge = java.awt.Toolkit.getDefaultToolkit().getScreenInsets(config)
+    val aspect = video?.takeIf { it.first > 0 && it.second > 0 }?.let { it.first.toDouble() / it.second }?.coerceIn(.5, 2.4) ?: (16.0 / 9)
+    val width = if (aspect < 1) 260 else 460
+    val frame = window.insets
+    val size = java.awt.Dimension(width + frame.left + frame.right, (width / aspect).toInt() + frame.top + frame.bottom)
+    val screen = config.bounds
+    return java.awt.Rectangle(screen.x + screen.width - edge.right - size.width - 16, screen.y + screen.height - edge.bottom - size.height - 16, size.width, size.height)
+}
+
 fun main() {
     DesktopPerformance.start()
     val fixture = SampleFixture()
@@ -107,6 +119,9 @@ fun main() {
             var beforeFullscreen by remember { mutableStateOf(WindowPlacement.Floating) }
             var frame by remember { mutableStateOf<java.awt.Window?>(null) }
             var floatingBounds by remember { mutableStateOf<java.awt.Rectangle?>(null) }
+            var mini by remember { mutableStateOf(false) }
+            /** Where the window was before the mini player, and whether it was maximized. */
+            var beforeMini by remember { mutableStateOf<Pair<java.awt.Rectangle, Boolean>?>(null) }
             // Twitch browsing/video uses a separate backend. Instantiate just one native player
             // only after the user requests valid local/sample playback; retain it across visits.
             var wantLocalPlayer by remember { mutableStateOf(false) }
@@ -159,6 +174,8 @@ fun main() {
             val statsStore = remember { WatchStatsStore() }
             var settings by remember { mutableStateOf(settingsStore.load()) }
             var stats by remember { mutableStateOf(statsStore.load()) }
+            val twitchLogStore = remember { TwitchWatchLogStore() }
+            var twitchLog by remember { mutableStateOf(twitchLogStore.load()) }
             var activeDialog by remember { mutableStateOf<LibraryDialog?>(null) }
             var playbackMode by remember { mutableStateOf("Video") }
             var modeNotice by remember { mutableStateOf<String?>(null) }
@@ -168,6 +185,7 @@ fun main() {
             var sleepLabel by remember { mutableStateOf<String?>(null) }
             var watchingSince by remember { mutableLongStateOf(0L) }
             var watchingItem by remember { mutableStateOf<DemoItem?>(null) }
+            var watchingTwitch by remember { mutableStateOf<HelixItem?>(null) }
             var speedIndex by remember { mutableIntStateOf(0) }
             var fixtureError by remember { mutableStateOf<String?>(null) }
             var diagnostics by remember { mutableStateOf("") }
@@ -217,6 +235,7 @@ fun main() {
             }
 
             fun toggleFullscreen() {
+                if (mini) { mini = false; return }
                 if (!isFull) {
                     beforeFullscreen = windowState.placement
                     floatingBounds = frame?.bounds?.takeIf { windowState.placement == WindowPlacement.Floating }
@@ -236,10 +255,18 @@ fun main() {
             fun flushWatchTime() {
                 val start = watchingSince
                 val item = watchingItem
+                val channel = watchingTwitch
                 watchingSince = 0
                 watchingItem = null
+                watchingTwitch = null
                 if (item != null && start != 0L) {
-                    val updated = stats.add(item, (System.nanoTime() - start).coerceAtLeast(0L) / 1_000_000L)
+                    val elapsed = (System.nanoTime() - start).coerceAtLeast(0L) / 1_000_000L
+                    val logged = channel?.let { twitchLog.add(it, elapsed, java.time.LocalDate.now()) } ?: twitchLog
+                    if (logged != twitchLog) {
+                        twitchLog = logged
+                        if (!twitchLogStore.save(logged)) System.err.println("[thysttv] Could not save Twitch watch time")
+                    }
+                    val updated = stats.add(item, elapsed)
                     if (updated != stats) {
                         stats = updated
                         if (!statsStore.save(updated)) System.err.println("[thysttv] Could not save local watch time")
@@ -282,7 +309,7 @@ fun main() {
                 sleepStep = 0
                 sleepDeadline = 0
                 open = null
-                if (isFull) toggleFullscreen()
+                if (isFull || mini) toggleFullscreen()
             }
 
             fun restart() {
@@ -454,11 +481,13 @@ fun main() {
             val playbackActive = current != null && loadedRequestId == current.requestId
             val countWatch = playbackActive && playbackMode != "Chat only" && playerState?.isPlaying == true
             LaunchedEffect(current, countWatch) {
-                if (countWatch) {
+                while (countWatch) {
                     val start = System.nanoTime()
                     watchingItem = current.item
+                    watchingTwitch = twitch?.play?.let { it.returnLive ?: it.item }
                     watchingSince = start
-                    try { awaitCancellation() } finally {
+                    // Saved every few minutes, so a crash or power cut loses little and time lands on the right day.
+                    try { delay(5 * 60_000L) } finally {
                         if (watchingSince == start) flushWatchTime()
                     }
                 }
@@ -567,6 +596,7 @@ fun main() {
                 } else {
                     when (event.key) {
                         Key.M -> if (current != null) { toggleMute(); player != null } else false
+                        Key.I -> if (current != null) { mini = !mini; true } else false
                         Key.F, Key.F11 -> if (current != null) { toggleFullscreen(); true } else false
                         Key.K, Key.Spacebar -> if (current != null && playbackMode != "Chat only") { togglePlayback(); true } else false
                         Key.J -> skip(false)
@@ -577,7 +607,7 @@ fun main() {
                             true
                         } else false
                         Key.Escape -> when {
-                            isFull -> { toggleFullscreen(); true }
+                            isFull || mini -> { toggleFullscreen(); true }
                             current != null -> { goBack(); true }
                             else -> false
                         }
@@ -588,12 +618,12 @@ fun main() {
 
             Window(
                 onCloseRequest = { closeApp() }, state = windowState,
-                title = "ThystTV Desktop • Windows preview",
+                title = "ThystTV Desktop • Windows preview", alwaysOnTop = mini,
                 // Bubble shortcuts after buttons, sliders and text fields have handled the key.
                 onKeyEvent = { handleKey(it) }
             ) {
                 SideEffect {
-                    window.minimumSize = java.awt.Dimension(560, 360)
+                    window.minimumSize = if (mini) java.awt.Dimension(260, 180) else java.awt.Dimension(560, 360)
                     frame = window
                 }
                 // With a display scale above 100%, leaving fullscreen restores the window in unscaled pixels while
@@ -611,6 +641,19 @@ fun main() {
                     delay(60)
                     window.setBounds(bounds.x, bounds.y, bounds.width + 1, bounds.height)
                     window.bounds = bounds
+                }
+                LaunchedEffect(mini) {
+                    if (mini) {
+                        val maximized = windowState.placement == WindowPlacement.Maximized || (isFull && beforeFullscreen == WindowPlacement.Maximized)
+                        if (windowState.placement == WindowPlacement.Fullscreen) { beforeFullscreen = WindowPlacement.Floating; windowState.placement = WindowPlacement.Floating; delay(250) }
+                        if (windowState.placement == WindowPlacement.Maximized) { windowState.placement = WindowPlacement.Floating; delay(150) }
+                        beforeMini = window.bounds to maximized
+                        window.bounds = miniBounds(window, twitch?.let { player?.mediaProperties?.value }?.let { (it.videoWidth ?: 0) to (it.videoHeight ?: 0) })
+                    } else beforeMini?.let { (bounds, maximized) ->
+                        beforeMini = null
+                        window.bounds = bounds
+                        if (maximized) { delay(60); windowState.placement = WindowPlacement.Maximized }
+                    }
                 }
                 LaunchedEffect(pickingFile) {
                     if (!pickingFile) return@LaunchedEffect
@@ -719,6 +762,7 @@ fun main() {
                                     settings = settings,
                                     onOpenFile = { pickingFile = true },
                                     onOpenFeed = { pickingFeed = true },
+                                    onChangeSettings = ::saveSettings,
                                 )
                             }
                         } else {
@@ -734,14 +778,16 @@ fun main() {
                             val properties = if ((local != null || twitch != null) && active) player?.mediaProperties?.collectAsState()?.value else null
                             val duration = twitch?.duration(properties?.durationMillis)
                                 ?: properties?.durationMillis?.takeIf { it > 0 } ?: current.item.durationMillis
-                            val shownTitle = if (twitch != null && settings.spoilerShield) "@${twitch.play.item.login}" else current.item.title
+                            val spoilers = twitch?.let { twitchAccount.shield.view(it.play.item, settings.spoilerShield) }
+                            val shielded = spoilers?.title ?: settings.spoilerShield
+                            val shownTitle = if (twitch != null && shielded) "@${twitch.play.item.login}" else current.item.title
                             val width = properties?.videoWidth ?: 0
                             val height = properties?.videoHeight ?: 0
                             val aspect = if (width > 0 && height > 0) width.toFloat() / height else 16f / 9f
                             val status = error ?: modeNotice ?: if (!active) "Preparing $shownTitle" else
                                 listOfNotNull(shownTitle, diagnostics.ifEmpty { null }).joinToString(" · ")
                             // Read fast-moving progress in the player subtree, not while browsing.
-                            val position = if (vod && !settings.spoilerShield && active && playbackMode != "Chat only") {
+                            val position = if (vod && !shielded && active && playbackMode != "Chat only") {
                                 player?.currentPositionMillis?.collectAsState()?.value ?: 0L
                             } else 0L
                             var savedChatLayout by remember(current.item.channel) {
@@ -751,7 +797,7 @@ fun main() {
                             val playerChat: (@Composable (Modifier) -> Unit)? = when {
                                 twitch != null -> { modifier ->
                                     NativeTwitchChat(twitch.play, twitchAccount.session,
-                                        player?.currentPositionMillis?.takeIf { active }, settings, modifier)
+                                        player?.currentPositionMillis?.takeIf { active }, settings.copy(spoilerShield = shielded), modifier)
                                 }
                                 replay != null -> { modifier ->
                                     ImportedChatReplayPanel(replay,
@@ -771,8 +817,12 @@ fun main() {
                                 onBack = ::goBack,
                                 positionMillis = position, durationMillis = duration,
                                 onSeek = if (vod && active && playbackMode != "Chat only") ::seekVideo else null,
-                                spoilerShield = settings.spoilerShield,
-                                onToggleSpoilers = if (vod) ({ saveSettings(settings.copy(spoilerShield = !settings.spoilerShield)) }) else null,
+                                spoilerShield = shielded,
+                                onToggleSpoilers = if (vod) ({
+                                    // A covered Twitch video is revealed by itself; anything else switches the shield for everything.
+                                    if (twitch != null && spoilers?.covered == true) twitchAccount.shield.toggleReveal(twitch.play.item)
+                                    else saveSettings(settings.copy(spoilerShield = !settings.spoilerShield))
+                                }) else null,
                                 speed = "${Speeds[speedIndex].toString().removeSuffix(".0")}×",
                                 onSpeed = if ((vod || twitch?.window?.atLive == false) && active && speedControl != null) ({
                                     speedIndex = (speedIndex + 1) % Speeds.size
@@ -802,7 +852,8 @@ fun main() {
                                         onTwitchPlayer = if (twitchAccount.session != null && TwitchWatchTarget.from(media.play.item) != null) ({
                                             goBack()
                                             twitchAccount.watch(media.play.item)
-                                        }) else null)
+                                        }) else null,
+                                        channel = { ChannelControls(twitchAccount, media.play, settings) })
                                 } },
                                 onDvrRewind = if (activeDvr != null && current.replay == null && !rewinding && active)
                                     ::rewindLocalFeed else null,
@@ -827,6 +878,7 @@ fun main() {
                                 volume = settings.volume, onVolume = { saveSettings(settings.withVolume(it)) },
                                 initialChatMode = settings.chatMode.name,
                                 chatFontScale = settings.chatFontSize.spSize / 13f, chatTimestamps = settings.timestamps,
+                                mini = mini, onMini = { mini = !mini },
                                 playbackMode = playbackMode, onPlaybackMode = if (active) ::changeMode else null,
                                 chatLayoutKey = current.item.channel,
                                 chatLayout = savedChatLayout,
@@ -854,7 +906,12 @@ fun main() {
                         }
                         when (activeDialog) {
                             LibraryDialog.Settings -> DesktopSettingsDialog(settings, ::saveSettings) { activeDialog = null }
-                            LibraryDialog.Stats -> WatchStatsDialog(stats) { activeDialog = null }
+                            LibraryDialog.Stats -> WatchStatsDialog(stats, twitchLog, onClear = {
+                                flushWatchTime()
+                                stats = WatchStats()
+                                twitchLog = TwitchWatchLog()
+                                if (!statsStore.save(stats) || !twitchLogStore.save(twitchLog)) System.err.println("[thysttv] Could not clear watch time")
+                            }) { activeDialog = null }
                             LibraryDialog.Twitch -> TwitchLinksDialog { activeDialog = null }
                             null -> Unit
                         }

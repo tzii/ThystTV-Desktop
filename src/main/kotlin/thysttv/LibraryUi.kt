@@ -61,6 +61,7 @@ internal fun LibraryUi(
     settings: DesktopSettings = DesktopSettings(spoilerShield = spoilerShield),
     onOpenFile: (() -> Unit)? = null,
     onOpenFeed: (() -> Unit)? = null,
+    onChangeSettings: ((DesktopSettings) -> Unit)? = null,
 ) {
     var savedOnly by rememberSaveable { mutableStateOf(false) }
     var query by rememberSaveable { mutableStateOf("") }
@@ -73,7 +74,7 @@ internal fun LibraryUi(
         query = ""
     }
     if (twitchAccount?.showingTwitch == true) {
-        TwitchAccountUi(twitchAccount, settings, onTwitch, onSettings, onStats, onOpenFile)
+        TwitchAccountUi(twitchAccount, settings, onTwitch, onSettings, onStats, onOpenFile, onChangeSettings)
         return
     }
     LaunchedEffect(query, savedOnly, filter) { scroll.scrollTo(0) }
