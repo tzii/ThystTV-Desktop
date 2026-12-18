@@ -39,7 +39,8 @@ import javax.net.ssl.HttpsURLConnection
 
 internal enum class TwitchSection(val label: String) {
     Following("Following"), Channels("Channels"), Popular("Popular"), Games("Games"),
-    Search("Search"), SearchGames("Categories"), Streams("Streams"), Videos("Videos"), Clips("Clips")
+    Search("Search"), SearchGames("Categories"), Streams("Streams"), Videos("Videos"), Clips("Clips"),
+    Saved("Saved"), History("History")
 }
 
 internal data class CatalogPage(
@@ -54,6 +55,10 @@ internal interface TwitchGateway {
     suspend fun revoke(session: TwitchSession)
     suspend fun list(session: TwitchSession, page: CatalogPage): List<HelixItem>
     suspend fun liveArchive(session: TwitchSession, item: HelixItem): TwitchLiveArchive? = null
+    /** Browsing without an account. [follows] are the channels followed on this computer. */
+    suspend fun guest(page: CatalogPage, follows: List<HelixItem>): List<HelixItem> = emptyList()
+    suspend fun resolve(link: TwitchLink): HelixItem? = null
+    suspend fun recording(item: HelixItem): TwitchRecording? = null
 }
 
 private class RealTwitchGateway : TwitchGateway {
@@ -76,8 +81,35 @@ private class RealTwitchGateway : TwitchGateway {
                 TwitchSection.Streams -> api.popular(page.argument)
                 TwitchSection.Videos -> api.videos(page.argument)
                 TwitchSection.Clips -> api.clips(page.argument)
+                TwitchSection.Saved, TwitchSection.History -> emptyList()
             }
         }
+
+    private val public = TwitchGql()
+    override suspend fun guest(page: CatalogPage, follows: List<HelixItem>): List<HelixItem> = when (page.section) {
+        TwitchSection.Following -> public.live(follows.map { it.id })
+        TwitchSection.Channels -> follows
+        TwitchSection.Popular -> public.popular()
+        TwitchSection.Games -> public.games()
+        TwitchSection.Search -> public.search(page.argument)
+        TwitchSection.SearchGames -> public.searchGames(page.argument)
+        TwitchSection.Streams -> public.popular(page.argument)
+        TwitchSection.Videos -> public.videos(page.argument)
+        TwitchSection.Clips -> public.clips(page.argument)
+        TwitchSection.Saved, TwitchSection.History -> emptyList()
+    }
+
+    override suspend fun resolve(link: TwitchLink): HelixItem? {
+        val path = URI(link.url).path.trim('/')
+        return when {
+            link.url.startsWith("https://clips.twitch.tv/") -> public.clip(path)
+            path.startsWith("videos/") -> public.video(path.removePrefix("videos/"))
+            else -> public.channel(path)
+        }
+    }
+
+    override suspend fun recording(item: HelixItem): TwitchRecording? =
+        public.recording(item.login, item.id.takeIf { item.kind == HelixKind.STREAM })
 }
 
 // State is owned by the window, not a catalog card or a route. Nothing here is saveable.
@@ -87,7 +119,43 @@ internal class TwitchAccountState(
     private val scope: CoroutineScope,
     private val gateway: TwitchGateway = RealTwitchGateway(),
     initialClientId: String = System.getenv("THYSTTV_TWITCH_CLIENT_ID").orEmpty(),
+    private val shelfStore: TwitchShelfStore? = null,
 ) {
+    /** The next item for the native player. The window takes it and sets this back to null. */
+    var nativePlay by mutableStateOf<TwitchPlay?>(null)
+    var showLogin by mutableStateOf(false)
+    var shelf by mutableStateOf(shelfStore?.load() ?: TwitchShelf())
+        private set
+
+    private fun updateShelf(next: TwitchShelf) {
+        if (next == shelf) return
+        shelf = next
+        shelfStore?.let { store -> if (!store.save(next)) System.err.println("[thysttv] Could not save the Twitch library") }
+        if (session == null && page.section == TwitchSection.Channels) rows = next.follows
+        if (page.section == TwitchSection.Saved) rows = next.saved
+        if (page.section == TwitchSection.History) rows = next.history
+    }
+
+    fun toggleFollow(item: HelixItem) = updateShelf(shelf.toggleFollow(item))
+    fun toggleSaved(item: HelixItem) = updateShelf(shelf.toggleSaved(item))
+    fun watched(item: HelixItem) = updateShelf(shelf.watched(item))
+    fun clearHistory() = updateShelf(shelf.copy(history = emptyList()))
+
+    fun play(item: HelixItem, startMillis: Long? = null): Boolean {
+        nativePlay = TwitchPlay.from(item)?.copy(startMillis = startMillis) ?: return false
+        return true
+    }
+
+    /** Continue a live stream from its recording. Null [backMillis] starts at the beginning. */
+    suspend fun playRecording(live: HelixItem, backMillis: Long?): Boolean {
+        val found = gateway.recording(live) ?: return false
+        val item = HelixItem(HelixKind.VIDEO, found.videoId, live.title, live.subtitle, live.broadcasterId, live.login,
+            url = "https://www.twitch.tv/videos/${found.videoId}", vodDurationMillis = found.lengthMillis.takeIf { it > 0 },
+            gameId = live.gameId, gameName = live.gameName)
+        nativePlay = TwitchPlay(item, if (backMillis == null) 0L else (found.lengthMillis - backMillis).coerceAtLeast(0), live)
+        return true
+    }
+
     var showingTwitch by mutableStateOf(true)
     var clientId by mutableStateOf(initialClientId.take(128))
     var wantChat by mutableStateOf(true)
@@ -222,6 +290,7 @@ internal class TwitchAccountState(
                 val signedIn = gateway.login(id, wantChat, wantChat && wantChatWrite)
                 if (epoch != run || !isActive) return@launch
                 session = signedIn
+                showLogin = false
                 startValidation(run)
                 load(CatalogPage())
             } catch (e: CancellationException) {
@@ -322,8 +391,40 @@ internal class TwitchAccountState(
     fun search(games: Boolean = false) {
         val q = query.trim()
         if (q.isEmpty()) return
+        if ('/' in q && openLink(q)) return
         load(CatalogPage(if (games) TwitchSection.SearchGames else TwitchSection.Search, q,
             if (games) "Categories · $q" else "Channels · $q"))
+    }
+
+    /** A pasted channel, video or clip link opens directly, including a video's ?t= position. */
+    private fun openLink(text: String): Boolean {
+        val handoff = TwitchVodHandoff.parseLink(text)
+        val link = TwitchLink.parse(text) ?: handoff?.let { TwitchLink.parse("https://www.twitch.tv/videos/${it.vodId}") } ?: return false
+        val run = epoch
+        val serial = ++request
+        loadJob?.cancel()
+        pageError = null
+        page = CatalogPage(TwitchSection.Search, text, link.label)
+        rows = emptyList()
+        loading = true
+        loadJob = scope.launch {
+            try {
+                val item = gateway.resolve(link)
+                if (epoch != run || serial != request) return@launch
+                if (item == null) pageError = "That link isn’t available on Twitch."
+                else {
+                    rows = listOf(item)
+                    play(item, handoff?.positionMillis)
+                }
+            } catch (e: CancellationException) {
+                throw e
+            } catch (e: Exception) {
+                if (epoch == run && serial == request) pageError = (e as? HelixException)?.message ?: "Couldn’t open that link."
+            } finally {
+                if (epoch == run && serial == request) loading = false
+            }
+        }
+        return true
     }
 
     fun drill(section: TwitchSection, item: HelixItem) {
@@ -335,7 +436,7 @@ internal class TwitchAccountState(
     fun reload() = load(page, origin)
 
     fun load(target: CatalogPage, parent: CatalogPage? = null) {
-        val initial = session ?: return
+        val initial = session
         val run = epoch
         val serial = ++request
         loadJob?.cancel()
@@ -343,12 +444,21 @@ internal class TwitchAccountState(
         page = target
         navigationProbe = DesktopPerformance.beginCatalog(target.section)
         origin = parent
-        rows = emptyList()
-        loading = true
+        rows = when (target.section) {
+            TwitchSection.Saved -> shelf.saved
+            TwitchSection.History -> shelf.history
+            else -> emptyList()
+        }
+        loading = target.section != TwitchSection.Saved && target.section != TwitchSection.History
+        if (!loading) return
         loadJob = scope.launch {
             try {
-                val result = try {
-                    gateway.list(initial, target)
+                val result = if (initial == null) gateway.guest(target, shelf.follows) else try {
+                    val own = gateway.list(initial, target)
+                    // Channels followed on this computer are listed next to the account's own follows.
+                    val local = shelf.follows.takeIf { it.isNotEmpty() && (target.section == TwitchSection.Following || target.section == TwitchSection.Channels) }
+                    if (local == null) own
+                    else own + gateway.guest(target, local).filter { extra -> own.none { it.broadcasterId == extra.broadcasterId } }
                 } catch (e: HelixException) {
                     if (e.status != 401) throw e
                     ensureActive()
@@ -360,7 +470,7 @@ internal class TwitchAccountState(
                 throw e
             } catch (e: Exception) {
                 if (epoch != run || serial != request) return@launch
-                if (e is HelixException && e.status == 401) clear("Twitch rejected this session. Please sign in again.")
+                if (initial != null && e is HelixException && e.status == 401) clear("Twitch rejected this session. Please sign in again.")
                 else pageError = when (e) {
                     is TwitchAuthException -> "Couldn’t verify access with Twitch. Check your connection and retry."
                     is HelixException -> e.message
@@ -379,7 +489,7 @@ internal fun validationDelay(expiry: Long, now: Long) =
 @Composable
 internal fun rememberTwitchAccount(): TwitchAccountState {
     val scope = rememberCoroutineScope()
-    return remember(scope) { TwitchAccountState(scope) }
+    return remember(scope) { TwitchAccountState(scope, shelfStore = TwitchShelfStore()) }
 }
 
 private val Ink = Color(0xFF101118)
@@ -421,7 +531,7 @@ internal fun TwitchAccountUi(
                 it.key == Key.Escape && selection != null -> { account.stopWatching(); true }
                 it.key == Key.Escape && account.chatRoom != null -> { account.chatRoom = null; true }
                 it.key == Key.Escape && account.origin != null -> { account.load(account.origin!!); true }
-                it.key == Key.F && it.isCtrlPressed && user != null && selection == null &&
+                it.key == Key.F && it.isCtrlPressed && !account.showLogin && !account.signingIn && selection == null &&
                     (account.chatRoom == null || viewportWidth >= 900.dp) -> { search.requestFocus(); true }
                 else -> false
             }
@@ -432,8 +542,9 @@ internal fun TwitchAccountUi(
                 Text("ThystTV", color = MainText, fontSize = 21.sp, fontWeight = FontWeight.Bold)
                 Spacer(Modifier.width(10.dp))
                 LibraryAction("Twitch", true) {
+                    account.showLogin = false
                     if (selection != null) account.stopWatching()
-                    else if (user != null) account.load(CatalogPage())
+                    else account.load(CatalogPage(if (user == null && account.shelf.follows.isEmpty()) TwitchSection.Popular else TwitchSection.Following))
                 }
                 LibraryAction("Previews", false) {
                     if (account.signingIn) account.disconnect()
@@ -447,16 +558,17 @@ internal fun TwitchAccountUi(
                 links?.let { LibraryAction("Saved links", false, it) }
                 stats?.let { LibraryAction("Stats", false, it) }
                 preferences?.let { LibraryAction("Settings", false, it) }
-                if (user != null && canWatch && selection == null)
+                if (user != null && canWatch && selection == null) {
                     LibraryAction("Open VoD position", false) { handoffDialog = true }
                     LibraryAction("Shared VoD folder", false) { folderDialog = true }
+                }
                 if (selection != null) LibraryAction("Sign out", false) { account.disconnect() }
             }
             HorizontalDivider(color = Color(0xFF2D303D))
-            if (user == null) {
+            if (user == null && (account.showLogin || account.signingIn)) {
                 LoginView(account, canWatch, Modifier.fillMaxSize().verticalScroll(rememberScrollState())
                     .padding(horizontal = gutter, vertical = 24.dp))
-            } else if (selection != null) {
+            } else if (selection != null && user != null) {
                 key(account.epoch, selection) {
                     TwitchPlaybackUi(selection, user, settings, embedHost, account.watchProgress, account::stopWatching,
                         extraControls = if (selection.returnLive != null) ({
@@ -466,14 +578,18 @@ internal fun TwitchAccountUi(
                         }) else null)
                 }
             } else key(account.epoch) {
-                val room = account.chatRoom
+                val room = account.chatRoom.takeIf { user != null }
+                LaunchedEffect(Unit) {
+                    if (user == null && account.rows.isEmpty() && !account.loading && account.pageError == null)
+                        account.load(CatalogPage(if (account.shelf.follows.isEmpty()) TwitchSection.Popular else TwitchSection.Following))
+                }
                 Row(Modifier.fillMaxSize()) {
                     if (room == null || viewportWidth >= 900.dp) {
                         Column(Modifier.weight(1f).fillMaxHeight().padding(horizontal = gutter)) {
                             Catalog(account, user, search, settings.spoilerShield, canWatch)
                         }
                     }
-                    if (room != null) {
+                    if (room != null && user != null) {
                         val pane = if (viewportWidth < 900.dp) Modifier.fillMaxWidth() else Modifier.width(350.dp)
                         key(room.broadcasterId) {
                             TwitchChatPanel(user, room.broadcasterId, room.login, { account.chatRoom = null },
@@ -548,14 +664,17 @@ private fun LoginView(account: TwitchAccountState, canWatch: Boolean, modifier: 
                     }
                 }
                 account.accountError?.let { Text(it, color = Warning, fontSize = 14.sp) }
-                LibraryAction("Sign in with Twitch", true, account::signIn)
+                Row(horizontalArrangement = Arrangement.spacedBy(8.dp)) {
+                    LibraryAction("Sign in with Twitch", true, account::signIn)
+                    LibraryAction("Not now", false) { account.showLogin = false }
+                }
                 Text("Your password stays with Twitch. This preview keeps the sign-in in memory until you quit.",
                     color = Quiet, fontSize = 12.sp, lineHeight = 18.sp)
             }
         }
         if (!account.signingIn) {
             Spacer(Modifier.height(18.dp))
-            Text("No Client ID? Choose Previews for the sample player or open a local video.",
+            Text("You can browse, watch and follow channels on this computer without signing in.",
                 color = Quiet, fontSize = 13.sp, lineHeight = 19.sp)
         }
     }
@@ -592,7 +711,7 @@ private fun TwitchInput(
 @Composable
 private fun ColumnScope.Catalog(
     account: TwitchAccountState,
-    user: TwitchSession,
+    user: TwitchSession?,
     search: FocusRequester,
     shield: Boolean,
     canWatch: Boolean,
@@ -607,20 +726,22 @@ private fun ColumnScope.Catalog(
     }
     Row(Modifier.fillMaxWidth().padding(vertical = 11.dp),
         horizontalArrangement = Arrangement.spacedBy(7.dp), verticalAlignment = Alignment.CenterVertically) {
-        Text("@${user.login}", color = Active, fontSize = 14.sp, fontWeight = FontWeight.SemiBold,
+        Text(if (user == null) "Browsing without an account" else "@${user.login}", color = if (user == null) Quiet else Active, fontSize = 14.sp, fontWeight = FontWeight.SemiBold,
             maxLines = 1, overflow = TextOverflow.Ellipsis, modifier = Modifier.weight(1f))
         LibraryAction("Refresh", false) { account.reload() }
-        LibraryAction("Sign out", false) { account.disconnect() }
+        if (user == null) LibraryAction("Sign in", true) { account.showLogin = true }
+        else LibraryAction("Sign out", false) { account.disconnect() }
     }
     Row(Modifier.fillMaxWidth().horizontalScroll(rememberScrollState()),
         horizontalArrangement = Arrangement.spacedBy(6.dp)) {
-        listOf(TwitchSection.Following, TwitchSection.Channels, TwitchSection.Popular, TwitchSection.Games).forEach {
+        listOf(TwitchSection.Following, TwitchSection.Channels, TwitchSection.Popular, TwitchSection.Games,
+            TwitchSection.Saved, TwitchSection.History).forEach {
             LibraryAction(it.label, account.page.section == it) { account.load(CatalogPage(it)) }
         }
     }
     Row(Modifier.fillMaxWidth().padding(top = 12.dp), horizontalArrangement = Arrangement.spacedBy(6.dp),
         verticalAlignment = Alignment.CenterVertically) {
-        TwitchInput(account.query, "Search Twitch   ·   Ctrl F", Modifier.weight(1f).focusRequester(search),
+        TwitchInput(account.query, "Search Twitch or paste a link   ·   Ctrl F", Modifier.weight(1f).focusRequester(search),
             onChange = { account.query = it.take(150) }, submit = { account.search() })
         LibraryAction("Channels", account.page.section == TwitchSection.Search) { account.search() }
         LibraryAction("Games", account.page.section == TwitchSection.SearchGames) { account.search(true) }
@@ -630,6 +751,8 @@ private fun ColumnScope.Catalog(
         account.origin?.let { previous -> LibraryAction("Back", false) { account.load(previous) } }
         Text(account.page.heading, color = MainText, fontSize = 22.sp, fontWeight = FontWeight.Bold,
             modifier = Modifier.weight(1f), maxLines = 1, overflow = TextOverflow.Ellipsis)
+        if (account.page.section == TwitchSection.History && account.rows.isNotEmpty())
+            LibraryAction("Clear history", false) { account.clearHistory() }
         if (shield) Text("Spoiler Shield", color = Accent, fontSize = 12.sp)
     }
     if (browserError) Text("Couldn’t open your default browser.", color = Warning, fontSize = 13.sp)
@@ -644,7 +767,9 @@ private fun ColumnScope.Catalog(
             verticalArrangement = Arrangement.spacedBy(12.dp)) {
             Text(error ?: when (account.page.section) {
                 TwitchSection.Following -> "Nobody you follow is live right now. Try Popular or browse your channels."
-                TwitchSection.Channels -> "You don’t follow any channels yet."
+                TwitchSection.Channels -> "You don’t follow any channels yet. Use Follow on any channel to keep it here."
+                TwitchSection.Saved -> "Nothing saved yet. Use Save on a video or clip to keep it here."
+                TwitchSection.History -> "Streams and videos you watch appear here. History stays on this computer."
                 TwitchSection.Search, TwitchSection.SearchGames -> "No results. Try a different name."
                 else -> "There’s nothing to show here right now."
             }, color = if (error == null) Quiet else Warning, fontSize = 15.sp)
@@ -652,7 +777,7 @@ private fun ColumnScope.Catalog(
             else LibraryAction("Browse popular streams", true) { account.load(CatalogPage(TwitchSection.Popular)) }
         }
     } else {
-        val allowChat = "user:read:chat" in user.scopes
+        val allowChat = user != null && "user:read:chat" in user.scopes
         key(account.page) {
             LazyVerticalGrid(
                 columns = GridCells.Adaptive(263.dp),
@@ -664,9 +789,13 @@ private fun ColumnScope.Catalog(
                 items(account.rows, key = { "${it.kind}:${it.id}" }) { item ->
                     CatalogCard(item, shield, allowChat,
                         onOpen = { browse(item) },
-                        onWatch = if (canWatch && TwitchWatchTarget.from(item) != null) { { account.watch(item) } } else null,
+                        onWatch = if (TwitchPlay.from(item) != null) { { account.play(item); Unit } } else null,
                         drill = { account.drill(it, item) },
-                        chat = { account.chatRoom = item })
+                        chat = { account.chatRoom = item },
+                        following = account.shelf.isFollowing(item),
+                        onFollow = if (item.broadcasterId.isNotBlank()) { { account.toggleFollow(item) } } else null,
+                        saved = account.shelf.isSaved(item),
+                        onSave = if (item.kind == HelixKind.VIDEO || item.kind == HelixKind.CLIP) { { account.toggleSaved(item) } } else null)
                 }
             }
         }
@@ -678,6 +807,7 @@ private fun CatalogCard(
     item: HelixItem, shield: Boolean, allowChat: Boolean, onOpen: () -> Unit,
     onWatch: (() -> Unit)?,
     drill: (TwitchSection) -> Unit, chat: () -> Unit,
+    following: Boolean, onFollow: (() -> Unit)?, saved: Boolean, onSave: (() -> Unit)?,
 ) {
     val game = item.kind == HelixKind.GAME
     val channel = item.kind == HelixKind.CHANNEL || item.kind == HelixKind.STREAM
@@ -690,10 +820,12 @@ private fun CatalogCard(
         item.kind == HelixKind.VIDEO -> "VIDEO"
         else -> "CLIP"
     }
-    val open = { if (game) drill(TwitchSection.Streams) else (onWatch ?: onOpen)() }
+    // A channel that is offline has nothing to play, so its card leads to its videos.
+    val open = { if (game) drill(TwitchSection.Streams) else if (onWatch == null && channel) drill(TwitchSection.Videos) else (onWatch ?: onOpen)() }
     val openLabel = when {
         game -> "Live streams"
         onWatch != null -> "Watch"
+        channel -> "Videos"
         else -> "Open on Twitch ↗"
     }
     Column(Modifier.fillMaxWidth().clip(RoundedCornerShape(14.dp)).background(CardSurface)) {
@@ -722,10 +854,12 @@ private fun CatalogCard(
                 lineHeight = 17.sp, maxLines = 2, minLines = 2, overflow = TextOverflow.Ellipsis)
             Row(Modifier.fillMaxWidth(), horizontalArrangement = Arrangement.spacedBy(6.dp)) {
                 LibraryAction(openLabel, true, open)
+                onSave?.let { LibraryAction(if (saved) "Saved ✓" else "Save", false, it) }
+                if (channel) onFollow?.let { LibraryAction(if (following) "Following ✓" else "Follow", false, it) }
                 if (channel && allowChat) LibraryAction("Chat", false, chat)
             }
             if (channel) Row(horizontalArrangement = Arrangement.spacedBy(6.dp)) {
-                LibraryAction("Videos", false) { drill(TwitchSection.Videos) }
+                if (onWatch != null) LibraryAction("Videos", false) { drill(TwitchSection.Videos) }
                 LibraryAction("Clips", false) { drill(TwitchSection.Clips) }
             }
         }

@@ -1,0 +1,101 @@
+package thysttv
+
+import kotlinx.serialization.json.*
+import java.net.URI
+import kotlin.random.Random
+
+/** A message that is safe to show. Playlist URLs carry a playback token, so they are never included. */
+internal class PlaybackUnavailable(message: String) : Exception(message)
+
+internal data class TwitchQuality(
+    val name: String, val url: String, val height: Int? = null, val fps: Int? = null,
+    val audioOnly: Boolean = false, val source: Boolean = false,
+) {
+    override fun toString() = "TwitchQuality($name)"
+}
+
+internal const val AUDIO_QUALITY = "Audio only"
+
+internal fun qualityLabel(height: Int?, fps: Int?): String? =
+    height?.let { if (fps != null && fps > 30) "${it}p$fps" else "${it}p" }
+
+private val attribute = Regex("([A-Z0-9-]+)=(\"[^\"]*\"|[^,]*)")
+
+/** Read a multivariant playlist. Unknown tags are ignored; only HTTPS variants are kept. */
+internal fun parseQualities(playlist: String): List<TwitchQuality> {
+    if (!playlist.trimStart('\uFEFF', ' ', '\n', '\r').startsWith("#EXTM3U")) return emptyList()
+    val found = mutableListOf<TwitchQuality>()
+    var pending: Map<String, String>? = null
+    for (raw in playlist.lineSequence()) {
+        val line = raw.trim()
+        if (line.startsWith("#EXT-X-STREAM-INF:")) {
+            pending = attribute.findAll(line.substringAfter(':')).associate { it.groupValues[1] to it.groupValues[2].trim('"') }
+        } else if (line.isNotEmpty() && !line.startsWith("#")) {
+            val tags = pending ?: continue
+            pending = null
+            if (!isSecureUrl(line)) continue
+            val height = tags["RESOLUTION"]?.substringAfter('x', "")?.toIntOrNull()
+            val id = tags["STABLE-VARIANT-ID"] ?: tags["VIDEO"].orEmpty()
+            val audio = height == null && (id.startsWith("audio", true) || tags["CODECS"]?.startsWith("mp4a") == true)
+            // Old recordings omit the frame rate; their variant name still has it.
+            val fps = tags["FRAME-RATE"]?.toDoubleOrNull()?.let { Math.round(it).toInt() }
+                ?: id.substringAfter('p', "").toIntOrNull()
+            val name = if (audio) AUDIO_QUALITY else qualityLabel(height, fps) ?: tags["IVS-NAME"]?.take(24) ?: continue
+            found += TwitchQuality(name, line, height, fps, audio,
+                source = tags["IVS-VARIANT-SOURCE"] == "source" || id == "chunked")
+        }
+    }
+    return found.distinctBy { it.name }.sortedWith(compareBy<TwitchQuality> { it.audioOnly }
+        .thenByDescending { it.height ?: 0 }.thenByDescending { it.fps ?: 0 })
+}
+
+/** An exact earlier choice wins; otherwise the best quality no taller than it, then the smallest available. */
+internal fun pickQuality(qualities: List<TwitchQuality>, preferred: String?): TwitchQuality? {
+    if (preferred == null) return qualities.firstOrNull()
+    qualities.firstOrNull { it.name == preferred }?.let { return it }
+    val wanted = preferred.substringBefore('p').toIntOrNull() ?: return qualities.firstOrNull()
+    val video = qualities.filterNot { it.audioOnly }
+    return video.firstOrNull { (it.height ?: Int.MAX_VALUE) <= wanted } ?: video.lastOrNull() ?: qualities.firstOrNull()
+}
+
+/** Resolves Twitch media to playlists for the native player, as the Android app does. Signed out. */
+internal class TwitchStreams(
+    private val gql: TwitchGql = TwitchGql(),
+    private val get: suspend (URI) -> HelixReply = { webRequest(it) },
+) {
+    suspend fun live(login: String): List<TwitchQuality> {
+        val token = gql.liveToken(login)
+        return playlist("api/v2/channel/hls/${login.lowercase()}", token, "fast_bread=true", live = true)
+    }
+
+    suspend fun video(videoId: String): List<TwitchQuality> =
+        playlist("vod/v2/$videoId", gql.vodToken(videoId), "include_unavailable=true", live = false)
+
+    suspend fun clip(slug: String): List<TwitchQuality> = gql.clipQualities(slug)
+
+    private suspend fun playlist(path: String, token: PlaybackToken, extra: String, live: Boolean): List<TwitchQuality> {
+        val reply = try {
+            get(URI("https://usher.ttvnw.net/$path.m3u8?allow_source=true&allow_audio_only=true&$extra" +
+                "&p=${Random.nextInt(9_999_999)}&supported_codecs=h264&sig=${encode(token.signature)}&token=${encode(token.value)}"))
+        } catch (e: java.io.IOException) {
+            throw PlaybackUnavailable("Couldn’t reach Twitch. Check your connection and retry.")
+        }
+        if (reply.status != 200) throw PlaybackUnavailable(refusal(reply, live))
+        return parseQualities(reply.body).ifEmpty { throw PlaybackUnavailable("Twitch returned no playable quality.") }
+    }
+
+    private fun refusal(reply: HelixReply, live: Boolean): String {
+        val row = try {
+            (Json.parseToJsonElement(reply.body) as? JsonArray)?.firstOrNull() as? JsonObject
+        } catch (_: IllegalArgumentException) { null }
+        val code = (row?.get("error_code") as? JsonPrimitive)?.contentOrNull.orEmpty()
+        return when {
+            "geoblock" in code -> "Twitch doesn’t offer this in your region."
+            live && reply.status == 404 -> "This channel is offline."
+            reply.status == 403 -> if (live) "Twitch limits this stream to certain viewers. Try Twitch’s own player."
+                else "This video is for subscribers. Try Twitch’s own player."
+            reply.status == 404 -> "This video isn’t available anymore."
+            else -> "Twitch couldn’t start playback. Try again."
+        }
+    }
+}

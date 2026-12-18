@@ -35,9 +35,16 @@ internal data class TwitchChatLine(
     val timestamp: Instant?, val color: Int?, val badge: String?,
     val emotes: List<ChatEmoteSpan> = emptyList(),
     val replayPositionMs: Long? = null,
+    /** Twitch badge keys, "set/version". */
+    val badges: List<String> = emptyList(),
+    /** Subscriptions, raids and other channel events rather than something a viewer typed. */
+    val notice: Boolean = false,
 )
 
-internal data class ChatEmoteSpan(val start: Int, val end: Int, val id: String)
+/** [url] is set only for images outside Twitch's own emote service. */
+internal data class ChatEmoteSpan(val start: Int, val end: Int, val id: String, val url: String? = null)
+
+internal const val MAX_LINE_EMOTES = 24
 
 private val emoteId = Regex("[A-Za-z0-9_-]{1,96}")
 
@@ -55,7 +62,7 @@ internal fun chatEmoteSpans(message: JsonObject, text: String): List<ChatEmoteSp
         val fragment = element as? JsonObject ?: return emptyList()
         val part = fragment.str("text") ?: return emptyList()
         if (!text.startsWith(part, offset)) return emptyList()
-        if (fragment.str("type") == "emote" && part.isNotBlank() && result.size < 12) {
+        if (fragment.str("type") == "emote" && part.isNotBlank() && result.size < MAX_LINE_EMOTES) {
             val id = fragment.obj("emote")?.str("id")
             if (id != null && emoteId.matches(id)) result.add(ChatEmoteSpan(offset, offset + part.length, id))
         }
@@ -73,6 +80,10 @@ internal data class TwitchChatState(
 
 internal interface ChatSocket : AutoCloseable {
     val frames: ReceiveChannel<String>
+}
+
+internal interface IrcSocket : ChatSocket {
+    fun send(text: String)
 }
 
 internal interface TwitchChatTransport {
@@ -109,8 +120,8 @@ private object EventSubTransport : TwitchChatTransport {
     }
 }
 
-/** JDK WebSocket answers control pings itself. No application frames are sent. */
-private class JdkChatSocket(client: HttpClient, uri: URI) : ChatSocket, WebSocket.Listener {
+/** JDK WebSocket answers control pings itself. EventSub never sends frames; IRC sends its join and pongs. */
+internal class JdkChatSocket(client: HttpClient, uri: URI) : IrcSocket, WebSocket.Listener {
     override val frames = Channel<String>(capacity = 256)
     private val fragment = StringBuilder()
     @Volatile private var closed = false
@@ -119,6 +130,15 @@ private class JdkChatSocket(client: HttpClient, uri: URI) : ChatSocket, WebSocke
         .buildAsync(uri, this).also { future ->
             future.whenComplete { _, failure -> if (failure != null) frames.close() }
         }
+
+    private var sending: CompletionStage<WebSocket> = opening
+
+    /** The JDK allows one outstanding send, so queue each after the previous one. */
+    @Synchronized
+    override fun send(text: String) {
+        sending = sending.thenCompose { it.sendText(text, true) }
+            .whenComplete { _, failure -> if (failure != null) frames.close() }
+    }
 
     override fun onOpen(webSocket: WebSocket) {
         socket = webSocket
@@ -167,6 +187,18 @@ private fun JsonObject.obj(key: String) = this[key] as? JsonObject
 private fun JsonObject.str(key: String) = (this[key] as? JsonPrimitive)?.takeIf { it.isString }?.content
 private val controls = Regex("[\\p{Cc}\\u202A-\\u202E\\u2066-\\u2069]")
 private val colorHex = Regex("#[a-fA-F0-9]{6}")
+
+/** One character in, one character out, so emote positions stay valid. */
+internal fun chatText(raw: String): String = raw.take(2000).replace(controls, " ")
+internal fun chatName(raw: String?): String? = raw?.take(64)?.replace(controls, "")?.trim()?.takeIf { it.isNotEmpty() }
+internal fun chatColor(hex: String?): Int? = hex?.takeIf(colorHex::matches)?.drop(1)?.toIntOrNull(16)
+internal fun chatRole(sets: Collection<String>): String? = when {
+    "broadcaster" in sets -> "HOST"
+    "moderator" in sets || "lead_moderator" in sets -> "MOD"
+    "vip" in sets -> "VIP"
+    "subscriber" in sets || "founder" in sets -> "SUB"
+    else -> null
+}
 
 internal fun chatReconnectUri(raw: String?): URI? {
     if (raw == null || raw.length !in 1..8192) return null
@@ -237,17 +269,12 @@ internal class TwitchChatBuffer(private val room: String, private val user: Stri
                 // line from the replay window. Never admit duplicate UI keys.
                 if (!mark("line:$id") || rows.any { it.id == id }) return false
                 val timestamp = metadata.str("message_timestamp")?.let { runCatching { Instant.parse(it) }.getOrNull() }
-                val color = event.str("color")?.takeIf(colorHex::matches)?.drop(1)?.toIntOrNull(16)
-                val badges = (event["badges"] as? JsonArray)?.mapNotNull { (it as? JsonObject)?.str("set_id") }.orEmpty()
-                val badge = when {
-                    "broadcaster" in badges -> "HOST"
-                    "moderator" in badges -> "MOD"
-                    "vip" in badges -> "VIP"
-                    "subscriber" in badges || "founder" in badges -> "SUB"
-                    else -> null
-                }
+                val badges = (event["badges"] as? JsonArray)?.mapNotNull { row ->
+                    (row as? JsonObject)?.let { badge -> badge.str("set_id")?.let { "$it/${badge.str("id").orEmpty()}" } }
+                }.orEmpty()
                 if (rows.size >= MAX_LINES) rows.removeFirst()
-                rows.addLast(TwitchChatLine(id, authorId, author, text, timestamp, color, badge, chatEmoteSpans(message, text)))
+                rows.addLast(TwitchChatLine(id, authorId, author, text, timestamp, chatColor(event.str("color")),
+                    chatRole(badges.map { it.substringBefore('/') }), chatEmoteSpans(message, text), badges = badges))
             }
         }
         return true

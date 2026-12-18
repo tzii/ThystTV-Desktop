@@ -1,0 +1,195 @@
+package thysttv
+
+import androidx.compose.runtime.Immutable
+import androidx.compose.ui.graphics.ImageBitmap
+import androidx.compose.ui.graphics.asComposeImageBitmap
+import kotlinx.coroutines.*
+import kotlinx.coroutines.sync.Semaphore
+import kotlinx.coroutines.sync.withPermit
+import kotlinx.serialization.json.*
+import org.jetbrains.skia.Bitmap
+import org.jetbrains.skia.Codec
+import org.jetbrains.skia.Data
+import java.net.URI
+
+/** Public emotes and badges for one channel. Names are matched against whole words in a message. */
+@Immutable
+internal data class ChatAssets(val emotes: Map<String, String> = emptyMap(), val badges: Map<String, String> = emptyMap())
+
+private val imageHosts = setOf("static-cdn.jtvnw.net", "cdn.7tv.app", "cdn.betterttv.net", "cdn.frankerfacez.com")
+
+internal fun isChatImage(url: String): Boolean = url.length <= 512 && runCatching {
+    URI(url).let { it.scheme == "https" && it.rawAuthority in imageHosts && it.rawQuery == null && it.rawFragment == null }
+}.getOrDefault(false)
+
+private fun JsonElement?.obj() = this as? JsonObject
+private fun JsonElement?.list(): List<JsonElement> = (this as? JsonArray).orEmpty()
+private fun JsonElement?.text() = (this as? JsonPrimitive)?.contentOrNull
+
+private fun MutableMap<String, String>.offer(name: String?, url: String?) {
+    if (name != null && url != null && name.length in 1..100 && name.none(Char::isWhitespace) && isChatImage(url)) put(name, url)
+}
+
+internal fun sevenTvEmotes(root: JsonElement?): Map<String, String> = buildMap {
+    val set = root.obj()?.get("emote_set").obj() ?: root.obj()
+    for (emote in set?.get("emotes").list()) {
+        val host = emote.obj()?.get("data").obj()?.get("host").obj() ?: continue
+        val files = host["files"].list().mapNotNull { it.obj()?.get("name").text() }
+        val file = if (files.isEmpty()) "2x.webp"
+            else listOf("2x.webp", "1x.webp", "3x.webp", "4x.webp").firstOrNull { it in files } ?: continue
+        offer(emote.obj()?.get("name").text(), "https:${host["url"].text()}/$file")
+    }
+}
+
+internal fun betterTtvEmotes(root: JsonElement?): Map<String, String> = buildMap {
+    val rows = if (root is JsonArray) root.list() else root.obj()?.get("sharedEmotes").list() + root.obj()?.get("channelEmotes").list()
+    for (emote in rows) offer(emote.obj()?.get("code").text(), "https://cdn.betterttv.net/emote/${emote.obj()?.get("id").text()}/2x.webp")
+}
+
+internal fun frankerFaceZEmotes(root: JsonElement?): Map<String, String> = buildMap {
+    val sets = root.obj()?.get("sets").obj() ?: return@buildMap
+    // The global response also lists sets that only some users can send.
+    val shown = root.obj()?.get("default_sets").list().mapNotNull { it.text() }.ifEmpty { sets.keys }
+    for (key in shown) for (row in sets[key].obj()?.get("emoticons").list()) {
+        val emote = row.obj() ?: continue
+        val urls = emote["animated"].obj() ?: emote["urls"].obj() ?: continue
+        val url = (urls["2"] ?: urls["1"]).text() ?: continue
+        offer(emote["name"].text(), if (url.startsWith("//")) "https:$url" else url)
+    }
+}
+
+/** Load every source at once. One that fails or is slow only costs its own emotes. */
+internal suspend fun loadChatAssets(
+    channelId: String,
+    thirdParty: Boolean,
+    get: suspend (String) -> JsonElement? = { url ->
+        webRequest(URI(url), limit = 12 * 1024 * 1024).takeIf { it.status == 200 }?.let { Json.parseToJsonElement(it.body) }
+    },
+    badges: suspend (String) -> Map<String, String> = { TwitchGql().badges(it) },
+): ChatAssets = coroutineScope {
+    if (!Regex("[0-9]{1,20}").matches(channelId)) return@coroutineScope ChatAssets()
+    fun source(load: suspend () -> Map<String, String>) = async(Dispatchers.Default) {
+        try {
+            withTimeoutOrNull(15_000) { load() }
+        } catch (e: CancellationException) {
+            throw e
+        } catch (_: Exception) {
+            null
+        }
+    }
+    val sources = if (!thirdParty) emptyList() else listOf(
+        source { frankerFaceZEmotes(get("https://api.frankerfacez.com/v1/set/global")) },
+        source { betterTtvEmotes(get("https://api.betterttv.net/3/cached/emotes/global")) },
+        source { sevenTvEmotes(get("https://7tv.io/v3/emote-sets/global")) },
+        source { frankerFaceZEmotes(get("https://api.frankerfacez.com/v1/room/id/$channelId")) },
+        source { betterTtvEmotes(get("https://api.betterttv.net/3/cached/users/twitch/$channelId")) },
+        source {
+            val user = get("https://7tv.io/v3/users/twitch/$channelId")
+            sevenTvEmotes(user).ifEmpty {
+                // 7TV can name a channel's set without including its emotes.
+                val set = user.obj()?.get("emote_set_id").text()?.takeIf { Regex("[A-Za-z0-9]{1,40}").matches(it) }
+                if (set == null) emptyMap() else sevenTvEmotes(get("https://7tv.io/v3/emote-sets/$set"))
+            }
+        },
+    )
+    val shown = source { badges(channelId) }
+    // Channel sets come last, so they replace a global emote with the same name.
+    ChatAssets(buildMap { sources.awaitAll().forEach { found -> if (found != null) putAll(found) } }, shown.await().orEmpty())
+}
+
+/** Add third-party emotes to the words Twitch hasn't already marked. */
+internal fun withThirdPartyEmotes(text: String, native: List<ChatEmoteSpan>, emotes: Map<String, String>): List<ChatEmoteSpan> {
+    if (emotes.isEmpty()) return native
+    val result = native.toMutableList()
+    var start = 0
+    while (start < text.length && result.size < MAX_LINE_EMOTES) {
+        if (text[start].isWhitespace()) {
+            start++
+            continue
+        }
+        var end = start
+        while (end < text.length && !text[end].isWhitespace()) end++
+        val url = emotes[text.substring(start, end)]
+        if (url != null && native.none { it.start < end && start < it.end }) result += ChatEmoteSpan(start, end, url, url)
+        start = end
+    }
+    return if (result.size == native.size) native else result.sortedBy { it.start }
+}
+
+/** Decoded frames with their end times. A still image has one frame. */
+internal class ChatImage(val frames: List<ImageBitmap>, private val ends: IntArray) {
+    val animated get() = frames.size > 1
+    val ratio = frames[0].width.toFloat() / frames[0].height
+    val bytes = frames.sumOf { it.width.toLong() * it.height * 4 }
+
+    fun frameAt(millis: Long): ImageBitmap {
+        if (!animated) return frames[0]
+        val index = ends.binarySearch((millis % ends.last()).toInt() + 1)
+        return frames[if (index >= 0) index else -index - 1]
+    }
+}
+
+internal object ChatImages {
+    private const val MAX_BYTES = 2 * 1024 * 1024
+    private const val ONE_IMAGE = 6L * 1024 * 1024
+    private const val ALL_IMAGES = 96L * 1024 * 1024
+    private val slots = Semaphore(6)
+    private val scope = CoroutineScope(SupervisorJob() + Dispatchers.IO)
+    private val loading = HashMap<String, Deferred<ChatImage?>>()
+    private val cache = LinkedHashMap<String, ChatImage?>(256, .75f, true)
+    private var cached = 0L
+
+    fun cached(url: String): ChatImage? = synchronized(cache) { cache[url] }
+
+    suspend fun load(url: String): ChatImage? {
+        if (!isChatImage(url)) return null
+        val job = synchronized(cache) {
+            if (cache.containsKey(url)) return cache[url]
+            loading.getOrPut(url) { scope.async { fetch(url) } }
+        }
+        return job.await()
+    }
+
+    private suspend fun fetch(url: String): ChatImage? {
+        val image = try {
+            slots.withPermit { webBytes(URI(url), MAX_BYTES)?.let(::decode) }
+        } catch (_: Exception) {
+            null
+        }
+        synchronized(cache) {
+            loading.remove(url)
+            // Remember a failure too, so one missing image isn't requested for every message.
+            cache[url] = image
+            cached += image?.bytes ?: 0
+            val oldest = cache.entries.iterator()
+            while ((cached > ALL_IMAGES || cache.size > 2_000) && oldest.hasNext()) {
+                cached -= oldest.next().value?.bytes ?: 0
+                oldest.remove()
+            }
+        }
+        return image
+    }
+
+    internal fun decode(bytes: ByteArray): ChatImage? = Data.makeFromBytes(bytes).use { data ->
+        Codec.makeFromData(data).use { codec ->
+            if (codec.width !in 1..512 || codec.height !in 1..512) return null
+            val size = codec.width.toLong() * codec.height * 4
+            // Very long animations keep their first frames instead of using unbounded memory.
+            val count = codec.frameCount.coerceAtLeast(1).coerceAtMost((ONE_IMAGE / size).toInt().coerceAtLeast(1))
+            val frames = ArrayList<ImageBitmap>(count)
+            val ends = IntArray(count)
+            var clock = 0
+            for (index in 0 until count) {
+                val bitmap = Bitmap()
+                bitmap.allocPixels(codec.imageInfo)
+                codec.readPixels(bitmap, index)
+                bitmap.setImmutable()
+                frames += bitmap.asComposeImageBitmap()
+                // Browsers show frames of 10 ms or less for 100 ms.
+                clock += (if (count > 1) codec.getFrameInfo(index).duration else 100).let { if (it <= 10) 100 else it }
+                ends[index] = clock
+            }
+            ChatImage(frames, ends)
+        }
+    }
+}

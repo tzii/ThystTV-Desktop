@@ -1,0 +1,145 @@
+package thysttv
+
+import kotlinx.coroutines.*
+import java.nio.file.Files
+import kotlin.test.*
+
+class NativeTwitchTest {
+    private val stream = HelixItem(HelixKind.STREAM, "7", "Sample", "Art · Drawing", "35", "sample", 213, live = true)
+    private val video = HelixItem(HelixKind.VIDEO, "42", "A recording", "Sample", "35", "sample", vodDurationMillis = 600_000)
+    private val clip = HelixItem(HelixKind.CLIP, "Nice-Clip_1", "A clip", "Sample", "35", "sample", sourceVodId = "42", sourceOffsetMillis = 90_000)
+
+    @Test fun onlyPlayableItemsOpenInTheNativePlayer() {
+        assertTrue(assertNotNull(TwitchPlay.from(stream)).live)
+        assertNotNull(TwitchPlay.from(clip))
+        assertNull(TwitchPlay.from(stream.copy(kind = HelixKind.CHANNEL, live = false)))
+        assertNull(TwitchPlay.from(video.copy(id = "42/../1")))
+        assertNull(TwitchPlay.from(stream.copy(login = "a b")))
+        assertNull(TwitchPlay.from(HelixItem(HelixKind.GAME, "1", "Art")))
+        assertTrue(TwitchPlay(video).keepsPosition)
+        assertFalse(TwitchPlay(video, returnLive = stream).keepsPosition, "A rewound live stream leaves no resume point")
+    }
+
+    private fun cache(start: Int, end: Int) = """{"cache-end":$end.0,"seekable-ranges":[{"start":$start.0,"end":$end.0}]}"""
+
+    @Test fun liveWindowStaysInsideThePartWithoutAClockJump() {
+        var now = 0L
+        val timeline = LiveTimeline { now }
+        fun play(from: Long, seconds: Int, state: (Long) -> String): LiveWindow {
+            var window = LiveWindow()
+            repeat(seconds) { window = timeline.update(state(from + it * 1_000L), from + it * 1_000L); now += 1_000 }
+            return window
+        }
+        // Two ads, each starting its own clock at zero. mpv keeps reporting the longer first range.
+        assertEquals(LiveWindow(0, 18_000, 13_000), play(0, 14) { cache(0, 18) })
+        val second = play(0, 10) { """{"cache-end":12.0,"seekable-ranges":[{"start":0.0,"end":18.0}]}""" }
+        assertEquals(12_000, second.endMillis, "The end is the newest data, not the longest range")
+        // Then the stream, two hours in.
+        var window = play(7_200_000, 40) { cache(0, (it / 1000 + 4).toInt()) }
+        assertEquals(LiveWindow(7_200_000, 7_243_000, 7_239_000), window)
+        assertTrue(window.atLive)
+        assertEquals(7_200_000, window.target(500_000), "Never back into the ad")
+        assertEquals(7_239_000, window.target(0), "Live keeps a little distance from the newest data")
+        // A rewind moves the clock on purpose.
+        timeline.seeking(7_210_000)
+        window = timeline.update(cache(0, 7_244), 7_210_400)
+        assertEquals(LiveWindow(7_200_000, 7_244_000, 7_210_400), window)
+        assertFalse(window.atLive)
+        now += 500
+        assertEquals(7_205_000, timeline.update(cache(7_205, 7_244), 7_210_900).startMillis, "Dropped data moves the start")
+        for (bad in listOf(null, "", "{", "[]", """{"seekable-ranges":[{"start":"x"}]}"""))
+            assertEquals(0, timeline.update(bad, 7_211_000).availableMillis)
+    }
+
+    @Test fun playlistIsReusedUntilItExpires() = runBlocking {
+        var requests = 0
+        var now = 0L
+        val token = """{"data":{"videoPlaybackAccessToken":{"signature":"s","value":"v"}}}"""
+        val media = TwitchMedia(TwitchPlay(video), TwitchStreams(TwitchGql { HelixReply(200, token) }) {
+            requests++
+            HelixReply(200, "#EXTM3U\n#EXT-X-STREAM-INF:BANDWIDTH=2,RESOLUTION=1280x720,FRAME-RATE=60\nhttps://a.example/720\n" +
+                "#EXT-X-STREAM-INF:BANDWIDTH=1,RESOLUTION=640x360,FRAME-RATE=30\nhttps://a.example/360")
+        }, clock = { now })
+        assertEquals("https://a.example/720", media.source(""))
+        assertEquals("https://a.example/360", media.source("480p"))
+        assertEquals(1, requests)
+        now = 11 * 60_000L
+        media.source("")
+        media.expire()
+        media.source("")
+        assertEquals(3, requests)
+    }
+
+    @Test fun shelfKeepsFollowsSavedVideosAndHistoryAcrossRestarts() {
+        val folder = Files.createTempDirectory("thysttv-shelf")
+        try {
+            val store = TwitchShelfStore(folder.resolve("shelf.json"))
+            var shelf = TwitchShelf().toggleFollow(stream).toggleSaved(video).toggleSaved(clip).toggleSaved(stream)
+            shelf = shelf.watched(video).watched(stream).watched(stream.copy(id = "8")).watched(video)
+            assertEquals(listOf("42", "35"), shelf.history.map { it.id }, "Most recent first, each channel once")
+            assertTrue(shelf.isFollowing(video))
+            assertTrue(store.save(shelf))
+            val loaded = store.load()
+            assertEquals(shelf.follows.map { it.id }, loaded.follows.map { it.id })
+            assertEquals(listOf(clip.id to 90_000L, video.id to 0L), loaded.saved.map { it.id to it.sourceOffsetMillis })
+            assertEquals(600_000, loaded.saved.last().vodDurationMillis)
+            assertTrue(loaded.toggleFollow(stream).follows.isEmpty())
+            for (bad in listOf("", "{", "[]", """{"format":"other"}""",
+                """{"format":"thysttv-twitch-shelf/1","saved":[{"kind":"VIDEO","id":"../x","login":"a"},{"kind":"NOPE"},7]}""")) {
+                Files.writeString(folder.resolve("shelf.json"), bad)
+                assertEquals(TwitchShelf(), store.load())
+            }
+        } finally { folder.toFile().deleteRecursively() }
+    }
+
+    private class GuestGateway : TwitchGateway {
+        val pages = mutableListOf<CatalogPage>()
+        var found: HelixItem? = null
+        var recording: TwitchRecording? = null
+        override suspend fun login(client: String, readChat: Boolean, writeChat: Boolean): TwitchSession = error("not used")
+        override suspend fun validate(session: TwitchSession) = session
+        override suspend fun revoke(session: TwitchSession) = Unit
+        override suspend fun list(session: TwitchSession, page: CatalogPage): List<HelixItem> = error("needs an account")
+        override suspend fun guest(page: CatalogPage, follows: List<HelixItem>): List<HelixItem> { pages += page; return follows }
+        override suspend fun resolve(link: TwitchLink) = found
+        override suspend fun recording(item: HelixItem) = recording
+    }
+
+    @Test fun browsingPlayingAndFollowingWorkWithoutAnAccount() = runBlocking {
+        val scope = CoroutineScope(SupervisorJob() + Dispatchers.Unconfined)
+        try {
+            val gateway = GuestGateway()
+            val state = TwitchAccountState(scope, gateway, "")
+            state.load(CatalogPage(TwitchSection.Popular))
+            assertEquals(TwitchSection.Popular, gateway.pages.single().section)
+            assertFalse(state.loading)
+            state.toggleFollow(stream)
+            state.load(CatalogPage(TwitchSection.Channels))
+            assertEquals(listOf("35"), state.rows.map { it.id })
+            state.toggleFollow(stream)
+            assertTrue(state.rows.isEmpty(), "Unfollowing updates the open list")
+            state.toggleSaved(video)
+            state.load(CatalogPage(TwitchSection.Saved))
+            assertEquals(listOf(video), state.rows)
+            assertTrue(state.play(stream))
+            assertEquals(stream, state.nativePlay?.item)
+
+            gateway.found = video
+            state.query = "https://www.twitch.tv/videos/42?t=1m5s"
+            state.search()
+            assertEquals(65_000L, state.nativePlay?.startMillis)
+            gateway.found = null
+            state.query = "https://www.twitch.tv/videos/43"
+            state.search()
+            assertNotNull(state.pageError)
+
+            assertFalse(state.playRecording(stream, null))
+            gateway.recording = TwitchRecording("99", 600_000)
+            assertTrue(state.playRecording(stream, 180_000))
+            val rewound = assertNotNull(state.nativePlay)
+            assertEquals("99", rewound.item.id)
+            assertEquals(420_000L, rewound.startMillis)
+            assertEquals(stream, rewound.returnLive)
+        } finally { scope.cancel() }
+    }
+}

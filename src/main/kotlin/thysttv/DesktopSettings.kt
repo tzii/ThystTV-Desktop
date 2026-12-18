@@ -43,6 +43,11 @@ data class DesktopSettings(
     val chatFontSize: ChatFontSize = ChatFontSize.Normal,
     val timestamps: Boolean = false,
     val spoilerShield: Boolean = false,
+    /** Preferred Twitch quality, such as "720p60". Blank means the best available. */
+    val quality: String = "",
+    val animatedEmotes: Boolean = true,
+    val thirdPartyEmotes: Boolean = true,
+    val recentMessages: Boolean = true,
 ) {
     val muted: Boolean get() = volume <= 0
 
@@ -51,6 +56,7 @@ data class DesktopSettings(
         return copy(
             volume = level,
             lastNonZeroVolume = if (level > 0) level else lastNonZeroVolume.coerceIn(1, 100),
+            quality = quality.takeIf { it.matches(Regex("[0-9]{3,4}p[0-9]{0,3}")) }.orEmpty(),
         )
     }
 
@@ -84,6 +90,10 @@ class DesktopSettingsStore(private val path: Path = defaultPath()) {
                 chatFontSize = ChatFontSize.entries.find { it.name == fields["chatFontSize"] } ?: defaults.chatFontSize,
                 timestamps = fields["timestamps"]?.toBooleanStrictOrNull() ?: defaults.timestamps,
                 spoilerShield = fields["spoilerShield"]?.toBooleanStrictOrNull() ?: defaults.spoilerShield,
+                quality = fields["quality"] ?: defaults.quality,
+                animatedEmotes = fields["animatedEmotes"]?.toBooleanStrictOrNull() ?: defaults.animatedEmotes,
+                thirdPartyEmotes = fields["thirdPartyEmotes"]?.toBooleanStrictOrNull() ?: defaults.thirdPartyEmotes,
+                recentMessages = fields["recentMessages"]?.toBooleanStrictOrNull() ?: defaults.recentMessages,
             ).normalized()
         } catch (_: IOException) {
             defaults
@@ -103,6 +113,10 @@ class DesktopSettingsStore(private val path: Path = defaultPath()) {
             "chatFontSize=" + prefs.chatFontSize.name,
             "timestamps=" + prefs.timestamps,
             "spoilerShield=" + prefs.spoilerShield,
+            "quality=" + prefs.quality,
+            "animatedEmotes=" + prefs.animatedEmotes,
+            "thirdPartyEmotes=" + prefs.thirdPartyEmotes,
+            "recentMessages=" + prefs.recentMessages,
         ).joinToString("\n")
         return try {
             val parent = path.toAbsolutePath().parent ?: return false
@@ -175,6 +189,9 @@ fun DesktopSettingsDialog(
                 Text(text = "Chat text size", fontSize = draft.chatFontSize.spSize.sp)
                 SettingChoices(ChatFontSize.entries, draft.chatFontSize) { draft = draft.copy(chatFontSize = it) }
                 SettingSwitch("Chat timestamps", draft.timestamps) { draft = draft.copy(timestamps = it) }
+                SettingSwitch("Animated emotes", draft.animatedEmotes) { draft = draft.copy(animatedEmotes = it) }
+                SettingSwitch("7TV, BTTV and FFZ emotes", draft.thirdPartyEmotes) { draft = draft.copy(thirdPartyEmotes = it) }
+                SettingSwitch("Show messages from before you joined", draft.recentMessages) { draft = draft.copy(recentMessages = it) }
                 SettingSwitch("Spoiler Shield", draft.spoilerShield) { draft = draft.copy(spoilerShield = it) }
             }
         },

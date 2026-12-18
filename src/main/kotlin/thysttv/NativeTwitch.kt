@@ -1,0 +1,284 @@
+package thysttv
+
+import androidx.compose.foundation.layout.*
+import androidx.compose.material3.DropdownMenu
+import androidx.compose.material3.DropdownMenuItem
+import androidx.compose.material3.Slider
+import androidx.compose.material3.Text
+import androidx.compose.runtime.*
+import androidx.compose.ui.Alignment
+import androidx.compose.ui.Modifier
+import androidx.compose.ui.semantics.contentDescription
+import androidx.compose.ui.semantics.semantics
+import androidx.compose.ui.unit.dp
+import androidx.compose.ui.unit.sp
+import kotlinx.coroutines.coroutineScope
+import kotlinx.coroutines.flow.StateFlow
+import kotlinx.coroutines.launch
+import kotlinx.serialization.json.*
+import org.openani.mediamp.mpv.MPVHandle
+import java.lang.management.ManagementFactory
+import java.util.Locale
+import kotlin.math.abs
+
+/** A Twitch stream, video or clip opened in the native player. */
+internal data class TwitchPlay(
+    val item: HelixItem,
+    val startMillis: Long? = null,
+    /** Set while a live stream's recording plays, so the viewer can return to live. */
+    val returnLive: HelixItem? = null,
+) {
+    val live get() = item.kind == HelixKind.STREAM || item.kind == HelixKind.CHANNEL
+    val clip get() = item.kind == HelixKind.CLIP
+
+    /** Only an ordinary video keeps a resume point. A rewound live stream would leave a misleading one. */
+    val keepsPosition get() = item.kind == HelixKind.VIDEO && returnLive == null
+
+    fun asItem() = DemoItem(
+        if (live) "twitch-live" else if (clip) "twitch-clip" else "twitch-video",
+        if (live) item.login.ifBlank { item.title } else item.title, item.login.ifBlank { "twitch" }, "",
+        !live, item.vodDurationMillis ?: 0L, "",
+    )
+
+    companion object {
+        private val login = Regex("[A-Za-z0-9_]{1,25}")
+        private val number = Regex("[0-9]{1,20}")
+        private val slug = Regex("[A-Za-z0-9_-]{1,160}")
+
+        fun from(item: HelixItem): TwitchPlay? = TwitchPlay(item).takeIf {
+            when (item.kind) {
+                HelixKind.STREAM, HelixKind.CHANNEL -> item.live && login.matches(item.login)
+                HelixKind.VIDEO -> number.matches(item.id)
+                HelixKind.CLIP -> slug.matches(item.id)
+                HelixKind.GAME -> false
+            }
+        }
+    }
+}
+
+/** Progress of videos watched without an account. Not a Twitch identity, and never sent anywhere. */
+internal val signedOutProgress = TwitchSession("signedout", "", "1", "guest", emptySet(), Long.MAX_VALUE)
+
+/** What the player has kept of a live stream, on the player's own clock. */
+internal data class LiveWindow(val startMillis: Long = 0, val endMillis: Long = 0, val positionMillis: Long = 0) {
+    val availableMillis get() = (endMillis - startMillis).coerceAtLeast(0)
+    val behindMillis get() = (endMillis - positionMillis).coerceIn(0, availableMillis)
+    val atLive get() = behindMillis < AT_LIVE
+
+    /** Stay far enough from the newest data that playback doesn't immediately stall. */
+    fun target(behind: Long): Long = (endMillis - behind.coerceAtLeast(LIVE_SLACK)).coerceAtLeast(startMillis)
+
+    companion object {
+        const val AT_LIVE = 15_000L
+        const val LIVE_SLACK = 4_000L
+    }
+}
+
+/**
+ * Follows a live stream on the player's clock. Twitch stitches ads into the stream with timestamps of their own, so
+ * the clock jumps when one starts or ends. Only the part since the last jump is continuous and safe to seek in.
+ */
+internal class LiveTimeline(private val clock: () -> Long = { System.nanoTime() / 1_000_000L }) {
+    private var sectionStart = 0L
+    private var last = -1L
+    private var lastAt = 0L
+    private var sought = -1L
+    private var soughtAt = 0L
+
+    /** A jump to [target] that the viewer asked for, so the current part stays valid. */
+    fun seeking(target: Long) { sought = target; soughtAt = clock() }
+
+    /** [state] is mpv's `demuxer-cache-state`. */
+    fun update(state: String?, position: Long): LiveWindow {
+        val now = clock()
+        if (last < 0) sectionStart = position
+        else {
+            val expected = sought >= 0 && abs(position - sought) < SEEK_SLACK
+            if (!expected && (position < last - JITTER || position > last + (now - lastAt) * 2 + SEEK_SLACK)) sectionStart = position
+            if (expected || now - soughtAt > 10_000) sought = -1
+        }
+        last = position
+        lastAt = now
+        val root = try { state?.let(Json::parseToJsonElement) as? JsonObject } catch (_: IllegalArgumentException) { null }
+            ?: return LiveWindow(position, position, position)
+        fun JsonObject.millis(key: String) = (get(key) as? JsonPrimitive)?.doubleOrNull?.let { (it * 1000).toLong() }
+        val starts = (root["seekable-ranges"] as? JsonArray).orEmpty().mapNotNull { (it as? JsonObject)?.millis("start") }
+        // Older data is dropped from memory, which moves the start of the range being played.
+        val start = maxOf(sectionStart, starts.filter { it <= position }.maxOrNull() ?: position)
+        return LiveWindow(start, maxOf(root.millis("cache-end") ?: position, position), position)
+    }
+
+    private companion object {
+        const val JITTER = 1_500L
+        const val SEEK_SLACK = 5_000L
+    }
+}
+
+/** Keep several minutes of live video in memory, scaled down on computers with little of it. */
+private val rewindBytes: Long by lazy {
+    val total = (ManagementFactory.getOperatingSystemMXBean() as? com.sun.management.OperatingSystemMXBean)?.totalMemorySize ?: 0L
+    (total / 32).coerceIn(96L * 1024 * 1024, 512L * 1024 * 1024)
+}
+
+/** Options apply to the next file, so they are set for every load, including back to the local defaults. */
+internal fun configureNetworkPlayback(handle: MPVHandle, play: TwitchPlay?) {
+    handle.setPropertyString("cache", if (play == null) "auto" else "yes")
+    handle.setPropertyString("demuxer-seekable-cache", if (play == null) "auto" else "yes")
+    handle.setPropertyString("demuxer-max-bytes", if (play == null) "150MiB" else "64MiB")
+    handle.setPropertyString("demuxer-max-back-bytes", if (play?.live == true) rewindBytes.toString() else "50MiB")
+    handle.setPropertyString("network-timeout", if (play == null) "60" else "15")
+    // The recording of a running broadcast looks live to the demuxer, which would start at its end.
+    handle.setPropertyString("demuxer-lavf-o", if (play != null && !play.live) "live_start_index=0" else "")
+}
+
+/** One opened Twitch item: its playlists, chosen quality and live position. */
+@Stable
+internal class TwitchMedia(
+    val play: TwitchPlay,
+    private val streams: TwitchStreams = TwitchStreams(),
+    private val clock: () -> Long = { System.nanoTime() / 1_000_000L },
+) {
+    var qualities by mutableStateOf<List<TwitchQuality>>(emptyList())
+        private set
+    var quality by mutableStateOf<TwitchQuality?>(null)
+        private set
+    var window by mutableStateOf(LiveWindow())
+    private val timeline = LiveTimeline()
+    /** Consecutive reconnects without healthy playback in between. */
+    var failures by mutableIntStateOf(0)
+    private var resolvedAt = 0L
+    private val openedAt = clock()
+
+    /** Playlist URLs carry a token that expires, so an old one is replaced instead of reused. */
+    suspend fun source(preferred: String): String {
+        if (qualities.isEmpty() || clock() - resolvedAt > 10 * 60_000L) {
+            qualities = when {
+                play.live -> streams.live(play.item.login)
+                play.clip -> streams.clip(play.item.id)
+                else -> streams.video(play.item.id)
+            }
+            resolvedAt = clock()
+        }
+        val picked = pickQuality(qualities, preferred.ifBlank { null }) ?: throw PlaybackUnavailable("Twitch returned no playable quality.")
+        quality = picked
+        return picked.url
+    }
+
+    fun expire() { qualities = emptyList() }
+
+    fun follow(handle: MPVHandle, positionMillis: Long) {
+        window = timeline.update(handle.getPropertyString("demuxer-cache-state"), positionMillis)
+    }
+
+    fun seekLive(handle: MPVHandle, targetMillis: Long) {
+        timeline.seeking(targetMillis)
+        seek(handle, targetMillis)
+    }
+
+    /**
+     * The player only knows how much of a running broadcast's recording it has downloaded, so Twitch's length is used
+     * until the player's own is longer. A recording opened from its live stream keeps growing meanwhile.
+     */
+    fun duration(playerMillis: Long?): Long =
+        maxOf(playerMillis ?: 0, (play.item.vodDurationMillis ?: 0) + if (play.returnLive != null) clock() - openedAt else 0)
+
+    /** Not MediaMP's own seek, which stops at the length the player knows about. */
+    fun seek(handle: MPVHandle, targetMillis: Long) {
+        handle.command("seek", String.format(Locale.ROOT, "%.3f", targetMillis / 1000.0), "absolute")
+    }
+}
+
+/** Quality, live rewind and recording controls shown under the video. */
+@Composable
+internal fun RowScope.TwitchControls(
+    media: TwitchMedia,
+    onQuality: (String) -> Unit,
+    onLiveSeek: (Long) -> Unit,
+    onFromStart: (() -> Unit)?,
+    onGoLive: (() -> Unit)?,
+    onTwitchPlayer: (() -> Unit)?,
+) {
+    var choosing by remember { mutableStateOf(false) }
+    Box {
+        Choice(media.quality?.let { if (it.source) "${it.name} source" else it.name } ?: "Quality", false, "Video quality") { choosing = true }
+        DropdownMenu(choosing, { choosing = false }) {
+            val video = media.qualities.filterNot { it.audioOnly }
+            DropdownMenuItem(text = { Text("Best available") }, onClick = { choosing = false; onQuality("") })
+            for (option in video) DropdownMenuItem(
+                text = { Text(option.name + if (option.source) "  ·  source" else "") },
+                onClick = { choosing = false; onQuality(option.name) },
+            )
+        }
+    }
+    if (media.play.live) {
+        val window = media.window
+        val seconds = window.behindMillis / 1000
+        if (window.availableMillis >= 20_000) {
+            var pending by remember { mutableStateOf<Float?>(null) }
+            val length = window.availableMillis.toFloat()
+            Choice("−10s", false, "Back 10 seconds") { onLiveSeek(window.target(window.behindMillis + 10_000)) }
+            Choice("−30s", false, "Back 30 seconds") { onLiveSeek(window.target(window.behindMillis + 30_000)) }
+            Slider(
+                value = pending ?: (1f - window.behindMillis / length).coerceIn(0f, 1f),
+                onValueChange = { pending = it },
+                onValueChangeFinished = {
+                    pending?.let { onLiveSeek(window.target(((1f - it) * length).toLong())) }
+                    pending = null
+                },
+                modifier = Modifier.width(180.dp).semantics { contentDescription = "Live rewind" },
+            )
+            if (!window.atLive) Choice("+10s", false, "Forward 10 seconds") { onLiveSeek(window.target(window.behindMillis - 10_000)) }
+        }
+        if (window.atLive) Text("LIVE", Modifier.align(Alignment.CenterVertically).padding(horizontal = 6.dp), fontSize = 12.sp)
+        else Choice("Go live  −${seconds / 60}:${(seconds % 60).toString().padStart(2, '0')}", true, "Go live") { onLiveSeek(window.target(0)) }
+    }
+    onGoLive?.let { Choice("Go live", true, click = it) }
+    onFromStart?.let { Choice("From the beginning", false, click = it) }
+    onTwitchPlayer?.let { Choice("Twitch’s player", false, "Open in Twitch’s own player", click = it) }
+}
+
+/** Chat for whatever is playing: live, or the recorded messages at the current position. */
+@Composable
+internal fun NativeTwitchChat(
+    play: TwitchPlay,
+    session: TwitchSession?,
+    position: StateFlow<Long>?,
+    settings: DesktopSettings,
+    modifier: Modifier = Modifier,
+) {
+    val item = play.item
+    var assets by remember(item.broadcasterId) { mutableStateOf(ChatAssets()) }
+    LaunchedEffect(item.broadcasterId, settings.thirdPartyEmotes) {
+        assets = loadChatAssets(item.broadcasterId, settings.thirdPartyEmotes)
+    }
+    var attempt by remember(play) { mutableIntStateOf(0) }
+    var state by remember(play, attempt) { mutableStateOf(TwitchChatState(if (play.live) "Connecting…" else "Loading chat…")) }
+    if (play.live) {
+        LaunchedEffect(item.login, attempt) {
+            anonymousChat(item.login, history = { if (settings.recentMessages) recentMessages(it) else emptyList() }).collect { state = it }
+        }
+    } else {
+        val video = if (play.clip) item.sourceVodId else item.id
+        LaunchedEffect(play, attempt, position) {
+            if (video.isBlank()) state = TwitchChatState("No recorded chat for this clip.")
+            else if (position != null) {
+                val gql = TwitchGql()
+                val chat = VodChat(growing = play.returnLive != null) { offset, cursor -> gql.comments(video, offset, cursor) }
+                coroutineScope {
+                    launch { chat.state.collect { state = it } }
+                    chat.follow { position.value + item.sourceOffsetMillis }
+                }
+            }
+        }
+    }
+    val writer = session?.takeIf { play.live && CHAT_WRITE_SCOPE in it.scopes && item.broadcasterId.isNotBlank() }
+    TwitchChatContent(
+        state, item.login, {}, { attempt++ }, modifier,
+        // Recorded timestamps would show how far the video goes.
+        settings.copy(timestamps = settings.timestamps && (play.live || !settings.spoilerShield)), compact = true,
+        composer = writer?.let { account -> {
+            TwitchChatComposer(account.login, state.online, { sendTwitchChatMessage(account, item.broadcasterId, it) })
+        } },
+        assets = assets,
+    )
+}

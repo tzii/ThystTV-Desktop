@@ -33,6 +33,11 @@ internal data class HelixItem(
     val url: String? = null,
     val archiveStreamId: String? = null,
     val vodDurationMillis: Long? = null,
+    val gameId: String = "",
+    val gameName: String = "",
+    /** Where a clip was taken from, so its recorded chat can be shown. */
+    val sourceVodId: String = "",
+    val sourceOffsetMillis: Long = 0,
 )
 
 /** Only safe, local messages cross into the UI, never URLs, error bodies or credentials. */
@@ -220,7 +225,8 @@ internal class TwitchHelix(
         return HelixItem(
             HelixKind.STREAM, id, row.label("user_name").ifBlank { login },
             details(row.label("game_name"), row.label("title")),
-            user, login, row.count("viewer_count"), row.thumbnail(), live = true, url = url
+            user, login, row.count("viewer_count"), row.thumbnail(), live = true, url = url,
+            gameId = row.id("game_id").orEmpty(), gameName = row.label("game_name")
         )
     }
 

@@ -1,0 +1,163 @@
+package thysttv
+
+import kotlinx.coroutines.*
+import kotlinx.coroutines.channels.Channel
+import kotlinx.coroutines.flow.first
+import kotlinx.coroutines.flow.toList
+import kotlinx.serialization.json.Json
+import kotlin.test.*
+
+class NativeChatTest {
+    private fun IrcRoom.accept(line: String) = apply(assertNotNull(parseIrc(line)))
+    private fun message(id: String, text: String, user: String = "1", tags: String = "") =
+        "@badges=moderator/1,subscriber/12;color=#FF0000;display-name=View\\ser;id=$id;user-id=$user;tmi-sent-ts=1000;$tags :viewer!viewer@viewer.tmi.twitch.tv PRIVMSG #sample :$text"
+
+    @Test fun messagesKeepEmotePositionsAcrossEmojiAndActions() {
+        val room = IrcRoom("sample")
+        assertTrue(room.accept(message("a", "👋 Kappa Kappa", tags = "emotes=25:2-6,8-12;")))
+        val line = room.snapshot().single()
+        assertEquals(listOf("Kappa", "Kappa"), line.emotes.map { line.text.substring(it.start, it.end) })
+        assertEquals("View er", line.author)
+        assertEquals("MOD", line.badge)
+        assertEquals(listOf("moderator/1", "subscriber/12"), line.badges)
+        assertTrue(room.accept(message("b", "\u0001ACTION Kappa waves\u0001", tags = "emotes=25:0-4;")))
+        assertEquals("Kappa waves", room.snapshot().last().text)
+        assertTrue(room.accept(message("c", "short", tags = "emotes=25:2-60,x-1,4-2/b?d:0-1;")))
+        assertTrue(room.snapshot().last().emotes.isEmpty(), "Positions outside the text are ignored")
+    }
+
+    @Test fun moderationRemovesMessagesAndLateCopiesStayRemoved() {
+        val room = IrcRoom("sample")
+        room.accept(message("a", "one")); room.accept(message("b", "two", user = "2")); room.accept(message("c", "three"))
+        assertFalse(room.accept(message("a", "one")), "Duplicates are ignored")
+        assertFalse(room.accept(message("z", "elsewhere").replace("#sample", "#other")))
+        assertTrue(room.accept("@target-msg-id=b :tmi.twitch.tv CLEARMSG #sample :two"))
+        assertFalse(room.accept(message("b", "two", user = "2")))
+        assertTrue(room.accept("@ban-duration=10;target-user-id=1 :tmi.twitch.tv CLEARCHAT #sample :viewer"))
+        assertTrue(room.snapshot().isEmpty())
+        assertTrue(room.accept("@id=n;system-msg=Viewer\\ssubscribed! :tmi.twitch.tv USERNOTICE #sample"))
+        assertEquals("Viewer subscribed!", room.snapshot().single().run { assertTrue(notice); text })
+    }
+
+    private class FakeSocket : IrcSocket {
+        override val frames = Channel<String>(Channel.UNLIMITED)
+        val sent = Channel<String>(Channel.UNLIMITED)
+        override fun send(text: String) { sent.trySend(text) }
+        override fun close() { frames.cancel() }
+    }
+
+    @Test fun joinsAnonymouslyAnswersPingsAndReconnectsWithoutRepeatingLines() = runBlocking {
+        withTimeout(10_000) {
+            val sockets = Channel<FakeSocket>(Channel.UNLIMITED)
+            val states = Channel<TwitchChatState>(Channel.UNLIMITED)
+            val job = launch {
+                anonymousChat("Sample", { FakeSocket().also(sockets::trySend) }, { listOf(message("old", "earlier")) }, retryMillis = 5)
+                    .collect { states.send(it) }
+            }
+            suspend fun until(check: (TwitchChatState) -> Boolean): TwitchChatState { while (true) states.receive().let { if (check(it)) return it } }
+            val first = sockets.receive()
+            assertTrue(first.sent.receive().startsWith("CAP REQ"))
+            assertTrue(first.sent.receive().matches(Regex("NICK justinfan[0-9]{4}")))
+            assertEquals("JOIN #sample", first.sent.receive())
+            first.frames.send(":tmi.twitch.tv 366 x #sample :End\r\nPING :tmi.twitch.tv\r\n${message("a", "hello")}\r\n")
+            assertEquals("PONG :tmi.twitch.tv", first.sent.receive())
+            assertEquals(listOf("earlier", "hello"), until { it.online && it.lines.size == 2 }.lines.map { it.text })
+            first.frames.close()
+            val second = sockets.receive()
+            second.frames.send("@x=1 :tmi.twitch.tv ROOMSTATE #sample\r\n${message("a", "hello")}\r\n${message("b", "again")}")
+            assertEquals(listOf("earlier", "hello", "again"), until { it.online && it.lines.size == 3 }.lines.map { it.text })
+            job.cancelAndJoin()
+        }
+    }
+
+    @Test fun silentConnectionIsReplacedAndGivesUpEventually() = runBlocking {
+        withTimeout(10_000) {
+            var opened = 0
+            val states = anonymousChat("sample", { opened++; FakeSocket() }, silenceMillis = 5, pongMillis = 5, retryMillis = 0).toList()
+            assertTrue(states.last().stopped)
+            assertEquals(9, opened)
+            assertTrue(anonymousChat("not a channel", { error("never opened") }).first().stopped)
+        }
+    }
+
+    private fun line(second: Int) = TwitchChatLine("m$second", "", "viewer", "at $second", null, null, null, replayPositionMs = second * 1000L)
+
+    /** One comment a second, ten to a page. */
+    private class Recording(private val length: Int, private val line: (Int) -> TwitchChatLine) {
+        val offsets = mutableListOf<Long>()
+        var pages = 0
+        fun page(offset: Long?, cursor: String?): VodCommentPage {
+            pages++
+            offset?.let(offsets::add)
+            val start = offset?.toInt() ?: cursor!!.toInt()
+            val end = minOf(start + 10, length)
+            return VodCommentPage((start until end).map(line), if (end < length) end.toString() else null)
+        }
+    }
+
+    @Test fun recordedChatFollowsSeeksInBothDirectionsWithoutRepeatingLines() = runBlocking {
+        withTimeout(15_000) {
+            val recording = Recording(4_000, ::line)
+            var position = 20_500L
+            val chat = VodChat { offset, cursor -> recording.page(offset, cursor) }
+            val job = launch { chat.follow { position } }
+            suspend fun shows(second: Int): TwitchChatState = chat.state.first { it.lines.lastOrNull()?.text == "at $second" }
+            assertEquals(12, shows(20).lines.first().text.removePrefix("at ").toInt(), "Starts with a little context")
+            position = 25_000
+            shows(25)
+            val loaded = recording.pages
+            position = 18_000
+            shows(18)
+            assertEquals(loaded, recording.pages, "Going back within loaded chat needs no request")
+            position = 3_000_000
+            shows(3_000).lines.let { lines -> assertEquals(lines.size, lines.map { it.id }.distinct().size) }
+            position = 5_000
+            shows(5)
+            assertEquals(listOf(12L, 2_992L, 0L), recording.offsets)
+            position = 3_999_900
+            shows(3_999)
+            job.cancelAndJoin()
+        }
+    }
+
+    @Test fun recordedChatRecoversFromAFailedRequest() = runBlocking {
+        withTimeout(10_000) {
+            var calls = 0
+            val chat = VodChat { offset, _ -> if (calls++ == 0) error("offline") else VodCommentPage(listOf(line(offset!!.toInt())), null) }
+            val job = launch { chat.follow { 0L } }
+            chat.state.first { "Retrying" in it.status }
+            assertEquals("at 0", chat.state.first { it.lines.isNotEmpty() }.lines.single().text)
+            job.cancelAndJoin()
+        }
+    }
+
+    @Test fun emoteSourcesAreReadAndOtherHostsRejected() = runBlocking {
+        val replies = mapOf(
+            "https://api.frankerfacez.com/v1/set/global" to """{"default_sets":[3],"sets":{"3":{"emoticons":[{"name":"ZreknarF","urls":{"1":"https://cdn.frankerfacez.com/emote/1/1"}}]},"9":{"emoticons":[{"name":"Hidden","urls":{"1":"https://cdn.frankerfacez.com/emote/9/1"}}]}}}""",
+            "https://api.betterttv.net/3/cached/emotes/global" to """[{"id":"abc","code":"Shared"},{"id":"../x?y","code":"Bad"}]""",
+            "https://7tv.io/v3/users/twitch/5" to """{"emote_set_id":"SET1"}""",
+            "https://7tv.io/v3/emote-sets/SET1" to """{"emotes":[{"name":"Shared","data":{"host":{"url":"//cdn.7tv.app/emote/x","files":[{"name":"1x.avif"},{"name":"2x.webp"}]}}},
+                {"name":"Elsewhere","data":{"host":{"url":"//evil.example/emote/x","files":[]}}}]}""",
+        )
+        val assets = loadChatAssets("5", true, { url -> replies[url]?.let(Json::parseToJsonElement) ?: error("offline") }, { mapOf("vip/1" to "https://static-cdn.jtvnw.net/badges/v1/x/2") })
+        assertEquals(mapOf("ZreknarF" to "https://cdn.frankerfacez.com/emote/1/1", "Shared" to "https://cdn.7tv.app/emote/x/2x.webp"), assets.emotes)
+        assertEquals(1, assets.badges.size)
+        assertTrue(loadChatAssets("5", false, { error("not requested") }, { emptyMap() }).emotes.isEmpty())
+        val text = "Shared Kappa Shared, Shared"
+        val spans = withThirdPartyEmotes(text, listOf(ChatEmoteSpan(7, 12, "25")), assets.emotes)
+        assertEquals(listOf(0 to 6, 7 to 12, 21 to 27), spans.map { it.start to it.end })
+    }
+
+    @Test fun animationPicksTheFrameForTheTime() {
+        // Two frames of one pixel: 50 ms red, then 100 ms blue.
+        val gif = java.util.Base64.getDecoder().decode(
+            "R0lGODlhAQABAPAAAP8AAAAA/yH5BAAFAAAALAAAAAABAAEAAAICRAEAIfkEAAoAAAAsAAAAAAEAAQAAAgJMAQA7")
+        val image = assertNotNull(ChatImages.decode(gif))
+        assertEquals(2, image.frames.size)
+        assertSame(image.frames[0], image.frameAt(0))
+        assertSame(image.frames[0], image.frameAt(49))
+        assertSame(image.frames[1], image.frameAt(50))
+        assertSame(image.frames[1], image.frameAt(149))
+        assertSame(image.frames[0], image.frameAt(150))
+    }
+}

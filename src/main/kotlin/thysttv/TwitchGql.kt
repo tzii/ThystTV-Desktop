@@ -1,0 +1,359 @@
+package thysttv
+
+import kotlinx.coroutines.CancellationException
+import kotlinx.coroutines.Dispatchers
+import kotlinx.coroutines.currentCoroutineContext
+import kotlinx.coroutines.ensureActive
+import kotlinx.coroutines.runInterruptible
+import kotlinx.serialization.json.*
+import java.net.URI
+import java.security.SecureRandom
+import javax.net.ssl.HttpsURLConnection
+
+private const val GQL_LIMIT = 4 * 1024 * 1024
+private const val PAGE = 30
+private val digits = Regex("[0-9]{1,20}")
+private val loginName = Regex("[A-Za-z0-9_]{1,25}")
+private val clipSlug = Regex("[A-Za-z0-9_-]{1,160}")
+
+/** A public image, or null when it is missing or too large. */
+internal suspend fun webBytes(uri: URI, limit: Int): ByteArray? = runInterruptible(Dispatchers.IO) {
+    require(uri.scheme == "https")
+    val connection = uri.toURL().openConnection() as HttpsURLConnection
+    try {
+        connection.instanceFollowRedirects = false
+        connection.useCaches = false
+        connection.connectTimeout = 6_000
+        connection.readTimeout = 10_000
+        if (connection.responseCode != 200) return@runInterruptible null
+        connection.inputStream.use { it.readNBytes(limit + 1) }.takeIf { it.size <= limit }
+    } finally {
+        connection.disconnect()
+    }
+}
+
+/** Bounded HTTPS request. Redirects are not followed, so headers can't reach another host. */
+internal suspend fun webRequest(
+    uri: URI, headers: Map<String, String> = emptyMap(), body: String? = null, limit: Int = GQL_LIMIT,
+): HelixReply = runInterruptible(Dispatchers.IO) {
+    require(uri.scheme == "https")
+    val connection = uri.toURL().openConnection() as HttpsURLConnection
+    try {
+        connection.instanceFollowRedirects = false
+        connection.useCaches = false
+        connection.connectTimeout = 8_000
+        connection.readTimeout = 12_000
+        headers.forEach(connection::setRequestProperty)
+        if (body != null) {
+            connection.requestMethod = "POST"
+            connection.doOutput = true
+            connection.setRequestProperty("Content-Type", "application/json")
+            connection.outputStream.use { it.write(body.toByteArray()) }
+        }
+        val status = connection.responseCode
+        val stream = if (status in 200..299) connection.inputStream else connection.errorStream
+        val bytes = stream?.use { it.readNBytes(limit + 1) } ?: ByteArray(0)
+        if (bytes.size > limit) throw HelixException("Twitch returned an unreadable response. Try again.")
+        HelixReply(status, bytes.toString(Charsets.UTF_8))
+    } finally {
+        connection.disconnect()
+    }
+}
+
+// The public web client used by the Android app's signed-out requests. It is an identifier, not a secret.
+private const val PUBLIC_CLIENT = "kd1unb4b3q4t58fwlpcbzcbnm76a8fp"
+private val deviceId = SecureRandom().let { random ->
+    val alphabet = "abcdefghijklmnopqrstuvwxyz0123456789"
+    String(CharArray(32) { alphabet[random.nextInt(alphabet.length)] })
+}
+
+private suspend fun gqlPost(body: String): HelixReply = webRequest(
+    URI("https://gql.twitch.tv/gql"), mapOf("Client-Id" to PUBLIC_CLIENT, "X-Device-Id" to deviceId), body,
+)
+
+internal class PlaybackToken(val signature: String, val value: String) {
+    override fun toString() = "PlaybackToken(redacted)"
+}
+
+internal data class TwitchRecording(val videoId: String, val lengthMillis: Long)
+internal data class VodCommentPage(val lines: List<TwitchChatLine>, val next: String?)
+
+/**
+ * Signed-out browsing, playback tokens and recorded chat, ported from the Android app's requests.
+ * No account token is ever sent here; account features stay on the documented Helix API.
+ */
+internal class TwitchGql(private val post: suspend (String) -> HelixReply = ::gqlPost) {
+    suspend fun popular(gameId: String? = null): List<HelixItem> {
+        if (gameId == null) return nodes(query("query(\$n:Int){streams(first:\$n){edges{node{$STREAM}}}}",
+            "n" to JsonPrimitive(PAGE)).obj("streams")).mapNotNull(::stream)
+        val data = query("query(\$id:ID!,\$n:Int){game(id:\$id){streams(first:\$n){edges{node{$STREAM}}}}}",
+            "id" to id(gameId), "n" to JsonPrimitive(PAGE))
+        return nodes(data.obj("game")?.obj("streams")).mapNotNull(::stream)
+    }
+
+    suspend fun games(): List<HelixItem> = nodes(query(
+        "query(\$n:Int){games(first:\$n){edges{node{id displayName viewersCount boxArtURL(width:180,height:240)}}}}",
+        "n" to JsonPrimitive(PAGE)).obj("games")).mapNotNull(::game)
+
+    suspend fun search(text: String): List<HelixItem> = nodes(query(
+        "query(\$q:String!,\$n:Int){searchUsers(userQuery:\$q,first:\$n){edges{node{id login displayName " +
+            "profileImageURL(width:300) stream{id title viewersCount previewImageURL(width:320,height:180) game{id displayName}}}}}}",
+        "q" to term(text), "n" to JsonPrimitive(PAGE)).obj("searchUsers")).mapNotNull(::channel)
+
+    suspend fun searchGames(text: String): List<HelixItem> = nodes(query(
+        "query(\$q:String!,\$n:Int){searchCategories(query:\$q,first:\$n){edges{node{id displayName viewersCount " +
+            "boxArtURL(width:180,height:240)}}}}",
+        "q" to term(text), "n" to JsonPrimitive(PAGE)).obj("searchCategories")).mapNotNull(::game)
+
+    suspend fun videos(channelId: String): List<HelixItem> {
+        val user = query("query(\$id:ID!,\$n:Int){user(id:\$id){id login displayName videos(first:\$n,sort:TIME){edges{node{" +
+            "id title createdAt lengthSeconds status broadcastType previewThumbnailURL(width:320,height:180) game{id displayName}}}}}}",
+            "id" to id(channelId), "n" to JsonPrimitive(PAGE)).obj("user") ?: return emptyList()
+        return nodes(user.obj("videos")).mapNotNull { video(it, user) }
+    }
+
+    suspend fun clips(channelId: String): List<HelixItem> {
+        val user = query("query(\$id:ID!,\$n:Int){user(id:\$id){id login displayName clips(first:\$n,criteria:{period:ALL_TIME}){" +
+            "edges{node{slug title createdAt durationSeconds viewCount thumbnailURL videoOffsetSeconds video{id} game{id displayName}}}}}}",
+            "id" to id(channelId), "n" to JsonPrimitive(PAGE)).obj("user") ?: return emptyList()
+        return nodes(user.obj("clips")).mapNotNull { clip(it, user) }
+    }
+
+    /** The given channels that are live now, with the most watched first. */
+    suspend fun live(channelIds: List<String>): List<HelixItem> = channelIds.filter(digits::matches).distinct().chunked(100)
+        .flatMap { ids ->
+            val data = query("query(\$ids:[ID!]){users(ids:\$ids){stream{$STREAM}}}",
+                "ids" to JsonArray(ids.map(::JsonPrimitive)))
+            (data["users"] as? JsonArray).orEmpty().mapNotNull { (it as? JsonObject)?.obj("stream")?.let(::stream) }
+        }.sortedByDescending { it.viewers ?: 0 }
+
+    suspend fun channel(login: String): HelixItem? {
+        val data = query("query(\$l:String!){user(login:\$l){id login displayName profileImageURL(width:300) " +
+            "stream{id title viewersCount previewImageURL(width:320,height:180) game{id displayName}}}}", "l" to login(login))
+        return data.obj("user")?.let(::channel)
+    }
+
+    suspend fun video(videoId: String): HelixItem? {
+        val node = query("query(\$id:ID!){video(id:\$id){id title createdAt lengthSeconds status broadcastType " +
+            "previewThumbnailURL(width:320,height:180) game{id displayName} owner{id login displayName}}}",
+            "id" to id(videoId)).obj("video") ?: return null
+        return video(node, node.obj("owner") ?: return null)
+    }
+
+    suspend fun clip(slug: String): HelixItem? {
+        if (!clipSlug.matches(slug)) return null
+        val node = query("query(\$s:ID!){clip(slug:\$s){slug title createdAt durationSeconds viewCount thumbnailURL videoOffsetSeconds " +
+            "video{id} game{id displayName} broadcaster{id login displayName}}}", "s" to JsonPrimitive(slug)).obj("clip") ?: return null
+        return clip(node, node.obj("broadcaster") ?: return null)
+    }
+
+    /** Twitch links the recording to the exact broadcast, so no matching by time is needed. */
+    suspend fun recording(login: String, streamId: String?): TwitchRecording? {
+        val stream = query("query(\$l:String!){user(login:\$l){stream{id archiveVideo{id lengthSeconds}}}}",
+            "l" to login(login)).obj("user")?.obj("stream") ?: return null
+        if (streamId != null && stream.text("id") != streamId) return null
+        val video = stream.obj("archiveVideo") ?: return null
+        return TwitchRecording(video.text("id")?.takeIf(digits::matches) ?: return null,
+            (video.whole("lengthSeconds") ?: return null).coerceIn(0L, TWITCH_MAX_RESUME_MS / 1000) * 1000)
+    }
+
+    suspend fun liveToken(login: String): PlaybackToken = token(login = login(login).content)
+    suspend fun vodToken(videoId: String): PlaybackToken = token(vod = id(videoId).content)
+
+    private suspend fun token(login: String = "", vod: String = ""): PlaybackToken {
+        val data = persisted("PlaybackAccessToken", "ed230aa1e33e07eebb8928504583da78a5173989fadfb1ac94be06a04f3cdbe9") {
+            put("isLive", login.isNotEmpty()); put("login", login)
+            put("isVod", vod.isNotEmpty()); put("vodID", vod)
+            put("platform", "web"); put("playerType", "site")
+        }
+        val token = data.obj(if (login.isNotEmpty()) "streamPlaybackAccessToken" else "videoPlaybackAccessToken")
+            ?: throw PlaybackUnavailable(if (login.isNotEmpty()) "This channel isn’t available." else "This video isn’t available.")
+        return PlaybackToken(token.text("signature") ?: unreadable(), token.text("value") ?: unreadable())
+    }
+
+    suspend fun clipQualities(slug: String): List<TwitchQuality> {
+        if (!clipSlug.matches(slug)) throw PlaybackUnavailable("This clip isn’t available.")
+        val clip = query("query(\$s:ID!){clip(slug:\$s){playbackAccessToken(params:{platform:\"web\",playerType:\"site\"}){signature value} " +
+            "assets{aspectRatio videoQualities{frameRate quality sourceURL}}}}", "s" to JsonPrimitive(slug)).obj("clip")
+            ?: throw PlaybackUnavailable("This clip isn’t available.")
+        val token = clip.obj("playbackAccessToken") ?: throw PlaybackUnavailable("This clip isn’t available.")
+        val credentials = "sig=${encode(token.text("signature") ?: unreadable())}&token=${encode(token.text("value") ?: unreadable())}"
+        val assets = (clip["assets"] as? JsonArray).orEmpty().filterIsInstance<JsonObject>()
+        // A portrait recut can be listed next to the original landscape video.
+        val asset = assets.maxByOrNull { (it["aspectRatio"] as? JsonPrimitive)?.doubleOrNull ?: 0.0 }
+        return (asset?.get("videoQualities") as? JsonArray).orEmpty().mapNotNull { entry ->
+            val row = entry as? JsonObject ?: return@mapNotNull null
+            val url = row.text("sourceURL")?.takeIf(::isSecureUrl) ?: return@mapNotNull null
+            val height = row.text("quality")?.toIntOrNull()
+            val fps = (row["frameRate"] as? JsonPrimitive)?.doubleOrNull?.let { Math.round(it).toInt() }
+            TwitchQuality(qualityLabel(height, fps) ?: "Clip", "$url${if ('?' in url) '&' else '?'}$credentials", height, fps)
+        }.distinctBy { it.name }.sortedByDescending { it.height ?: 0 }
+            .ifEmpty { throw PlaybackUnavailable("This clip isn’t available.") }
+    }
+
+    /** One page of recorded chat, from a position in the video or a previous page's cursor. */
+    suspend fun comments(videoId: String, offsetSeconds: Long? = null, cursor: String? = null): VodCommentPage {
+        val data = persisted("VideoCommentsByOffsetOrCursor", "b70a3591ff0f4e0313d126c6a1502d79a1c02baebb288227c582044aa76adf6a") {
+            put("videoID", id(videoId))
+            if (cursor != null) put("cursor", cursor) else put("contentOffsetSeconds", offsetSeconds ?: 0)
+        }
+        // A video without recorded chat, or one whose chat was removed, has no comments object.
+        val comments = data.obj("video")?.obj("comments") ?: return VodCommentPage(emptyList(), null)
+        val edges = (comments["edges"] as? JsonArray).orEmpty().filterIsInstance<JsonObject>()
+        val more = (comments.obj("pageInfo")?.get("hasNextPage") as? JsonPrimitive)?.booleanOrNull == true
+        return VodCommentPage(edges.mapNotNull { it.obj("node")?.let(::comment) },
+            edges.lastOrNull()?.text("cursor")?.takeIf { more && it.length in 1..4096 })
+    }
+
+    /** Badge images keyed by "set/version"; a channel's own badges replace the global ones. */
+    suspend fun badges(channelId: String): Map<String, String> {
+        val data = query("query(\$id:ID!){badges{setID version imageURL(size:DOUBLE)} user(id:\$id){broadcastBadges{setID version imageURL(size:DOUBLE)}}}",
+            "id" to id(channelId))
+        val result = HashMap<String, String>()
+        for (rows in listOf(data["badges"], data.obj("user")?.get("broadcastBadges"))) for (row in (rows as? JsonArray).orEmpty()) {
+            val badge = row as? JsonObject ?: continue
+            val url = badge.text("imageURL")?.takeIf { it.startsWith("https://static-cdn.jtvnw.net/badges/") } ?: continue
+            result["${badge.text("setID") ?: continue}/${badge.text("version") ?: continue}"] = url
+        }
+        return result
+    }
+
+    private suspend fun query(text: String, vararg variables: Pair<String, JsonElement>): JsonObject =
+        send(buildJsonObject { put("query", text); put("variables", JsonObject(variables.toMap())) })
+
+    private suspend fun persisted(name: String, hash: String, variables: JsonObjectBuilder.() -> Unit): JsonObject =
+        send(buildJsonObject {
+            put("operationName", name)
+            putJsonObject("extensions") { putJsonObject("persistedQuery") { put("version", 1); put("sha256Hash", hash) } }
+            putJsonObject("variables", variables)
+        })
+
+    private suspend fun send(body: JsonObject): JsonObject {
+        val reply = try {
+            post(body.toString())
+        } catch (e: CancellationException) {
+            throw e
+        } catch (e: HelixException) {
+            throw e
+        } catch (_: Exception) {
+            currentCoroutineContext().ensureActive()
+            throw HelixException("Couldn’t reach Twitch. Check your connection and retry.")
+        }
+        if (reply.status == 429) throw HelixException("Twitch’s request limit was reached. Wait a minute before retrying.", 429)
+        if (reply.status !in 200..299) throw HelixException("Twitch is temporarily unavailable. Try again shortly.", reply.status)
+        val root = try { Json.parseToJsonElement(reply.body) as? JsonObject } catch (_: IllegalArgumentException) { null }
+        // Twitch can return usable data next to an error about one field.
+        return root?.obj("data") ?: unreadable()
+    }
+
+    private fun nodes(connection: JsonObject?) = (connection?.get("edges") as? JsonArray).orEmpty()
+        .mapNotNull { (it as? JsonObject)?.obj("node") }
+
+    private fun stream(node: JsonObject): HelixItem? {
+        val user = node.obj("broadcaster") ?: return null
+        val login = user.text("login")?.takeIf(loginName::matches)?.lowercase() ?: return null
+        val game = node.obj("game")
+        return HelixItem(HelixKind.STREAM, node.text("id")?.takeIf(digits::matches) ?: return null,
+            user.label("displayName").ifBlank { login },
+            joined(game?.label("displayName"), user.obj("broadcastSettings")?.label("title")),
+            user.text("id")?.takeIf(digits::matches) ?: return null, login, node.whole("viewersCount")?.toInt(),
+            image(node.text("previewImageURL")), live = true, url = "https://www.twitch.tv/$login",
+            gameId = game?.text("id").orEmpty(), gameName = game?.label("displayName").orEmpty())
+    }
+
+    private fun channel(node: JsonObject): HelixItem? {
+        val id = node.text("id")?.takeIf(digits::matches) ?: return null
+        val login = node.text("login")?.takeIf(loginName::matches)?.lowercase() ?: return null
+        val stream = node.obj("stream")
+        val game = stream?.obj("game")
+        return HelixItem(HelixKind.CHANNEL, id, node.label("displayName").ifBlank { login },
+            if (stream == null) "@$login" else joined(game?.label("displayName"), stream.label("title")), id, login,
+            stream?.whole("viewersCount")?.toInt(), image(node.text("profileImageURL")), live = stream != null,
+            url = "https://www.twitch.tv/$login", gameId = game?.text("id").orEmpty(), gameName = game?.label("displayName").orEmpty())
+    }
+
+    private fun game(node: JsonObject): HelixItem? = HelixItem(HelixKind.GAME,
+        node.text("id")?.takeIf(digits::matches) ?: return null, node.label("displayName").ifBlank { return null },
+        viewers = node.whole("viewersCount")?.toInt(), thumbnail = image(node.text("boxArtURL")))
+
+    private fun video(node: JsonObject, owner: JsonObject): HelixItem? {
+        val id = node.text("id")?.takeIf(digits::matches) ?: return null
+        val login = owner.text("login")?.takeIf(loginName::matches)?.lowercase() ?: return null
+        val game = node.obj("game")
+        return HelixItem(HelixKind.VIDEO, id, node.label("title").ifBlank { "Video $id" },
+            joined(owner.label("displayName").ifBlank { login }, node.label("createdAt").take(10)),
+            owner.text("id")?.takeIf(digits::matches) ?: return null, login, thumbnail = image(node.text("previewThumbnailURL")),
+            url = "https://www.twitch.tv/videos/$id",
+            vodDurationMillis = node.whole("lengthSeconds")?.times(1000)?.takeIf { it in 1..TWITCH_MAX_RESUME_MS },
+            gameId = game?.text("id").orEmpty(), gameName = game?.label("displayName").orEmpty())
+    }
+
+    private fun clip(node: JsonObject, owner: JsonObject): HelixItem? {
+        val slug = node.text("slug")?.takeIf(clipSlug::matches) ?: return null
+        val login = owner.text("login")?.takeIf(loginName::matches)?.lowercase() ?: return null
+        val game = node.obj("game")
+        return HelixItem(HelixKind.CLIP, slug, node.label("title").ifBlank { "Clip" },
+            joined(owner.label("displayName").ifBlank { login }, node.label("createdAt").take(10)),
+            owner.text("id")?.takeIf(digits::matches) ?: return null, login, node.whole("viewCount")?.toInt(),
+            image(node.text("thumbnailURL")), url = "https://clips.twitch.tv/$slug",
+            vodDurationMillis = node.whole("durationSeconds")?.times(1000)?.takeIf { it > 0 },
+            gameId = game?.text("id").orEmpty(), gameName = game?.label("displayName").orEmpty(),
+            sourceVodId = node.obj("video")?.text("id")?.takeIf { digits.matches(it) && node.whole("videoOffsetSeconds") != null }.orEmpty(),
+            sourceOffsetMillis = (node.whole("videoOffsetSeconds") ?: 0).coerceAtMost(TWITCH_MAX_RESUME_MS / 1000) * 1000)
+    }
+
+    private fun comment(node: JsonObject): TwitchChatLine? {
+        val id = node.text("id")?.takeIf { it.length in 1..160 } ?: return null
+        val at = node.whole("contentOffsetSeconds")?.takeIf { it in 0..TWITCH_MAX_RESUME_MS / 1000 } ?: return null
+        val message = node.obj("message") ?: return null
+        val author = node.obj("commenter")
+        val text = StringBuilder()
+        val emotes = mutableListOf<ChatEmoteSpan>()
+        for (fragment in (message["fragments"] as? JsonArray).orEmpty().filterIsInstance<JsonObject>()) {
+            val part = chatText(fragment.text("text").orEmpty())
+            if (text.length + part.length > 2000) break
+            val emote = fragment.obj("emote")?.text("emoteID")
+            if (emote != null && chatEmoteUrl(emote) != null && part.isNotBlank() && emotes.size < MAX_LINE_EMOTES)
+                emotes += ChatEmoteSpan(text.length, text.length + part.length, emote)
+            text.append(part)
+        }
+        if (text.isBlank()) return null
+        val badges = (message["userBadges"] as? JsonArray).orEmpty().mapNotNull { row ->
+            (row as? JsonObject)?.let { "${it.text("setID")}/${it.text("version")}" }
+        }
+        return TwitchChatLine(id, author?.text("id").orEmpty(), author?.label("displayName")?.ifBlank { author.label("login") }
+            ?.ifBlank { null } ?: "Deleted user", text.toString(), null, chatColor(message.text("userColor")),
+            chatRole(badges.map { it.substringBefore('/') }), emotes, at * 1000, badges)
+    }
+
+    private fun id(value: String): JsonPrimitive {
+        if (!digits.matches(value)) throw HelixException("Choose a valid Twitch channel or category.")
+        return JsonPrimitive(value)
+    }
+
+    private fun login(value: String): JsonPrimitive {
+        if (!loginName.matches(value)) throw HelixException("Choose a valid Twitch channel or category.")
+        return JsonPrimitive(value.lowercase())
+    }
+
+    private fun term(value: String): JsonPrimitive {
+        if (value.trim().length !in 1..150) throw HelixException("Use a shorter search term.")
+        return JsonPrimitive(value.trim())
+    }
+
+    private companion object {
+        const val STREAM = "id viewersCount previewImageURL(width:320,height:180) game{id displayName} " +
+            "broadcaster{id login displayName broadcastSettings{title}}"
+    }
+}
+
+private fun unreadable(): Nothing = throw HelixException("Twitch returned an unreadable response. Try again.")
+internal fun encode(value: String): String = java.net.URLEncoder.encode(value, Charsets.UTF_8).replace("+", "%20")
+private fun JsonObject.obj(key: String) = get(key) as? JsonObject
+private fun JsonObject.text(key: String) = (get(key) as? JsonPrimitive)?.takeIf { it.isString }?.content
+private fun JsonObject.whole(key: String) = (get(key) as? JsonPrimitive)?.takeUnless { it.isString }?.longOrNull?.takeIf { it >= 0 }
+private fun JsonObject.label(key: String) = text(key).orEmpty().take(500).filterNot(Char::isISOControl).trim()
+private fun joined(vararg parts: String?) = parts.filter { !it.isNullOrBlank() }.joinToString(" · ")
+private fun image(url: String?) = url?.takeIf { it.length <= 2048 && runCatching { isThumbnailUri(URI(it)) }.getOrDefault(false) }.orEmpty()
+internal fun isSecureUrl(url: String) = url.length <= 8192 &&
+    runCatching { URI(url).let { it.scheme == "https" && !it.host.isNullOrBlank() && it.rawUserInfo == null } }.getOrDefault(false)

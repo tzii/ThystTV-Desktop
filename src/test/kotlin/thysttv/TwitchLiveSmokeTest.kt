@@ -1,0 +1,208 @@
+package thysttv
+
+import kotlinx.coroutines.CompletableDeferred
+import kotlinx.coroutines.CoroutineScope
+import kotlinx.coroutines.Dispatchers
+import kotlinx.coroutines.delay
+import kotlinx.coroutines.flow.first
+import kotlinx.coroutines.launch
+import kotlinx.coroutines.runBlocking
+import kotlinx.coroutines.withContext
+import kotlinx.coroutines.withTimeout
+import org.junit.Assume.assumeTrue
+import org.openani.mediamp.mpv.MPVHandle
+import org.openani.mediamp.mpv.MpvMediampPlayer
+import org.openani.mediamp.playUri
+import kotlin.math.abs
+import kotlin.test.Test
+import kotlin.test.assertEquals
+import kotlin.test.assertNotNull
+import kotlin.test.assertTrue
+
+private fun requireTwitch() =
+    assumeTrue("Set THYSTTV_LIVE_SMOKE=1 to check against the real Twitch service", System.getenv("THYSTTV_LIVE_SMOKE") == "1")
+
+/**
+ * Opt-in: plays whatever is popular right now, signed out. Output names no channel and no playlist URL.
+ * Each scenario has its own class, so Gradle runs them at the same time.
+ */
+abstract class TwitchPlayback {
+    internal fun play(limitMillis: Long = 45_000, players: Int = 1, block: suspend CoroutineScope.(List<MpvMediampPlayer>) -> Unit) = runBlocking {
+        requireTwitch()
+        withContext(Dispatchers.Main) {
+            // The player belongs to one event thread. Without a window, AWT would end that thread whenever it is idle.
+            val awake = launch { while (true) delay(200) }
+            MpvMediampPlayer.prepareLibraries()
+            val opened = List(players) { MpvMediampPlayer(Any(), coroutineContext) { it.option("ao", "null") } }
+            try { withTimeout(limitMillis) { block(opened) } } finally { opened.forEach { it.close() }; awake.cancel() }
+        }
+    }
+
+    internal suspend fun open(player: MpvMediampPlayer, play: TwitchPlay, quality: String = "480p", start: Long = 0): TwitchMedia {
+        val handle = player.impl as MPVHandle
+        val media = TwitchMedia(play)
+        val began = System.nanoTime()
+        configureMediaSource(handle, bundled = true)
+        configureNetworkPlayback(handle, play)
+        player.playUri(media.source(quality), startPositionMillis = start)
+        player.currentPositionMillis.first { it > start + 500 }
+        println("[smoke] ${play.item.kind} ${media.quality?.name} playing after ${(System.nanoTime() - began) / 1_000_000} ms, of ${media.qualities.map { it.name }}")
+        return media
+    }
+
+}
+
+class TwitchLiveRewindTest : TwitchPlayback() {
+    /** Ads come first and can last a minute, so several streams start at once and the first to finish decides. */
+    @Test fun liveStreamPlaysAndRewinds() = play(limitMillis = 75_000, players = 4) { players ->
+        val streams = TwitchGql().popular()
+        val done = CompletableDeferred<Unit>()
+        val tries = players.mapIndexed { index, player -> launch { rewind(player, streams[index]); done.complete(Unit) } }
+        done.await()
+        tries.forEach { it.cancel() }
+    }
+
+    private suspend fun rewind(player: MpvMediampPlayer, stream: HelixItem) {
+        val handle = player.impl as MPVHandle
+        val media = open(player, TwitchPlay(stream))
+        suspend fun follow(until: (LiveWindow) -> Boolean): LiveWindow {
+            while (true) {
+                media.follow(handle, player.currentPositionMillis.value)
+                if (until(media.window)) return media.window
+                delay(250)
+            }
+        }
+        // The stream's own clock is far beyond an ad's.
+        val before = follow { it.startMillis > 120_000 && it.positionMillis - it.startMillis > 14_000 }
+        media.seekLive(handle, before.target(13_000))
+        val rewound = withTimeout(6_000) { follow { it.positionMillis < before.positionMillis - 2_000 } }
+        assertEquals(before.startMillis, rewound.startMillis)
+        assertTrue(rewound.behindMillis > 6_000, "Behind live: $rewound")
+        val at = rewound.positionMillis
+        withTimeout(6_000) { follow { it.positionMillis in at + 1_000..at + 5_000 } }
+        media.seekLive(handle, media.window.target(0))
+        val live = withTimeout(6_000) { follow { it.behindMillis < 7_000 } }
+        println("[smoke] live before=$before rewound=$rewound live again=$live avsync=${handle.getPropertyString("avsync")}")
+    }
+
+}
+
+class TwitchLiveRecordingTest : TwitchPlayback() {
+    @Test fun liveStreamContinuesFromTheStartOfItsRecording() = play { (player) ->
+        val gql = TwitchGql()
+        val (stream, recording) = gql.popular().firstNotNullOf { item ->
+            // Some channels keep their recordings for subscribers.
+            gql.recording(item.login, item.id)?.takeIf {
+                it.lengthMillis > 600_000 && try { TwitchStreams(gql).video(it.videoId); true } catch (_: PlaybackUnavailable) { false }
+            }?.let { item to it }
+        }
+        val play = TwitchPlay(HelixItem(HelixKind.VIDEO, recording.videoId, "Recording", broadcasterId = stream.broadcasterId, login = stream.login,
+            vodDurationMillis = recording.lengthMillis), 0L, stream)
+        val media = open(player, play)
+        val started = player.currentPositionMillis.value
+        println("[smoke] recording of ${recording.lengthMillis / 60_000} min started at $started, player length ${player.mediaProperties.value?.durationMillis}")
+        assertTrue(started < 10_000, "Starts at the beginning, not at $started")
+        assertTrue(media.duration(player.mediaProperties.value?.durationMillis) >= recording.lengthMillis)
+        suspend fun arrives(target: Long) {
+            val position = withTimeout(12_000) { player.currentPositionMillis.first { it in target + 300..target + 15_000 } }
+            println("[smoke] recording at $position for $target")
+        }
+        // Further than the player has loaded, back again, and opening directly at a later point.
+        val later = recording.lengthMillis / 2
+        media.seek(player.impl as MPVHandle, later)
+        arrives(later)
+        media.seek(player.impl as MPVHandle, 60_000)
+        arrives(60_000)
+        player.stopPlayback()
+        open(player, play, start = later + 60_000)
+        arrives(later + 60_000)
+    }
+
+}
+
+class TwitchVideoTest : TwitchPlayback() {
+    @Test fun finishedVideoResumesSeeksAndShowsItsChat() = play { (player) ->
+        val gql = TwitchGql()
+        val video = gql.popular().firstNotNullOf { stream -> finishedVideo(gql, stream.broadcasterId) }
+        val duration = assertNotNull(video.vodDurationMillis)
+        val start = duration / 3
+        val media = open(player, TwitchPlay(video), start = start)
+        assertTrue(abs(player.currentPositionMillis.value - start) < 15_000)
+        assertTrue(abs((player.mediaProperties.value?.durationMillis ?: 0) - duration) < 60_000)
+        val chat = VodChat { offset, cursor -> gql.comments(video.id, offset, cursor) }
+        val following = launch { chat.follow { player.currentPositionMillis.value } }
+        chat.state.first { it.online }
+        val target = duration / 2
+        media.seek(player.impl as MPVHandle, target)
+        player.currentPositionMillis.first { it in target..target + 15_000 }
+        delay(3_000)
+        val now = player.currentPositionMillis.value
+        val lines = chat.state.value.lines
+        println("[smoke] video chat after seeking: ${lines.size} messages, status ${chat.state.value.status}")
+        assertTrue(lines.all { (it.replayPositionMs ?: 0) <= now + 500 }, "No message from later in the video")
+        assertEquals(lines.size, lines.map { it.id }.distinct().size)
+        following.cancel()
+    }
+
+    /** Skip subscriber-only and still running recordings. */
+    private suspend fun finishedVideo(gql: TwitchGql, channelId: String): HelixItem? {
+        val video = gql.videos(channelId).drop(1).firstOrNull { (it.vodDurationMillis ?: 0) > 30 * 60_000 } ?: return null
+        return try {
+            TwitchStreams(gql).video(video.id)
+            video.takeIf { gql.comments(it.id, 60).lines.isNotEmpty() }
+        } catch (_: PlaybackUnavailable) { null }
+    }
+}
+
+class TwitchClipTest : TwitchPlayback() {
+    @Test fun clipPlays() = play { (player) ->
+        val gql = TwitchGql()
+        val clip = gql.popular().firstNotNullOf { stream -> gql.clips(stream.broadcasterId).firstOrNull { (it.vodDurationMillis ?: 0) > 5_000 } }
+        open(player, TwitchPlay(clip))
+        assertTrue((player.mediaProperties.value?.durationMillis ?: 0) > 4_000)
+    }
+}
+
+/** Opt-in: every signed-out list, live chat and emote images. */
+class TwitchLiveDataTest {
+    private val gql = TwitchGql()
+    private fun check(block: suspend CoroutineScope.() -> Unit) = runBlocking { requireTwitch(); withTimeout(40_000, block) }
+
+    @Test fun everySignedOutListReturnsItems() = check {
+        val streams = gql.popular()
+        assertTrue(streams.size > 10 && streams.all { it.live && it.login.isNotBlank() && it.thumbnail.isNotBlank() })
+        val games = gql.games()
+        assertTrue(games.size > 10)
+        assertTrue(gql.popular(games.first().id).isNotEmpty())
+        val channel = streams.first()
+        assertTrue(gql.search(channel.login).any { it.login == channel.login })
+        assertTrue(gql.searchGames(games.first().title).isNotEmpty())
+        assertNotNull(gql.channel(channel.login))
+        val live = gql.live(streams.take(3).map { it.broadcasterId })
+        assertTrue(live.size >= 2, "Followed channels that are live: ${live.size}")
+        val videos = streams.take(6).flatMap { gql.videos(it.broadcasterId) }
+        assertTrue(videos.isNotEmpty())
+        assertEquals(videos.first().id, gql.video(videos.first().id)?.id)
+        val clips = streams.take(6).flatMap { gql.clips(it.broadcasterId) }
+        assertTrue(clips.isNotEmpty())
+        assertEquals(clips.first().id, gql.clip(clips.first().id)?.id)
+        println("[smoke] ${streams.size} streams, ${games.size} games, ${videos.size} videos, ${clips.size} clips, ${clips.count { it.sourceVodId.isNotEmpty() }} with a source video")
+    }
+
+    @Test fun liveChatConnectsAndEmotesDecode() = check {
+        val stream = gql.popular().first()
+        val assets = loadChatAssets(stream.broadcasterId, thirdParty = true)
+        println("[smoke] ${assets.emotes.size} third-party emotes, ${assets.badges.size} badges")
+        assertTrue(assets.emotes.size > 50 && assets.badges.size > 50)
+        val state = anonymousChat(stream.login, history = ::recentMessages).first { it.online && it.lines.size >= 10 }
+        println("[smoke] chat joined with ${state.lines.size} messages, ${state.lines.count { it.badges.isNotEmpty() }} with badges")
+        val urls = listOf("7tv", "betterttv", "frankerfacez").mapNotNull { host -> assets.emotes.values.firstOrNull { host in it } } +
+            assets.badges.values.first() + "https://static-cdn.jtvnw.net/emoticons/v2/25/default/dark/2.0"
+        for (url in urls) assertNotNull(ChatImages.load(url), "Decodes $url")
+        val sample = assets.emotes.values.filter { "7tv" in it }.take(40)
+        val loaded = sample.mapNotNull { ChatImages.load(it) }
+        val animated = loaded.count { it.animated }
+        println("[smoke] ${loaded.size} of ${sample.size} 7TV emotes decoded, $animated animated, ${loaded.maxOf { it.frames.size }} frames at most")
+        assertTrue(animated > 0)
+    }
+}

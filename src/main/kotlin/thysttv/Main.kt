@@ -44,6 +44,7 @@ private data class OpenPlayback(
     val local: LocalVideo? = null,
     val dvr: AuthorizedHlsDvr? = null,
     val replay: DvrReplay? = null,
+    val twitch: TwitchMedia? = null,
 )
 
 private fun chooseLocalPlaylist(window: Component): Path? {
@@ -135,6 +136,8 @@ fun main() {
             var open by remember { mutableStateOf<OpenPlayback?>(null) }
             val current = open
             val activeDvr = current?.dvr
+            val twitch = current?.twitch
+            val twitchProgress = remember { TwitchVodProgressStore() }
             var rewinding by remember(activeDvr) { mutableStateOf(false) }
             DisposableEffect(activeDvr) {
                 onDispose { runCatching { activeDvr?.close() } }
@@ -181,6 +184,18 @@ fun main() {
                 if (player == null || current == null || current.dvr != null || loadedRequestId != current.requestId) return
                 val position = player.currentPositionMillis.value
                 val local = current.local
+                if (twitch != null) {
+                    if (!twitch.play.keepsPosition) return
+                    val owner = twitchAccount.session ?: signedOutProgress
+                    val duration = twitch.duration(player.mediaProperties.value?.durationMillis)
+                    val saved = when (player.state.value.mediaStatus) {
+                        MediaStatus.Ended -> twitchProgress.clear(owner, twitch.play.item.id)
+                        MediaStatus.Ready -> duration <= 0 || twitchProgress.save(owner, twitch.play.item.id, position.coerceAtMost(duration), duration)
+                        else -> true
+                    }
+                    if (!saved) System.err.println("[thysttv] Could not update the video’s resume point")
+                    return
+                }
                 if (local != null) {
                     val ended = player.state.value.mediaStatus == MediaStatus.Ended
                     val duration = player.mediaProperties.value?.durationMillis ?: 0L
@@ -273,6 +288,31 @@ fun main() {
                 }
             }
 
+            /** Load the same item again, keeping a video's position. */
+            fun reloadTwitch(fresh: Boolean) {
+                val playing = open ?: return
+                val media = playing.twitch ?: return
+                val position = player?.currentPositionMillis?.value?.takeIf { loadedRequestId == playing.requestId && it > 0 } ?: playing.startMillis
+                if (fresh) media.expire()
+                open = playing.copy(startMillis = if (media.play.live) 0 else position, requestId = nextRequestId++)
+            }
+
+            fun openTwitch(play: TwitchPlay) {
+                saveCheckpoint()
+                flushWatchTime()
+                twitchAccount.stopWatching()
+                wantLocalPlayer = true
+                val resume = play.startMillis ?: if (!play.keepsPosition) 0L
+                    else twitchProgress.positionFor(twitchAccount.session ?: signedOutProgress, play.item.id, play.item.vodDurationMillis)
+                open = OpenPlayback(play.asItem(), resume, nextRequestId++, twitch = TwitchMedia(play))
+                if (play.returnLive == null) twitchAccount.watched(play.item)
+            }
+
+            fun seekTwitchLive(target: Long) {
+                if (loadedRequestId != current?.requestId || playbackMode == "Chat only") return
+                hardware?.let { twitch?.seekLive(it, target) }
+            }
+
             fun rewindLocalFeed() {
                 val feed = activeDvr ?: return
                 val request = current?.requestId ?: return
@@ -316,19 +356,29 @@ fun main() {
                 player.togglePlayWhenReady()
             }
 
+            fun seekVideo(target: Long) {
+                if (twitch != null && hardware != null) twitch.seek(hardware, target) else player?.seekTo(target)
+            }
+
             fun skip(forward: Boolean): Boolean {
+                if (twitch?.play?.live == true) {
+                    val window = twitch.window
+                    if (window.availableMillis <= 0 || (forward && window.atLive)) return false
+                    seekTwitchLive(window.target(window.behindMillis + if (forward) -10_000 else 10_000))
+                    return true
+                }
                 if (current == null || !current.item.isVod || player == null || loadedRequestId != current.requestId ||
                     playbackMode == "Chat only" || player.state.value.mediaStatus != MediaStatus.Ready) return false
-                val duration = if (current.local != null) player.mediaProperties.value?.durationMillis ?: 0L else current.item.durationMillis
-                val target = skipTarget(player.currentPositionMillis.value, duration, forward) ?: return false
-                player.seekTo(target)
+                val known = player.mediaProperties.value?.durationMillis
+                val duration = twitch?.duration(known) ?: if (current.local != null) known ?: 0L else current.item.durationMillis
+                seekVideo(skipTarget(player.currentPositionMillis.value, duration, forward) ?: return false)
                 return true
             }
 
             // If sign-in expires in chat-only view, restore the local recording instead of
             // keeping an unreachable paused state or replacing real messages with samples.
             LaunchedEffect(liveRoom, importedChat, playbackMode, current?.requestId) {
-                if ((current?.local != null || current?.dvr != null) && liveRoom == null && importedChat == null &&
+                if (twitch == null && (current?.local != null || current?.dvr != null) && liveRoom == null && importedChat == null &&
                     playbackMode == "Chat only") changeMode("Video")
             }
 
@@ -339,7 +389,9 @@ fun main() {
                 } else if (restartCheckpoint.consume(current.requestId, playerState?.mediaStatus == MediaStatus.Ready)) {
                     // A failed restart must leave the previous checkpoint intact. Once ready, even
                     // Back within the first second should reopen at the beginning, not stale progress.
-                    if (current.local != null) {
+                    if (twitch != null) {
+                        if (twitch.play.keepsPosition) twitchProgress.clear(twitchAccount.session ?: signedOutProgress, twitch.play.item.id)
+                    } else if (current.local != null) {
                         if (!localResume.save(current.local, 0, 0, ended = true)) {
                             System.err.println("[thysttv] Could not clear local resume point")
                         }
@@ -352,6 +404,45 @@ fun main() {
                 hardware.setPropertyString("volume", settings.volume.toString())
                 // All mute and volume are stream-only; never touch system volume.
                 hardware.setPropertyBoolean("mute", settings.muted)
+            }
+
+            LaunchedEffect(twitchAccount.nativePlay) {
+                val play = twitchAccount.nativePlay ?: return@LaunchedEffect
+                twitchAccount.nativePlay = null
+                openTwitch(play)
+            }
+
+            // Follow the live position, and keep a video's resume point current in case the PC loses power.
+            LaunchedEffect(twitch, loadedRequestId) {
+                if (twitch == null || player == null || hardware == null || loadedRequestId != current?.requestId) return@LaunchedEffect
+                var ticks = 0
+                var healthy = 0
+                while (true) {
+                    val position = player.currentPositionMillis.value
+                    if (twitch.play.live) {
+                        twitch.follow(hardware, position)
+                        // Playing faster than real time can only catch up, never run ahead of live.
+                        val speed = Speeds[speedIndex]
+                        if (speed > 1f && twitch.window.behindMillis <= maxOf(8_000L, (speed * 4_000).toLong())) {
+                            speedIndex = 0
+                            speedControl?.set(1f)
+                        }
+                    } else if (++ticks % 30 == 0 && player.state.value.isPlaying) saveCheckpoint()
+                    // Half a minute of real playback means the last reconnect worked.
+                    if (twitch.failures > 0 && player.state.value.isPlaying && ++healthy >= 60) twitch.failures = 0
+                    delay(500)
+                }
+            }
+
+            // A dropped connection or an expired playlist is retried; an ended broadcast says so when reopened.
+            val twitchFailed = twitch != null && loadedRequestId == current?.requestId &&
+                (playerState?.errorOrNull != null || (twitch.play.live && playerState?.mediaStatus == MediaStatus.Ended))
+            LaunchedEffect(twitchFailed, current?.requestId) {
+                if (!twitchFailed || twitch == null || twitch.failures >= 5) return@LaunchedEffect
+                modeNotice = "Reconnecting…"
+                delay(1_000L shl twitch.failures)
+                twitch.failures++
+                reloadTwitch(fresh = true)
             }
 
             val playbackActive = current != null && loadedRequestId == current.requestId
@@ -401,7 +492,8 @@ fun main() {
                     if (current != null) {
                         if (current.local != null) checkNotNull(hardware) { "Local file isolation is unavailable." }
                         hardware?.let { configureMediaSource(it, bundled = current.local == null) }
-                        hardware?.setPropertyString("loop-file", if (current.item.isVod || current.dvr != null) "no" else "inf")
+                        hardware?.let { configureNetworkPlayback(it, twitch?.play) }
+                        hardware?.setPropertyString("loop-file", if (current.item.isVod || current.dvr != null || twitch != null) "no" else "inf")
                         hardware?.setPropertyString("vid", "auto")
                         speedControl?.set(1f)
                         speedIndex = 0
@@ -418,7 +510,7 @@ fun main() {
                             }
                             modeNotice = null
                         }
-                        val source = current.local?.uri ?: current.replay?.uri ?: current.dvr?.liveUri ?: withContext(Dispatchers.IO) {
+                        val source = twitch?.source(settings.quality) ?: current.local?.uri ?: current.replay?.uri ?: current.dvr?.liveUri ?: withContext(Dispatchers.IO) {
                             fixture.uriFor(current.item.playlistName)
                         }
                         player.playUri(source, startPositionMillis = current.startMillis)
@@ -428,6 +520,8 @@ fun main() {
                     throw e
                 } catch (e: Exception) {
                     fixtureError = when {
+                        e is PlaybackUnavailable || e is HelixException -> e.message
+                        twitch != null -> "Twitch playback couldn’t start. Try again."
                         current?.dvr != null -> "Couldn’t play the local HLS feed."
                         current?.local != null -> "Can't play this video. Check the file or try another format."
                         else -> e.message ?: "Could not load local fixture"
@@ -600,19 +694,22 @@ fun main() {
                         } else {
                             val error = playerResult?.exceptionOrNull()?.let { "Player unavailable: ${it.message ?: it.javaClass.simpleName}" }
                                 ?: fixtureError ?: playerState?.errorOrNull?.let {
-                                    if (current.local != null) "Can't play this video. Check the file or try another format."
+                                    if (twitch != null) (if (twitch.failures < 5) null else "Playback stopped. Use Restart to try again.")
+                                    else if (current.local != null) "Can't play this video. Check the file or try another format."
                                     else "Playback error: ${it.message}"
                                 }
                             val active = loadedRequestId == current.requestId
                             val vod = current.item.isVod
                             val local = current.local
-                            val properties = if (local != null && active) player?.mediaProperties?.collectAsState()?.value else null
-                            val duration = properties?.durationMillis ?: current.item.durationMillis
+                            val properties = if ((local != null || twitch != null) && active) player?.mediaProperties?.collectAsState()?.value else null
+                            val duration = twitch?.duration(properties?.durationMillis)
+                                ?: properties?.durationMillis?.takeIf { it > 0 } ?: current.item.durationMillis
+                            val shownTitle = if (twitch != null && settings.spoilerShield) "@${twitch.play.item.login}" else current.item.title
                             val width = properties?.videoWidth ?: 0
                             val height = properties?.videoHeight ?: 0
                             val aspect = if (width > 0 && height > 0) width.toFloat() / height else 16f / 9f
-                            val status = error ?: modeNotice ?: if (!active) "Preparing ${current.item.title}" else
-                                listOfNotNull(current.item.title, diagnostics.ifEmpty { null }).joinToString(" · ")
+                            val status = error ?: modeNotice ?: if (!active) "Preparing $shownTitle" else
+                                listOfNotNull(shownTitle, diagnostics.ifEmpty { null }).joinToString(" · ")
                             // Read fast-moving progress in the player subtree, not while browsing.
                             val position = if (vod && !settings.spoilerShield && active && playbackMode != "Chat only") {
                                 player?.currentPositionMillis?.collectAsState()?.value ?: 0L
@@ -622,6 +719,10 @@ fun main() {
                             }
                             val replay = importedChat
                             val playerChat: (@Composable (Modifier) -> Unit)? = when {
+                                twitch != null -> { modifier ->
+                                    NativeTwitchChat(twitch.play, twitchAccount.session,
+                                        player?.currentPositionMillis?.takeIf { active }, settings, modifier)
+                                }
                                 replay != null -> { modifier ->
                                     ImportedChatReplayPanel(replay,
                                         player?.currentPositionMillis?.takeIf { active }, settings, modifier)
@@ -639,20 +740,43 @@ fun main() {
                                 onMute = ::toggleMute, onFullscreen = ::toggleFullscreen, onRestart = ::restart,
                                 onBack = ::goBack,
                                 positionMillis = position, durationMillis = duration,
-                                onSeek = if (vod && active && playbackMode != "Chat only") { target -> player?.seekTo(target) } else null,
+                                onSeek = if (vod && active && playbackMode != "Chat only") ::seekVideo else null,
                                 spoilerShield = settings.spoilerShield,
                                 onToggleSpoilers = if (vod) ({ saveSettings(settings.copy(spoilerShield = !settings.spoilerShield)) }) else null,
                                 speed = "${Speeds[speedIndex].toString().removeSuffix(".0")}×",
-                                onSpeed = if (vod && active && speedControl != null) ({
+                                onSpeed = if ((vod || twitch?.window?.atLive == false) && active && speedControl != null) ({
                                     speedIndex = (speedIndex + 1) % Speeds.size
                                     speedControl.set(Speeds[speedIndex])
                                 }) else null,
-                                localFile = local != null || activeDvr != null, videoAspect = aspect,
+                                localFile = local != null || activeDvr != null || twitch != null, videoAspect = aspect,
+                                sourceName = if (twitch != null) "TWITCH" else null,
+                                extraControls = twitch?.let { media -> {
+                                    TwitchControls(media,
+                                        onQuality = { saveSettings(settings.copy(quality = it)); reloadTwitch(fresh = false) },
+                                        onLiveSeek = ::seekTwitchLive,
+                                        onFromStart = if (media.play.live) ({
+                                            playerScope.launch {
+                                                val found = try {
+                                                    twitchAccount.playRecording(media.play.item, null)
+                                                } catch (e: HelixException) {
+                                                    modeNotice = e.message
+                                                    return@launch
+                                                }
+                                                if (!found && open?.twitch === media) modeNotice = "This broadcast isn’t being recorded."
+                                            }
+                                        }) else null,
+                                        onGoLive = media.play.returnLive?.let { live -> { twitchAccount.play(live) } },
+                                        onTwitchPlayer = if (twitchAccount.session != null && TwitchWatchTarget.from(media.play.item) != null) ({
+                                            goBack()
+                                            twitchAccount.watch(media.play.item)
+                                        }) else null)
+                                } },
                                 onDvrRewind = if (activeDvr != null && current.replay == null && !rewinding && active)
                                     ::rewindLocalFeed else null,
                                 onDvrLive = if (activeDvr != null && current.replay != null)
                                     ::returnToLocalLive else null,
-                                liveChatTitle = if (importedChat != null) "Chat replay"
+                                liveChatTitle = if (twitch != null) (if (twitch.play.live) "Live chat" else "Chat replay")
+                                    else if (importedChat != null) "Chat replay"
                                     else selectedRoom?.let { "Live · ${it.login}" },
                                 onEnableLiveChat = if (selectedRoom != null && !enableRoom && importedChat == null)
                                     ({ enableRoom = true }) else null,
@@ -661,6 +785,7 @@ fun main() {
                                 liveChat = playerChat,
                                 sourceLabel = when {
                                     playbackMode != "Video" -> playbackMode
+                                    twitch != null -> twitch.quality?.name ?: "Twitch"
                                     activeDvr != null -> if (current.replay == null) "Live buffer" else "Buffered replay"
                                     local != null -> if (width > 0 && height > 0) "${width}×$height" else "Local video"
                                     vod -> "1080p30   HLS"

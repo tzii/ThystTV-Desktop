@@ -30,6 +30,7 @@ import androidx.compose.ui.graphics.Path
 import androidx.compose.ui.graphics.Shadow
 import androidx.compose.ui.graphics.StrokeCap
 import androidx.compose.ui.graphics.drawscope.Stroke
+import androidx.compose.ui.input.pointer.PointerEventPass
 import androidx.compose.ui.input.pointer.PointerIcon
 import androidx.compose.ui.input.pointer.pointerHoverIcon
 import androidx.compose.ui.input.pointer.pointerInput
@@ -122,6 +123,8 @@ fun SpikeUi(
     onDvrLive: (() -> Unit)? = null,
     onRemoveImportedChat: (() -> Unit)? = null,
     liveChat: (@Composable (Modifier) -> Unit)? = null,
+    sourceName: String? = null,
+    extraControls: (@Composable RowScope.() -> Unit)? = null,
     video: @Composable (Modifier) -> Unit,
 ) {
     var mode by remember(chatLayoutKey, initialChatMode) {
@@ -139,61 +142,29 @@ fun SpikeUi(
     val level = if (muted) 0 else volume.coerceIn(0, 100)
     val quiet = level == 0
     MaterialTheme(colorScheme = darkColorScheme(primary = Accent, background = Ink)) {
-        BoxWithConstraints(Modifier.fillMaxSize().background(Ink)) {
+        // In fullscreen the controls float over the video and hide once the mouse rests.
+        var moves by remember { mutableIntStateOf(0) }
+        BoxWithConstraints(Modifier.fillMaxSize().background(Ink).pointerInput(fullscreen) {
+            // A layout change can resend the pointer's position; only a real movement counts.
+            var last = Offset.Unspecified
+            if (fullscreen) awaitPointerEventScope {
+                while (true) {
+                    val position = awaitPointerEvent(PointerEventPass.Initial).changes.firstOrNull()?.position ?: continue
+                    if (position != last) { last = position; moves++ }
+                }
+            }
+        }) {
             val wide = maxWidth >= 720.dp
-            Column(Modifier.fillMaxSize()) {
-                if (!fullscreen) {
-                    Row(
-                        Modifier.fillMaxWidth().height(48.dp).padding(horizontal = 16.dp),
-                        verticalAlignment = Alignment.CenterVertically,
-                    ) {
-                        if (onBack != null) {
-                            IconAction(Glyph.Back, "Back to library", onClick = onBack)
-                            Spacer(Modifier.width(6.dp))
-                        }
-                        Canvas(Modifier.size(20.dp)) {
-                            val s = size.width
-                            drawLine(Accent, Offset(s * .12f, s * .23f), Offset(s * .90f, s * .23f), s * .2f)
-                            drawLine(Accent, Offset(s * .57f, s * .20f), Offset(s * .33f, s * .93f), s * .2f)
-                            drawCircle(Paper, s * .11f, Offset(s * .78f, s * .78f))
-                        }
-                        Text("ThystTV", Modifier.padding(start = 7.dp), color = Paper, fontSize = 17.sp, fontWeight = FontWeight.Bold)
-                        if (wide) {
-                            Text(if (localFile) "LOCAL FILE" else "LOCAL PREVIEW", Modifier.padding(start = 18.dp), color = Accent, fontSize = 10.sp,
-                                fontWeight = FontWeight.Bold, letterSpacing = 1.sp)
-                        }
-                        Text(status, Modifier.weight(1f).padding(start = 18.dp), color = Muted, fontSize = 12.sp,
-                            maxLines = 1, overflow = TextOverflow.Ellipsis)
-                        if (wide) Text(sourceLabel, color = Paper, fontSize = 12.sp)
-                    }
+            var controlsShown by remember { mutableStateOf(true) }
+            LaunchedEffect(moves, fullscreen, playing) {
+                controlsShown = true
+                if (fullscreen && playing) {
+                    delay(3_000)
+                    controlsShown = false
                 }
-                Box(
-                    Modifier.fillMaxWidth().weight(1f).background(Color.Black),
-                    contentAlignment = Alignment.Center,
-                ) {
-                    // Keep the native rendering surface mounted through track switches. Main
-                    // disables decoding for non-video modes; these opaque panels hide stale frames.
-                    Box((if (chatOnly) Modifier.fillMaxSize().background(Panel) else Modifier.aspectRatio(ratio)).clipToBounds()) {
-                        video(Modifier.fillMaxSize().pointerInput(Unit) {
-                            detectTapGestures(onDoubleTap = { toggleFull() })
-                        })
-                        if (chatOnly) Spacer(Modifier.matchParentSize().background(Panel))
-                        if (audioOnly) {
-                            Column(Modifier.fillMaxSize().background(Panel).padding(start = 32.dp),
-                                verticalArrangement = Arrangement.Center) {
-                                Text("Audio only", color = Paper, fontSize = 22.sp, fontWeight = FontWeight.Bold)
-                                Text(if (playing) "Playing" else "Paused", color = Accent, fontSize = 14.sp)
-                            }
-                        }
-                        // Single chat composition across Video, Audio only, and Chat only.
-                        if (hasChat && (chatOnly || mode != ChatStyle.Off)) {
-                            ChatOverlay(mode, burst, placement, fontScale, chatTimestamps, onChatLayout,
-                                liveChatTitle, liveChat, wholePane = chatOnly) {
-                                mode = ChatStyle.Off
-                            }
-                        }
-                    }
-                }
+            }
+            val hideCursor = fullscreen && !controlsShown
+            val controls: @Composable ColumnScope.() -> Unit = {
                 if (!chatOnly && (onSeek != null || onToggleSpoilers != null || onSpeed != null)) {
                     VodActions(
                         positionMillis = positionMillis,
@@ -255,6 +226,11 @@ fun SpikeUi(
                     IconAction(if (fullscreen) Glyph.Shrink else Glyph.Expand,
                         if (fullscreen) "Exit fullscreen" else "Fullscreen", onClick = onFullscreen)
                 }
+                if (extraControls != null) {
+                    Row(Modifier.fillMaxWidth().padding(start = 10.dp, end = 10.dp, bottom = 8.dp).horizontalScroll(rememberScrollState()),
+                        horizontalArrangement = Arrangement.spacedBy(6.dp), verticalAlignment = Alignment.CenterVertically,
+                        content = extraControls)
+                }
                 if (onImportChat != null || onRemoveImportedChat != null || onDvrRewind != null || onDvrLive != null) {
                     Row(Modifier.fillMaxWidth().padding(horizontal = 10.dp).horizontalScroll(rememberScrollState()),
                         horizontalArrangement = Arrangement.spacedBy(4.dp)) {
@@ -275,9 +251,72 @@ fun SpikeUi(
                     }
                 }
             }
+            Column(Modifier.fillMaxSize().then(if (hideCursor) Modifier.pointerHoverIcon(BlankCursor) else Modifier)) {
+                if (!fullscreen) {
+                    Row(
+                        Modifier.fillMaxWidth().height(48.dp).padding(horizontal = 16.dp),
+                        verticalAlignment = Alignment.CenterVertically,
+                    ) {
+                        if (onBack != null) {
+                            IconAction(Glyph.Back, "Back to library", onClick = onBack)
+                            Spacer(Modifier.width(6.dp))
+                        }
+                        Canvas(Modifier.size(20.dp)) {
+                            val s = size.width
+                            drawLine(Accent, Offset(s * .12f, s * .23f), Offset(s * .90f, s * .23f), s * .2f)
+                            drawLine(Accent, Offset(s * .57f, s * .20f), Offset(s * .33f, s * .93f), s * .2f)
+                            drawCircle(Paper, s * .11f, Offset(s * .78f, s * .78f))
+                        }
+                        Text("ThystTV", Modifier.padding(start = 7.dp), color = Paper, fontSize = 17.sp, fontWeight = FontWeight.Bold)
+                        if (wide) {
+                            Text(sourceName ?: if (localFile) "LOCAL FILE" else "LOCAL PREVIEW", Modifier.padding(start = 18.dp), color = Accent, fontSize = 10.sp,
+                                fontWeight = FontWeight.Bold, letterSpacing = 1.sp)
+                        }
+                        Text(status, Modifier.weight(1f).padding(start = 18.dp), color = Muted, fontSize = 12.sp,
+                            maxLines = 1, overflow = TextOverflow.Ellipsis)
+                        if (wide) Text(sourceLabel, color = Paper, fontSize = 12.sp)
+                    }
+                }
+                Box(
+                    Modifier.fillMaxWidth().weight(1f).background(Color.Black),
+                    contentAlignment = Alignment.Center,
+                ) {
+                    // Keep the native rendering surface mounted through track switches. Main
+                    // disables decoding for non-video modes; these opaque panels hide stale frames.
+                    Box((if (chatOnly) Modifier.fillMaxSize().background(Panel) else Modifier.aspectRatio(ratio)).clipToBounds()) {
+                        video(Modifier.fillMaxSize().pointerInput(Unit) {
+                            detectTapGestures(onDoubleTap = { toggleFull() })
+                        })
+                        if (chatOnly) Spacer(Modifier.matchParentSize().background(Panel))
+                        if (audioOnly) {
+                            Column(Modifier.fillMaxSize().background(Panel).padding(start = 32.dp),
+                                verticalArrangement = Arrangement.Center) {
+                                Text("Audio only", color = Paper, fontSize = 22.sp, fontWeight = FontWeight.Bold)
+                                Text(if (playing) "Playing" else "Paused", color = Accent, fontSize = 14.sp)
+                            }
+                        }
+                        // Single chat composition across Video, Audio only, and Chat only.
+                        if (hasChat && (chatOnly || mode != ChatStyle.Off)) {
+                            ChatOverlay(mode, burst, placement, fontScale, chatTimestamps, onChatLayout,
+                                liveChatTitle, liveChat, wholePane = chatOnly) {
+                                mode = ChatStyle.Off
+                            }
+                        }
+                    }
+                }
+                if (!fullscreen) controls()
+            }
+            if (fullscreen && controlsShown) {
+                Column(Modifier.align(Alignment.BottomCenter).fillMaxWidth().background(Ink.copy(alpha = .88f)), content = controls)
+            }
         }
     }
 }
+
+private val BlankCursor = PointerIcon(java.awt.Toolkit.getDefaultToolkit().let { kit ->
+    if (java.awt.GraphicsEnvironment.isHeadless()) java.awt.Cursor(java.awt.Cursor.DEFAULT_CURSOR)
+    else kit.createCustomCursor(java.awt.image.BufferedImage(16, 16, java.awt.image.BufferedImage.TYPE_INT_ARGB), java.awt.Point(), "hidden")
+})
 
 @Composable
 private fun PlaybackTools(
@@ -396,7 +435,7 @@ private fun ModePicker(mode: ChatStyle, change: (ChatStyle) -> Unit) {
 }
 
 @Composable
-private fun Choice(label: String, active: Boolean, description: String? = null, click: () -> Unit) {
+internal fun Choice(label: String, active: Boolean, description: String? = null, click: () -> Unit) {
     Box(
         Modifier.clip(Capsule).background(if (active) Accent else Panel)
             .semantics {
