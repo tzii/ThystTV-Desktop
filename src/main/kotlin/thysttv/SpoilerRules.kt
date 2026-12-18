@@ -162,7 +162,7 @@ internal fun SpoilerShieldContent(shield: SpoilerShield, everywhere: Boolean, on
         SettingSwitch("Hide titles", rules.hideTitles) { shield.update(rules.copy(hideTitles = it)) }
         SettingSwitch("Hide previews", rules.hideThumbnails) { shield.update(rules.copy(hideThumbnails = it)) }
         HorizontalDivider()
-        OutlinedTextField(name, { name = it.take(60) }, Modifier.fillMaxWidth(), singleLine = true, label = { Text("Channel or category name") })
+        OutlinedTextField(name, { name = it.take(60) }, Modifier.fillMaxWidth().keepTyping(), singleLine = true, label = { Text("Channel or category name") })
         Row(horizontalArrangement = Arrangement.spacedBy(8.dp)) {
             OutlinedButton({ add(false) }, enabled = name.isNotBlank()) { Text("Add channel") }
             OutlinedButton({ add(true) }, enabled = name.isNotBlank()) { Text("Add category") }

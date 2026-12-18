@@ -29,6 +29,14 @@ class TwitchLinksTest {
             TwitchLink.parse("https://www.twitch.tv/videos/2960758990/?t=02m04s#secret")?.url)
     }
 
+    @Test fun addressesWorkWithoutTheScheme() {
+        assertEquals("https://www.twitch.tv/chess", TwitchLink.parse(" twitch.tv/Chess ")?.url)
+        assertEquals("https://www.twitch.tv/videos/72", TwitchLink.parse("www.twitch.tv/videos/72?t=5s")?.url)
+        assertEquals("https://clips.twitch.tv/Ab_12-z", TwitchLink.parse("clips.twitch.tv/Ab_12-z")?.url)
+        for (input in listOf("eviltwitch.tv/chess", "twitch.tv.evil.test/chess", "twitch.tv/", "twitch.tv:443/chess", "evil.test/twitch.tv/chess"))
+            assertNull(TwitchLink.parse(input), input)
+    }
+
     @Test fun bothClipFormatsPreserveCaseAndIgnoreUntrustedChannelLabel() {
         for (input in listOf("https://www.twitch.tv/unrelated/clip/Ab_12-z?referrer=other",
             "https://clips.twitch.tv/Ab_12-z/#private")) {

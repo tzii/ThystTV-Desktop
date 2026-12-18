@@ -48,6 +48,11 @@ data class DesktopSettings(
     val animatedEmotes: Boolean = true,
     val thirdPartyEmotes: Boolean = true,
     val recentMessages: Boolean = true,
+    val voteCards: Boolean = true,
+    /** Move to the raided channel together with the other viewers. */
+    val followRaids: Boolean = true,
+    /** Where videos are saved. Blank means the ThystTV folder next to the user's other videos. */
+    val downloadFolder: String = "",
 ) {
     val muted: Boolean get() = volume <= 0
 
@@ -56,6 +61,7 @@ data class DesktopSettings(
         return copy(
             volume = level,
             lastNonZeroVolume = if (level > 0) level else lastNonZeroVolume.coerceIn(1, 100),
+            downloadFolder = downloadFolder.takeIf { it.length <= 400 && it.none(Char::isISOControl) }.orEmpty(),
             quality = quality.takeIf { it.matches(Regex("[0-9]{3,4}p[0-9]{0,3}")) }.orEmpty(),
         )
     }
@@ -94,6 +100,9 @@ class DesktopSettingsStore(private val path: Path = defaultPath()) {
                 animatedEmotes = fields["animatedEmotes"]?.toBooleanStrictOrNull() ?: defaults.animatedEmotes,
                 thirdPartyEmotes = fields["thirdPartyEmotes"]?.toBooleanStrictOrNull() ?: defaults.thirdPartyEmotes,
                 recentMessages = fields["recentMessages"]?.toBooleanStrictOrNull() ?: defaults.recentMessages,
+                voteCards = fields["voteCards"]?.toBooleanStrictOrNull() ?: defaults.voteCards,
+                followRaids = fields["followRaids"]?.toBooleanStrictOrNull() ?: defaults.followRaids,
+                downloadFolder = fields["downloadFolder"] ?: defaults.downloadFolder,
             ).normalized()
         } catch (_: IOException) {
             defaults
@@ -117,6 +126,9 @@ class DesktopSettingsStore(private val path: Path = defaultPath()) {
             "animatedEmotes=" + prefs.animatedEmotes,
             "thirdPartyEmotes=" + prefs.thirdPartyEmotes,
             "recentMessages=" + prefs.recentMessages,
+            "voteCards=" + prefs.voteCards,
+            "followRaids=" + prefs.followRaids,
+            "downloadFolder=" + prefs.downloadFolder,
         ).joinToString("\n")
         return try {
             val parent = path.toAbsolutePath().parent ?: return false
@@ -192,6 +204,8 @@ fun DesktopSettingsDialog(
                 SettingSwitch("Animated emotes", draft.animatedEmotes) { draft = draft.copy(animatedEmotes = it) }
                 SettingSwitch("7TV, BTTV and FFZ emotes", draft.thirdPartyEmotes) { draft = draft.copy(thirdPartyEmotes = it) }
                 SettingSwitch("Show messages from before you joined", draft.recentMessages) { draft = draft.copy(recentMessages = it) }
+                SettingSwitch("Show polls and predictions", draft.voteCards) { draft = draft.copy(voteCards = it) }
+                SettingSwitch("Follow raids to the next channel", draft.followRaids) { draft = draft.copy(followRaids = it) }
                 SettingSwitch("Hide spoilers everywhere", draft.spoilerShield) { draft = draft.copy(spoilerShield = it) }
             }
         },

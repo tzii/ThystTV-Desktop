@@ -18,8 +18,8 @@ import java.nio.file.Path
 import javax.swing.JFileChooser
 import javax.swing.filechooser.FileNameExtensionFilter
 
-private const val REPLAY_LIMIT = 64L * 1024 * 1024
-private const val MAX_POSTS = 150_000
+private const val REPLAY_LIMIT = 256L * 1024 * 1024
+private const val MAX_POSTS = 500_000
 private const val MAX_TIME = 604_800_000L // seven days
 private const val MAX_JSON_VALUE = 32_768
 private const val CONTEXT = 20_000L
@@ -39,7 +39,7 @@ internal fun chooseLocalChat(owner: Component): Path? {
 }
 
 /** Positions are relative to the selected recording. No replay data is uploaded or persisted. */
-internal class ImportedChatReplay private constructor(private val messages: List<Entry>) {
+internal class ImportedChatReplay private constructor(private val messages: List<Entry>, /** Set only when images may be loaded. */ val channelId: String) {
     private data class Entry(val at: Long, val line: TwitchChatLine)
     internal data class Window(val start: Int, val end: Int)
 
@@ -65,7 +65,8 @@ internal class ImportedChatReplay private constructor(private val messages: List
         messages.subList(window.start, window.end).map { it.line.copy(replayPositionMs = it.at) }
 
     companion object {
-        internal fun open(path: Path): ImportedChatReplay {
+        /** With [images], Twitch's own emotes and badges are shown. An imported file never causes a request by itself. */
+        internal fun open(path: Path, images: Boolean = false): ImportedChatReplay {
             require(path.fileName?.toString()?.endsWith(".json", ignoreCase = true) == true)
             val requested = path.toAbsolutePath().normalize()
             require(requested.toUri().rawAuthority == null)
@@ -74,13 +75,13 @@ internal class ImportedChatReplay private constructor(private val messages: List
             val decoder = Charsets.UTF_8.newDecoder().onMalformedInput(CodingErrorAction.REPORT)
                 .onUnmappableCharacter(CodingErrorAction.REPORT)
             return Files.newInputStream(file).use { stream ->
-                InputStreamReader(LimitedReplayInput(stream), decoder).buffered().use(::read)
+                InputStreamReader(LimitedReplayInput(stream), decoder).buffered().use { read(it, images) }
             }
         }
 
         /** Android's exporter writes one root "comments" property per page. A normal
          * JsonObject would silently keep only the final page. Read the root as a stream. */
-        internal fun read(reader: Reader): ImportedChatReplay {
+        internal fun read(reader: Reader, images: Boolean = false): ImportedChatReplay {
             val input = ReplayJson(reader)
             val android = ArrayList<Entry>()
             val local = ArrayList<Entry>()
@@ -89,6 +90,7 @@ internal class ImportedChatReplay private constructor(private val messages: List
             var format: String? = null
             var localSeen = false
             var count = 0
+            var channel = ""
             input.objectEntries { name ->
                 when (name) {
                     "startTime" -> {
@@ -96,11 +98,12 @@ internal class ImportedChatReplay private constructor(private val messages: List
                         start = input.value()?.seconds()
                             ?.takeIf { it in 0..MAX_TIME } ?: throw IOException("Invalid chat start time")
                     }
+                    "video" -> if (!images) input.skip() else channel = (input.value() as? JsonObject)?.str("channelId")?.takeIf { it.length in 1..20 && it.all(Char::isDigit) }.orEmpty()
                     "comments" -> {
                         androidSeen = true
                         input.arrayEntries {
                             if (++count > MAX_POSTS) throw IOException("Too many chat messages")
-                            androidEntry(input.value() as? JsonObject)?.let(android::add)
+                            androidEntry(input.value() as? JsonObject, images)?.let(android::add)
                         }
                     }
                     "format" -> {
@@ -129,30 +132,35 @@ internal class ImportedChatReplay private constructor(private val messages: List
                 else -> throw IOException("Unsupported chat format")
             }
             if (adjusted.isEmpty()) throw IOException("No playable messages")
-            return ImportedChatReplay(adjusted.distinctBy { it.line.id }.sortedBy(Entry::at))
+            return ImportedChatReplay(adjusted.distinctBy { it.line.id }.sortedBy(Entry::at), channel)
         }
 
-        private fun androidEntry(comment: JsonObject?): Entry? {
+        private fun androidEntry(comment: JsonObject?, images: Boolean): Entry? {
             comment ?: return null
             val offset = comment["contentOffsetSeconds"]?.seconds()?.takeIf { it in 0..MAX_TIME } ?: return null
             val id = comment.str("id")?.takeIf { it.length in 1..160 } ?: return null
             val commenter = comment["commenter"] as? JsonObject ?: return null
             val message = comment["message"] as? JsonObject ?: return null
             val parts = message["fragments"] as? JsonArray
+            val emotes = ArrayList<ChatEmoteSpan>()
             val text = if (!parts.isNullOrEmpty()) buildString {
-                for (part in parts) append((part as? JsonObject)?.str("text").orEmpty())
+                for (part in parts) {
+                    val fragment = part as? JsonObject ?: continue
+                    // Cleaned here rather than as a whole, so the emote positions stay right.
+                    val words = fragment.str("text").orEmpty().replace(replayControls, " ")
+                    if (length + words.length > 2000) break
+                    val emote = (fragment["emote"] as? JsonObject)?.str("emoteID")
+                    if (emote != null && words.isNotBlank() && emotes.size < MAX_LINE_EMOTES && chatEmoteUrl(emote) != null)
+                        emotes += ChatEmoteSpan(length, length + words.length, emote)
+                    append(words)
+                }
             } else message.str("text") ?: return null
             val author = commenter.str("displayName")?.clean(64) ?: commenter.str("login")?.clean(64) ?: return null
-            val badges = (message["userBadges"] as? JsonArray)
-                ?.mapNotNull { (it as? JsonObject)?.str("setID") }.orEmpty()
-            val badge = when {
-                "broadcaster" in badges -> "HOST"
-                "moderator" in badges -> "MOD"
-                "vip" in badges -> "VIP"
-                "subscriber" in badges || "founder" in badges -> "SUB"
-                else -> null
+            val badges = (message["userBadges"] as? JsonArray).orEmpty().take(12).mapNotNull { row ->
+                (row as? JsonObject)?.let { "${it.str("setID") ?: return@mapNotNull null}/${it.str("version").orEmpty()}" }?.takeIf { it.length <= 120 }
             }
-            return entry(offset, id, author, text, message.str("userColor"), badge)
+            return entry(offset, id, author, text, message.str("userColor"), chatRole(badges.map { it.substringBefore('/') }))
+                ?.let { if (!images) it else it.copy(line = it.line.copy(emotes = if (text.startsWith(" ")) emptyList() else emotes.filter { span -> span.end <= it.line.text.length }, badges = badges)) }
         }
 
         private fun localEntry(message: JsonObject?, index: Int): Entry? {
@@ -188,6 +196,10 @@ internal fun ImportedChatReplayPanel(
     settings: DesktopSettings,
     modifier: Modifier = Modifier,
 ) {
+    var assets by remember(replay.channelId) { mutableStateOf(ChatAssets()) }
+    LaunchedEffect(replay.channelId, settings.thirdPartyEmotes) {
+        if (replay.channelId.isNotEmpty()) assets = loadChatAssets(replay.channelId, settings.thirdPartyEmotes)
+    }
     val windows = remember(replay, position) { position?.map(replay::window)?.distinctUntilChanged() }
     // Observe the actual media clock, not wall time. Pause, buffering, speed, and
     // either seek direction need no timers or catch-up work. A seek never leaks future rows.
@@ -198,7 +210,7 @@ internal fun ImportedChatReplayPanel(
     TwitchChatContent(
         state = TwitchChatState(if (position == null) "Waiting for video…" else "Replay ready", visible, online = position != null),
         channelName = "Imported chat replay", onClose = {}, retry = {}, modifier = modifier,
-        settings = settings.copy(timestamps = settings.timestamps && !settings.spoilerShield), compact = true,
+        settings = settings.copy(timestamps = settings.timestamps && !settings.spoilerShield), compact = true, assets = assets,
     )
 }
 

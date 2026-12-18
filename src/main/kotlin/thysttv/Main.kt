@@ -27,6 +27,7 @@ import kotlinx.coroutines.withTimeoutOrNull
 import kotlinx.coroutines.awaitCancellation
 import kotlinx.coroutines.delay
 import kotlinx.coroutines.launch
+import kotlinx.coroutines.runBlocking
 import kotlinx.coroutines.runInterruptible
 import org.openani.mediamp.MediaStatus
 import org.openani.mediamp.errorOrNull
@@ -45,6 +46,8 @@ private data class OpenPlayback(
     val dvr: AuthorizedHlsDvr? = null,
     val replay: DvrReplay? = null,
     val twitch: TwitchMedia? = null,
+    /** Saved together with a downloaded video. */
+    val chat: ImportedChatReplay? = null,
 )
 
 private fun chooseLocalPlaylist(window: Component): Path? {
@@ -112,6 +115,9 @@ fun main() {
             val localResume = remember { LocalResumeStore() }
             var pickingFile by remember { mutableStateOf(false) }
             var pickingChat by remember { mutableStateOf(false) }
+            var openingDownload by remember { mutableStateOf<TwitchDownload?>(null) }
+            var pickingFolder by remember { mutableStateOf(false) }
+            var confirmClose by remember { mutableStateOf(false) }
             var pickingFeed by remember { mutableStateOf(false) }
             var feedError by remember { mutableStateOf(false) }
             var chatFileError by remember { mutableStateOf(false) }
@@ -155,11 +161,14 @@ fun main() {
             val activeDvr = current?.dvr
             val twitch = current?.twitch
             val twitchProgress = remember { TwitchVodProgressStore() }
+            val channelNow = remember(twitch) { ChannelNow() }
+            var sharedOffer by remember(twitch) { mutableStateOf<TwitchSharedVodOffer?>(null) }
+            var closing by remember { mutableStateOf(false) }
             var rewinding by remember(activeDvr) { mutableStateOf(false) }
             DisposableEffect(activeDvr) {
                 onDispose { runCatching { activeDvr?.close() } }
             }
-            var importedChat by remember(current?.local?.resumeKey) { mutableStateOf<ImportedChatReplay?>(null) }
+            var importedChat by remember(current?.local?.resumeKey) { mutableStateOf(current?.chat) }
             var enableRoom by remember(current?.requestId, twitchAccount.epoch) { mutableStateOf(false) }
             val localSession = twitchAccount.session?.takeIf {
                 (current?.local != null || (activeDvr != null && current?.replay == null)) && "user:read:chat" in it.scopes
@@ -193,6 +202,12 @@ fun main() {
             val speedControl = player?.features?.get(PlaybackSpeed)
             val isFull = windowState.placement == WindowPlacement.Fullscreen
 
+            // Under the Spoiler Shield a position from another device would give away how far the video goes.
+            val sharing = twitch != null && twitch.play.keepsPosition && !twitchAccount.shield.view(twitch.play.item, settings.spoilerShield).covered
+            val sharedProgress = remember(twitch, twitchAccount.session?.userId, sharing) {
+                twitchAccount.session?.takeIf { sharing }?.let { SharedVodProgress(playerScope, twitchAccount.watchProgress, it, twitch!!.play.item.id) }
+            }
+
             fun saveState(state: DemoLibraryState) {
                 if (state != library) {
                     library = state
@@ -209,8 +224,12 @@ fun main() {
                     val owner = twitchAccount.session ?: signedOutProgress
                     val duration = twitch.duration(player.mediaProperties.value?.durationMillis)
                     val saved = when (player.state.value.mediaStatus) {
-                        MediaStatus.Ended -> twitchProgress.clear(owner, twitch.play.item.id)
-                        MediaStatus.Ready -> duration <= 0 || twitchProgress.save(owner, twitch.play.item.id, position.coerceAtMost(duration), duration)
+                        MediaStatus.Ended -> { sharedProgress?.complete(); twitchProgress.clear(owner, twitch.play.item.id) }
+                        MediaStatus.Ready -> if (duration <= 0) true else {
+                            val reached = position.coerceAtMost(duration)
+                            sharedProgress?.save(reached, duration)
+                            twitchProgress.save(owner, twitch.play.item.id, reached, duration)
+                        }
                         else -> true
                     }
                     if (!saved) System.err.println("[thysttv] Could not update the video’s resume point")
@@ -445,6 +464,31 @@ fun main() {
                 openTwitch(play)
             }
 
+            LaunchedEffect(channelNow) {
+                if (twitch?.play?.live == true) channelEvents(twitch.play.item.broadcasterId).collect(channelNow::apply)
+            }
+            LaunchedEffect(channelNow.leaving) {
+                val raid = channelNow.leaving ?: return@LaunchedEffect
+                channelNow.leaving = null
+                // Only for someone watching live right now: nobody who paused or rewound wants to be moved.
+                if (settings.followRaids && twitch?.window?.atLive == true && player?.state?.value?.playWhenReady == true && playbackMode != "Chat only")
+                    twitchAccount.play(raid.target())
+            }
+            // Twitch announces a stream a little before its video can be played.
+            LaunchedEffect(channelNow.returns) {
+                if (channelNow.returns == 0 || twitch == null) return@LaunchedEffect
+                delay(10_000)
+                if (fixtureError != null || player?.state?.value?.isPlaying != true) { twitch.failures = 0; reloadTwitch(fresh = true) }
+            }
+
+            LaunchedEffect(sharedProgress, loadedRequestId, playerState?.mediaStatus) {
+                sharedOffer = null
+                if (sharedProgress == null || twitch == null || player == null || twitch.play.startMillis != null ||
+                    loadedRequestId != current?.requestId || playerState?.mediaStatus != MediaStatus.Ready) return@LaunchedEffect
+                val length = twitch.duration(player.mediaProperties.value?.durationMillis)
+                sharedOffer = sharedProgress.offer(maxOf(player.currentPositionMillis.value, current.startMillis), length)
+            }
+
             // Follow the live position, and keep a video's resume point current in case the PC loses power.
             LaunchedEffect(twitch, loadedRequestId) {
                 if (twitch == null || player == null || hardware == null || loadedRequestId != current?.requestId) return@LaunchedEffect
@@ -480,11 +524,11 @@ fun main() {
 
             val playbackActive = current != null && loadedRequestId == current.requestId
             val countWatch = playbackActive && playbackMode != "Chat only" && playerState?.isPlaying == true
-            LaunchedEffect(current, countWatch) {
+            LaunchedEffect(current, countWatch, channelNow.details?.game) {
                 while (countWatch) {
                     val start = System.nanoTime()
                     watchingItem = current.item
-                    watchingTwitch = twitch?.play?.let { it.returnLive ?: it.item }
+                    watchingTwitch = twitch?.play?.let { channelNow.current(it.returnLive ?: it.item) }
                     watchingSince = start
                     // Saved every few minutes, so a crash or power cut loses little and time lands on the right day.
                     try { delay(5 * 60_000L) } finally {
@@ -587,10 +631,16 @@ fun main() {
 
             // Window keeps the first handlers it is given, so reach the current ones through state. Otherwise
             // shortcuts and the close button would still see the app as it was before anything was opened.
-            val closeApp by rememberUpdatedState { saveCheckpoint(); flushWatchTime(); exitApplication() }
+            val closeApp by rememberUpdatedState {
+                saveCheckpoint()
+                flushWatchTime()
+                runBlocking { withTimeoutOrNull(2_000) { sharedProgress?.settle() } }
+                exitApplication()
+            }
+            val dialogOpen = activeDialog != null || twitchAccount.downloading != null || twitchAccount.showDownloads || confirmClose
             val handleKey by rememberUpdatedState<(KeyEvent) -> Boolean> { event ->
                 if (event.type != KeyEventType.KeyDown || event.isAltPressed || event.isMetaPressed ||
-                    event.isShiftPressed || activeDialog != null || pickingFile || pickingChat || pickingFeed || fileError || chatFileError || feedError) false
+                    event.isShiftPressed || dialogOpen || pickingFile || pickingChat || pickingFeed || pickingFolder || fileError || chatFileError || feedError) false
                 else if (event.isCtrlPressed) {
                     if (event.key == Key.O) { pickingFile = true; true } else false
                 } else {
@@ -617,7 +667,7 @@ fun main() {
             }
 
             Window(
-                onCloseRequest = { closeApp() }, state = windowState,
+                onCloseRequest = { if (twitchAccount.downloads.recording) confirmClose = true else closeApp() }, state = windowState,
                 title = "ThystTV Desktop • Windows preview", alwaysOnTop = mini,
                 // Bubble shortcuts after buttons, sliders and text fields have handled the key.
                 onKeyEvent = { handleKey(it) }
@@ -655,20 +705,46 @@ fun main() {
                         if (maximized) { delay(60); windowState.placement = WindowPlacement.Maximized }
                     }
                 }
+                suspend fun openLocal(path: Path, savedChat: Path? = null) {
+                    val before = open?.requestId
+                    val file = withContext(Dispatchers.IO) { LocalVideo.open(path) }
+                    // The video still plays when its chat file was moved or damaged.
+                    val chat = savedChat?.let { runInterruptible(Dispatchers.IO) { runCatching { ImportedChatReplay.open(it, images = true) }.getOrNull() } }
+                    if (open?.requestId != before) return
+                    saveCheckpoint()
+                    flushWatchTime()
+                    val resume = localResume.positionFor(file)
+                    sleepStep = 0
+                    sleepDeadline = 0
+                    twitchAccount.stopWatching()
+                    wantLocalPlayer = true
+                    open = OpenPlayback(file.asItem(), resume, nextRequestId++, file, chat = chat)
+                }
+                LaunchedEffect(openingDownload) {
+                    val download = openingDownload ?: return@LaunchedEffect
+                    try {
+                        openLocal(download.file ?: return@LaunchedEffect, download.chatFile)
+                    } catch (e: CancellationException) {
+                        throw e
+                    } catch (_: Exception) {
+                        fileError = true
+                    } finally {
+                        openingDownload = null
+                    }
+                }
+                LaunchedEffect(pickingFolder) {
+                    if (!pickingFolder) return@LaunchedEffect
+                    try {
+                        val folder = withContext(Dispatchers.Main) { chooseDownloadFolder(window, downloadFolder(settings)) }
+                        if (folder != null) saveSettings(settings.copy(downloadFolder = folder.toString()))
+                    } finally {
+                        pickingFolder = false
+                    }
+                }
                 LaunchedEffect(pickingFile) {
                     if (!pickingFile) return@LaunchedEffect
                     try {
-                        val path = withContext(Dispatchers.Main) { chooseLocalVideo(window) } ?: return@LaunchedEffect
-                        val file = withContext(Dispatchers.IO) { LocalVideo.open(path) }
-                        if (open?.requestId != current?.requestId) return@LaunchedEffect
-                        saveCheckpoint()
-                        flushWatchTime()
-                        val resume = localResume.positionFor(file)
-                        sleepStep = 0
-                        sleepDeadline = 0
-                        twitchAccount.stopWatching()
-                        wantLocalPlayer = true
-                        open = OpenPlayback(file.asItem(), resume, nextRequestId++, file)
+                        openLocal(withContext(Dispatchers.Main) { chooseLocalVideo(window) } ?: return@LaunchedEffect)
                     } catch (e: CancellationException) {
                         throw e
                     } catch (_: Exception) {
@@ -728,7 +804,7 @@ fun main() {
                         if (fileError) AlertDialog(
                             onDismissRequest = { fileError = false },
                             title = { Text("Couldn’t open that file") },
-                            text = { Text("Select a readable local MP4, M4V, MOV, MKV, WebM or AVI video. Playlists and shortcuts aren’t supported.") },
+                            text = { Text("Select a readable local MP4, M4V, MOV, MKV, WebM, AVI or TS video. Playlists and shortcuts aren’t supported.") },
                             confirmButton = { TextButton({ fileError = false }) { Text("OK") } },
                         )
                         if (feedError) AlertDialog(
@@ -778,14 +854,16 @@ fun main() {
                             val properties = if ((local != null || twitch != null) && active) player?.mediaProperties?.collectAsState()?.value else null
                             val duration = twitch?.duration(properties?.durationMillis)
                                 ?: properties?.durationMillis?.takeIf { it > 0 } ?: current.item.durationMillis
-                            val spoilers = twitch?.let { twitchAccount.shield.view(it.play.item, settings.spoilerShield) }
+                            val spoilers = twitch?.let { twitchAccount.shield.view(channelNow.current(it.play.item), settings.spoilerShield) }
                             val shielded = spoilers?.title ?: settings.spoilerShield
                             val shownTitle = if (twitch != null && shielded) "@${twitch.play.item.login}" else current.item.title
                             val width = properties?.videoWidth ?: 0
                             val height = properties?.videoHeight ?: 0
                             val aspect = if (width > 0 && height > 0) width.toFloat() / height else 16f / 9f
                             val status = error ?: modeNotice ?: if (!active) "Preparing $shownTitle" else
-                                listOfNotNull(shownTitle, diagnostics.ifEmpty { null }).joinToString(" · ")
+                                (listOf(shownTitle) + (if (twitch?.play?.live == true && !shielded) channelNow.current(twitch.play.item).let {
+                                    listOfNotNull(it.subtitle.ifBlank { null }, it.viewers?.let { n -> "${java.text.NumberFormat.getIntegerInstance().format(n)} viewers" })
+                                } else emptyList()) + listOfNotNull(diagnostics.ifEmpty { null })).joinToString(" · ")
                             // Read fast-moving progress in the player subtree, not while browsing.
                             val position = if (vod && !shielded && active && playbackMode != "Chat only") {
                                 player?.currentPositionMillis?.collectAsState()?.value ?: 0L
@@ -797,7 +875,8 @@ fun main() {
                             val playerChat: (@Composable (Modifier) -> Unit)? = when {
                                 twitch != null -> { modifier ->
                                     NativeTwitchChat(twitch.play, twitchAccount.session,
-                                        player?.currentPositionMillis?.takeIf { active }, settings.copy(spoilerShield = shielded), modifier)
+                                        player?.currentPositionMillis?.takeIf { active }, settings.copy(spoilerShield = shielded), modifier,
+                                        channelNow) { twitchAccount.play(it.target()) }
                                 }
                                 replay != null -> { modifier ->
                                     ImportedChatReplayPanel(replay,
@@ -853,6 +932,13 @@ fun main() {
                                             goBack()
                                             twitchAccount.watch(media.play.item)
                                         }) else null,
+                                        sharedMillis = sharedOffer?.position,
+                                        onShared = {
+                                            val offer = sharedOffer
+                                            sharedOffer = null
+                                            // Playback may have passed it since it was offered.
+                                            if (offer?.usable(player?.currentPositionMillis?.value ?: 0, duration) == true) seekVideo(offer.position)
+                                        },
                                         channel = { ChannelControls(twitchAccount, media.play, settings) })
                                 } },
                                 onDvrRewind = if (activeDvr != null && current.replay == null && !rewinding && active)
@@ -904,6 +990,27 @@ fun main() {
                                 },
                             )
                         }
+                        twitchAccount.downloading?.let { item ->
+                            key(item.kind, item.id) {
+                                DownloadDialog(item, twitchAccount.downloads, settings, twitchAccount.shield.view(item, settings.spoilerShield).title,
+                                    onFolder = { pickingFolder = true },
+                                    onStarted = { twitchAccount.downloading = null; if (current == null) twitchAccount.showDownloads = true },
+                                    onDismiss = { twitchAccount.downloading = null })
+                            }
+                        }
+                        if (twitchAccount.showDownloads) DownloadsDialog(twitchAccount.downloads, twitchAccount.shield, settings,
+                            onPlay = { twitchAccount.showDownloads = false; openingDownload = it },
+                            onFolder = { pickingFolder = true }, onDismiss = { twitchAccount.showDownloads = false })
+                        if (confirmClose) AlertDialog(
+                            onDismissRequest = { if (!closing) confirmClose = false },
+                            title = { Text(if (closing) "Finishing the recording…" else "A recording is still running") },
+                            text = { Text("Closing ThystTV stops it. What has been recorded so far is kept.") },
+                            confirmButton = { TextButton({
+                                closing = true
+                                playerScope.launch { withTimeoutOrNull(10_000) { twitchAccount.downloads.finishRecordings() }; closeApp() }
+                            }, enabled = !closing) { Text("Stop and close") } },
+                            dismissButton = { TextButton({ confirmClose = false }, enabled = !closing) { Text("Keep recording") } },
+                        )
                         when (activeDialog) {
                             LibraryDialog.Settings -> DesktopSettingsDialog(settings, ::saveSettings) { activeDialog = null }
                             LibraryDialog.Stats -> WatchStatsDialog(stats, twitchLog, onClear = {

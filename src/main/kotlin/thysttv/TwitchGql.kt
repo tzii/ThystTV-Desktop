@@ -61,7 +61,7 @@ internal suspend fun webRequest(
 }
 
 // The public web client used by the Android app's signed-out requests. It is an identifier, not a secret.
-private const val PUBLIC_CLIENT = "kd1unb4b3q4t58fwlpcbzcbnm76a8fp"
+internal const val PUBLIC_CLIENT = "kd1unb4b3q4t58fwlpcbzcbnm76a8fp"
 private val deviceId = SecureRandom().let { random ->
     val alphabet = "abcdefghijklmnopqrstuvwxyz0123456789"
     String(CharArray(32) { alphabet[random.nextInt(alphabet.length)] })

@@ -100,7 +100,7 @@ internal fun ClipDialog(session: TwitchSession, item: HelixItem, clips: TwitchCl
                     if (!created.confirmed) Text("Twitch is still processing it. The link works once it’s done.", fontSize = 13.sp)
                 } else {
                     Text("Twitch clips the live broadcast as it is now, even if you have rewound.", fontSize = 13.sp)
-                    OutlinedTextField(title, { title = it.take(TwitchClips.MAX_TITLE) }, Modifier.fillMaxWidth(), enabled = !working,
+                    OutlinedTextField(title, { title = it.take(TwitchClips.MAX_TITLE) }, Modifier.fillMaxWidth().keepTyping(), enabled = !working,
                         singleLine = true, label = { Text("Title (optional)") })
                     Text("Length  $seconds seconds")
                     Slider(seconds.toFloat(), { seconds = it.roundToInt() }, enabled = !working,

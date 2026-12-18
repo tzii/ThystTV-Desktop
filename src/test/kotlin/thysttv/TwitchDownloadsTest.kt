@@ -1,0 +1,269 @@
+package thysttv
+
+import kotlinx.coroutines.*
+import kotlinx.coroutines.flow.Flow
+import kotlinx.coroutines.flow.MutableStateFlow
+import kotlinx.serialization.json.*
+import java.io.IOException
+import java.nio.file.Files
+import java.nio.file.Path
+import java.time.LocalDateTime
+import java.util.concurrent.ConcurrentHashMap
+import java.util.concurrent.atomic.AtomicInteger
+import kotlin.test.*
+
+class MediaPlaylistTest {
+    private val base = "https://cdn.example/a/chunked/index.m3u8"
+
+    @Test fun readsSegmentsTimesAndTheInitPart() {
+        val list = parseMediaPlaylist("""
+            #EXTM3U
+            #EXT-X-MAP:URI="init-0.mp4"
+            #EXT-X-PROGRAM-DATE-TIME:2026-12-18T10:00:00.500Z
+            #EXTINF:10.000,
+            0.mp4
+            #EXTINF:9.5,live
+            1-unmuted.mp4
+            #EXTINF:2,Ad break
+            https://ads.example/x.ts?token=secret
+            #EXT-X-ENDLIST
+        """.trimIndent(), base)
+        assertTrue(list.ended)
+        assertEquals(21_500, list.millis)
+        assertEquals(listOf("https://cdn.example/a/chunked/0.mp4", "https://cdn.example/a/chunked/1-muted.mp4", "https://ads.example/x.ts?token=secret"), list.segments.map { it.url })
+        assertEquals("https://cdn.example/a/chunked/init-0.mp4", list.segments[0].init)
+        assertEquals(listOf("", "live", "Ad break"), list.segments.map { it.title })
+        assertEquals(10_000, list.segments[1].at!! - list.segments[0].at!!)
+        assertFalse("secret" in list.segments[2].toString())
+    }
+
+    @Test fun refusesWhatWouldBeSavedBroken() {
+        for (bad in listOf("<html>", "#EXTM3U\n#EXT-X-KEY:METHOD=AES-128,URI=\"k\"\n#EXTINF:1,\n0.ts", "#EXTM3U\n#EXTINF:1,\n#EXT-X-BYTERANGE:10@0\n0.ts",
+            "#EXTM3U\n#EXTINF:1,\nhttp://cdn.example/0.ts", "#EXTM3U\n#EXT-X-MAP:URI=\"i.mp4\",BYTERANGE=\"10@0\"\n#EXTINF:1,\n0.mp4"))
+            assertFailsWith<PlaybackUnavailable>(bad) { parseMediaPlaylist(bad, base) }
+    }
+
+    @Test fun picksWholeSegmentsAroundTheRange() {
+        val segments = List(5) { MediaSegment("https://x/$it.ts", 10_000, "", null, null) }
+        fun pick(from: Long, to: Long) = selectSegments(segments, from, to)?.let { listOf(it.first.toLong(), it.count.toLong(), it.startMillis, it.millis) }
+        assertEquals(listOf(0L, 5L, 0L, 50_000L), pick(0, 50_000))
+        assertEquals(listOf(1L, 2L, 10_000L, 20_000L), pick(19_999, 20_001))
+        assertEquals(listOf(1L, 1L, 10_000L, 10_000L), pick(10_000, 20_000))
+        assertNull(pick(50_000, 60_000))
+        assertNull(pick(20_000, 20_000))
+    }
+}
+
+/** Runs the real downloader against an in-memory Twitch. */
+class TwitchDownloadsTest {
+    private val video = HelixItem(HelixKind.VIDEO, "123", "Finals: A/B?", broadcasterId = "7", login = "alpha", vodDurationMillis = 50_000, gameId = "1", gameName = "Chess")
+    private val stream = HelixItem(HelixKind.STREAM, "s1", "Alpha", broadcasterId = "7", login = "alpha", live = true)
+    private val files = ConcurrentHashMap<String, () -> ByteArray>()
+    private val requests = ConcurrentHashMap<String, AtomicInteger>()
+    private var offline = false
+    private val master = "#EXTM3U\n#EXT-X-STREAM-INF:BANDWIDTH=8000000,RESOLUTION=1920x1080,FRAME-RATE=60\nhttps://cdn.example/hi/index.m3u8\n" +
+        "#EXT-X-STREAM-INF:BANDWIDTH=1000000,RESOLUTION=852x480,FRAME-RATE=30\nhttps://cdn.example/lo/index.m3u8\n"
+
+    private val gql = TwitchGql(post = { body ->
+        HelixReply(200, when {
+            "PlaybackAccessToken" in body -> """{"data":{"streamPlaybackAccessToken":{"signature":"s","value":"v"},"videoPlaybackAccessToken":{"signature":"s","value":"v"}}}"""
+            "\"cursor\"" in body -> comments(null, 29 to "late", 41 to "after the end")
+            else -> comments("next", 8 to "before", 12 to "hello", 20 to "Kappa wow")
+        })
+    })
+
+    private fun comments(next: String?, vararg rows: Pair<Int, String>) = buildJsonObject {
+        putJsonObject("data") { putJsonObject("video") { putJsonObject("comments") {
+            putJsonArray("edges") {
+                for ((at, text) in rows) addJsonObject {
+                    put("cursor", next ?: "end")
+                    putJsonObject("node") {
+                        put("id", "m$at"); put("contentOffsetSeconds", at)
+                        putJsonObject("commenter") { put("id", "9"); put("login", "bob"); put("displayName", "Bob") }
+                        putJsonObject("message") {
+                            put("userColor", "#FF8800")
+                            putJsonArray("userBadges") { addJsonObject { put("setID", "moderator"); put("version", "1") } }
+                            putJsonArray("fragments") {
+                                if (text.startsWith("Kappa")) { addJsonObject { put("text", "Kappa"); putJsonObject("emote") { put("emoteID", "25") } }; addJsonObject { put("text", text.removePrefix("Kappa")) } }
+                                else addJsonObject { put("text", text) }
+                            }
+                        }
+                    }
+                }
+            }
+            putJsonObject("pageInfo") { put("hasNextPage", next != null) }
+        } } }
+    }.toString()
+
+    private fun test(block: suspend CoroutineScope.(Path, (TwitchDownloadStore?) -> TwitchDownloads) -> Unit) = runBlocking {
+        val folder = Files.createTempDirectory("thysttv-download")
+        val work = CoroutineScope(Dispatchers.Default + SupervisorJob())
+        try {
+            withTimeout(20_000) {
+                block(folder) { store ->
+                    TwitchDownloads(work, store, gql, TwitchStreams(gql) { if (offline) HelixReply(404, "[]") else HelixReply(200, master) }, fetch = { url, _, write ->
+                        requests.getOrPut(url) { AtomicInteger() }.incrementAndGet()
+                        val data = (files[url] ?: throw IOException("HTTP 404"))()
+                        write(data, data.size)
+                    }, liveChat = { chat }, retryMillis = 1, pollMillis = 5)
+                }
+            }
+        } finally {
+            work.coroutineContext[Job]!!.cancelAndJoin()
+            folder.toFile().deleteRecursively()
+        }
+    }
+
+    private val chat: Flow<TwitchChatState> = MutableStateFlow(TwitchChatState("Connected", listOf(
+        TwitchChatLine("a", "9", "Bob", "hi there", null, 0xFF8800, "MOD", badges = listOf("moderator/1"))), online = true))
+
+    private suspend fun TwitchDownload.reaches(vararg wanted: DownloadStatus) { while (status !in wanted) delay(2) }
+    private fun vod(count: Int, init: String? = null) {
+        val extension = if (init == null) "ts" else "mp4"
+        val text = "#EXTM3U\n" + (init?.let { "#EXT-X-MAP:URI=\"$it\"\n" } ?: "") + (0 until count).joinToString("") { "#EXTINF:10.000,\n$it.$extension\n" } + "#EXT-X-ENDLIST"
+        files["https://cdn.example/lo/index.m3u8"] = { text.toByteArray() }
+        for (i in 0 until count) files["https://cdn.example/lo/$i.$extension"] = { "[$i]".toByteArray() }
+        init?.let { files["https://cdn.example/lo/$it"] = { "<init>".toByteArray() } }
+    }
+
+    @Test fun savesTheChosenPartInOrderWithItsChat() = test { folder, create ->
+        vod(5, "init.mp4")
+        val download = create(null).start(DownloadRequest(video, "480p", 12_000, 35_000), folder)
+        download.reaches(DownloadStatus.Done, DownloadStatus.Failed)
+        assertEquals(DownloadStatus.Done, download.status, download.message)
+        assertEquals("alpha - Finals A B [v123 0h00m12s-0h00m35s].mp4", download.file!!.fileName.toString())
+        assertEquals("<init>[1][2][3]", Files.readString(download.file!!))
+        assertEquals(1f, download.fraction)
+        assertEquals(2, Files.list(folder).use { it.count() }, "Only the video and its chat remain")
+        // The file starts with the part at 0:10, so the chat does too.
+        val replay = ImportedChatReplay.open(download.chatFile!!, images = true)
+        assertEquals(3, replay.messageCount)
+        assertEquals("7", replay.channelId)
+        val lines = replay.visible(replay.window(19_000))
+        assertEquals(listOf(2_000L to "hello", 10_000L to "Kappa wow", 19_000L to "late"), lines.map { it.replayPositionMs to it.text })
+        assertEquals(listOf(ChatEmoteSpan(0, 5, "25")), lines[1].emotes)
+        assertEquals("MOD", lines[0].badge)
+        assertEquals(listOf("moderator/1"), lines[0].badges)
+        assertEquals(0xFF8800, lines[0].color)
+    }
+
+    @Test fun continuesWhereItStoppedAfterARestart() = test { folder, create ->
+        vod(40)
+        val gate = CompletableDeferred<Unit>()
+        files["https://cdn.example/lo/20.ts"] = { runBlocking { withTimeoutOrNull(300) { gate.await() } }; throw IOException("gone") }
+        val store = TwitchDownloadStore(folder.resolve("list.json"))
+        val first = create(store).start(DownloadRequest(video, "480p", chat = false), folder)
+        first.reaches(DownloadStatus.Failed)
+        first.job!!.join()
+        assertEquals("The connection to Twitch was lost. Resume to continue.", first.message)
+        assertEquals(20 * 10_000L, first.savedMillis)
+        files["https://cdn.example/lo/20.ts"] = { "[20]".toByteArray() }
+        requests.clear()
+        val again = create(store)
+        val restored = again.all.single()
+        assertEquals(DownloadStatus.Failed, restored.status)
+        assertEquals(.5f, restored.fraction)
+        again.resume(restored)
+        restored.reaches(DownloadStatus.Done)
+        assertEquals((0 until 40).joinToString("") { "[$it]" }, Files.readString(restored.file!!))
+        assertNull(requests["https://cdn.example/lo/19.ts"], "Finished parts aren't fetched again")
+    }
+
+    @Test fun pausingKeepsPartsAndDeletingRemovesThem() = test { folder, create ->
+        vod(40)
+        val held = CompletableDeferred<Unit>()
+        files["https://cdn.example/lo/10.ts"] = { runBlocking { held.await() }; "[10]".toByteArray() }
+        val downloads = create(null)
+        val download = downloads.start(DownloadRequest(video, "480p", chat = false), folder)
+        while (download.mark.parts < 10) delay(2)
+        downloads.stop(download)
+        assertEquals(DownloadStatus.Paused, download.status)
+        held.complete(Unit)
+        downloads.resume(download)
+        download.reaches(DownloadStatus.Done)
+        assertEquals((0 until 40).joinToString("") { "[$it]" }, Files.readString(download.file!!))
+        downloads.remove(download)
+        assertTrue(Files.exists(download.file!!), "A finished video stays")
+
+        files["https://cdn.example/lo/10.ts"] = { throw IOException("gone") }
+        val broken = downloads.start(DownloadRequest(video, "480p", chat = false), folder)
+        assertEquals("${download.target.fileName} (2)", broken.target.fileName.toString())
+        broken.reaches(DownloadStatus.Failed)
+        assertTrue(Files.exists(broken.part))
+        downloads.remove(broken)
+        while (Files.exists(broken.part)) delay(2)
+    }
+
+    private fun liveParts(range: IntRange, adAt: Int? = null, ended: Boolean = false) = "#EXTM3U\n" + range.joinToString("") {
+        "#EXT-X-PROGRAM-DATE-TIME:2026-12-18T10:00:%02d.000Z\n#EXTINF:2.000,${if (it == adAt) "Amazon|1" else "live"}\nhttps://cdn.example/live/$it.ts\n".format(it * 2)
+    } + if (ended) "#EXT-X-ENDLIST" else ""
+
+    @Test fun recordsALiveStreamWithoutAdsOrRepeatedParts() = test { folder, create ->
+        for (i in 0..9) files["https://cdn.example/live/$i.ts"] = { "[$i]".toByteArray() }
+        files.remove("https://cdn.example/live/5.ts")
+        val polls = AtomicInteger()
+        files["https://cdn.example/hi/index.m3u8"] = {
+            when (val poll = polls.getAndIncrement()) {
+                0 -> liveParts(0..2, adAt = 0)
+                1 -> throw IOException("dropped")
+                in 2..6 -> liveParts(1..4)
+                else -> liveParts(3..7, ended = poll > 8)
+            }.toByteArray()
+        }
+        val download = create(null).start(DownloadRequest(stream), folder)
+        download.reaches(DownloadStatus.Done, DownloadStatus.Failed)
+        assertEquals("[1][2][3][4][6][7]", Files.readString(download.file!!), download.message)
+        assertEquals(12_000, download.savedMillis)
+        val replay = ImportedChatReplay.open(assertNotNull(download.chatFile))
+        assertEquals("hi there", replay.visible(replay.window(12_000)).single().text)
+    }
+
+    @Test fun stoppingARecordingKeepsIt() = test { folder, create ->
+        for (i in 0..2) files["https://cdn.example/live/$i.ts"] = { "[$i]".toByteArray() }
+        files["https://cdn.example/hi/index.m3u8"] = { liveParts(0..2).toByteArray() }
+        val downloads = create(null)
+        val download = downloads.start(DownloadRequest(stream), folder)
+        while (download.savedMillis < 6_000) delay(2)
+        assertTrue(downloads.recording)
+        downloads.finishRecordings()
+        assertEquals(DownloadStatus.Done, download.status, "The file is complete before the app closes")
+        assertEquals("[0][1][2]", Files.readString(download.file!!))
+        assertFalse(downloads.recording)
+        // The same channel while it is offline.
+        offline = true
+        val none = downloads.start(DownloadRequest(stream), folder)
+        none.reaches(DownloadStatus.Failed)
+        assertEquals("This channel is offline.", none.message)
+    }
+
+    @Test fun aRecordingInterruptedByClosingTheAppIsKept() = test { folder, create ->
+        val store = TwitchDownloadStore(folder.resolve("list.json"))
+        val running = TwitchDownload("x", DownloadRequest(stream), folder.resolve("alpha - now")).apply { status = DownloadStatus.Running; mark = DownloadMark(0, 3, 2_000) }
+        val empty = TwitchDownload("y", DownloadRequest(stream), folder.resolve("alpha - later")).apply { status = DownloadStatus.Running }
+        Files.writeString(running.part, "abc")
+        assertTrue(store.save(listOf(running, empty)))
+        val (kept, failed) = create(store).all
+        assertEquals(DownloadStatus.Done, kept.status)
+        assertEquals("abc", Files.readString(kept.file!!))
+        assertEquals(DownloadStatus.Failed, failed.status)
+        Files.writeString(folder.resolve("list.json"), """{"format":"thysttv-twitch-downloads/1","items":[7,{"id":"z"},{"id":"z","status":"Done","target":"relative","item":{}}]}""")
+        assertEquals(emptyList(), store.load())
+    }
+
+    @Test fun namesAreSafeAndDontRevealHiddenTitles() {
+        val at = LocalDateTime.of(2026, 12, 18, 9, 5)
+        assertEquals("alpha - 2026-12-18 09.05", downloadName(DownloadRequest(stream), false, at))
+        assertEquals("alpha - [v123]", downloadName(DownloadRequest(video), true, at))
+        assertEquals("alpha - Finals A B [v123]", downloadName(DownloadRequest(video), false, at))
+        val long = downloadName(DownloadRequest(video.copy(title = "..\\..\\" + "x".repeat(400))), false, at)
+        assertTrue(long.length < 130 && '\\' !in long, long)
+    }
+
+    @Test fun readsTimesTheWayPeopleWriteThem() {
+        assertEquals(3_723_000, parseClock("1:02:03"))
+        assertEquals(3_723_000, parseClock(" 62:03 "))
+        assertEquals(90_000, parseClock("90"))
+        for (bad in listOf("", "1:99", "a", "1:2:3:4", "-5", "1:")) assertNull(parseClock(bad), bad)
+        assertEquals("1:02:03", clockText(3_723_999))
+    }
+}

@@ -12,7 +12,7 @@ import androidx.compose.ui.text.style.TextOverflow
 import androidx.compose.ui.unit.dp
 import androidx.compose.ui.unit.sp
 
-/** Controls that concern the channel rather than the picture: other live channels, following, clips and spoilers. */
+/** Controls that concern the channel rather than the picture: other live channels, following, saving, clips and spoilers. */
 @Composable
 internal fun ChannelControls(account: TwitchAccountState, play: TwitchPlay, settings: DesktopSettings) {
     val item = play.item
@@ -23,6 +23,9 @@ internal fun ChannelControls(account: TwitchAccountState, play: TwitchPlay, sett
     }
     if (item.kind == HelixKind.VIDEO && play.returnLive == null || play.clip)
         Choice(if (account.shelf.isSaved(item)) "Saved ✓" else "Save", false) { account.toggleSaved(item) }
+    val recording = if (play.live) account.downloads.all.firstOrNull { it.live && it.active && it.item.login == item.login } else null
+    if (recording != null) Choice("Stop recording", true) { account.downloads.stop(recording) }
+    else Choice(if (play.live) "Record" else "Download", false, if (play.live) "Record this stream" else "Download this video") { account.downloading = item }
     val session = account.session
     if (play.live && session != null && CLIP_SCOPE in session.scopes && item.broadcasterId.isNotBlank()) {
         var clipping by remember { mutableStateOf(false) }

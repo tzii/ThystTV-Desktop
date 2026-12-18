@@ -1,0 +1,585 @@
+package thysttv
+
+import androidx.compose.runtime.*
+import kotlinx.coroutines.*
+import kotlinx.coroutines.channels.Channel
+import kotlinx.coroutines.flow.Flow
+import kotlinx.coroutines.sync.Semaphore
+import kotlinx.coroutines.sync.withPermit
+import kotlinx.serialization.json.*
+import java.io.ByteArrayOutputStream
+import java.io.IOException
+import java.net.URI
+import java.nio.ByteBuffer
+import java.nio.channels.FileChannel
+import java.nio.file.Files
+import java.nio.file.Path
+import java.nio.file.StandardCopyOption.REPLACE_EXISTING
+import java.nio.file.StandardOpenOption.CREATE
+import java.nio.file.StandardOpenOption.WRITE
+import java.time.LocalDateTime
+import java.time.format.DateTimeFormatter
+import java.util.UUID
+import javax.net.ssl.HttpsURLConnection
+
+internal enum class DownloadStatus { Waiting, Running, Paused, Done, Failed }
+
+/** What the viewer asked for. A null [to] means up to the end. */
+internal data class DownloadRequest(
+    val item: HelixItem, val quality: String = "", val from: Long = 0, val to: Long? = null, val chat: Boolean = true,
+) {
+    val live get() = item.kind == HelixKind.STREAM || item.kind == HelixKind.CHANNEL
+}
+
+/** Everything needed to continue a file after [parts] parts; [shift] and [next] belong to [MediaTimeline]. */
+internal data class DownloadMark(val parts: Int = 0, val bytes: Long = 0, val savedMillis: Long = 0, val shift: Long? = null, val next: Long? = null)
+
+/** One saved video, clip or recording, and how far it has come. */
+@Stable
+internal class TwitchDownload(val id: String, val request: DownloadRequest, val target: Path) {
+    var status by mutableStateOf(DownloadStatus.Waiting)
+    var message by mutableStateOf<String?>(null)
+    /** Bytes written to disk; also where a resumed download continues. */
+    var bytes by mutableLongStateOf(0L)
+    /** Playing time saved so far, and in total when that is known. */
+    var savedMillis by mutableLongStateOf(0L)
+    var totalMillis by mutableLongStateOf(0L)
+    var file by mutableStateOf<Path?>(null)
+    var chatFile by mutableStateOf<Path?>(null)
+    internal var quality = request.quality
+    internal var to = request.to
+    /** Replaced as a whole after every part, so the saved list never mixes two moments. */
+    @Volatile internal var mark = DownloadMark()
+    internal var extension = "ts"
+    internal var job: Job? = null
+    internal var stop = CompletableDeferred<Unit>()
+
+    val item get() = request.item
+    val live get() = request.live
+    val active get() = status == DownloadStatus.Waiting || status == DownloadStatus.Running
+    val fraction get() = if (live || totalMillis <= 0) null else (savedMillis.toFloat() / totalMillis).coerceIn(0f, 1f)
+    val part: Path get() = target.resolveSibling("${target.fileName}.part")
+    val chatPart: Path get() = target.resolveSibling("${target.fileName}.chat.part")
+}
+
+/** The disk, not the network. Retrying the request wouldn't help. */
+private class StorageProblem(cause: IOException) : RuntimeException(cause)
+
+/** Downloads a bounded response. Redirects are refused, as everywhere else in the app. */
+internal suspend fun webDownload(url: String, limit: Long, write: (ByteArray, Int) -> Unit): Unit = runInterruptible(Dispatchers.IO) {
+    val uri = URI(url)
+    require(uri.scheme == "https")
+    val connection = uri.toURL().openConnection() as HttpsURLConnection
+    connection.instanceFollowRedirects = false
+    connection.useCaches = false
+    connection.connectTimeout = 8_000
+    connection.readTimeout = 15_000
+    try {
+        val status = connection.responseCode
+        if (status != 200) throw IOException("HTTP $status")
+        val expected = connection.contentLengthLong
+        if (expected > limit) throw IOException("Response too large")
+        var total = 0L
+        connection.inputStream.use { input ->
+            val buffer = ByteArray(64 * 1024)
+            while (true) {
+                if (Thread.interrupted()) throw InterruptedException()
+                val count = input.read(buffer)
+                if (count < 0) break
+                total += count
+                if (total > limit) throw IOException("Response too large")
+                write(buffer, count)
+            }
+        }
+        // A dropped connection can look like the end of the file.
+        if (expected >= 0 && total != expected) throw IOException("Response incomplete")
+    } catch (e: Throwable) {
+        connection.disconnect()
+        throw e
+    }
+}
+
+/**
+ * Saves videos, clips and live streams to ordinary files. Everything here works signed out, like playback. Parts are
+ * written in order to one ".part" file, so a paused, failed or interrupted download continues where it stopped.
+ */
+@Stable
+internal class TwitchDownloads(
+    private val scope: CoroutineScope,
+    private val store: TwitchDownloadStore? = null,
+    private val gql: TwitchGql = TwitchGql(),
+    private val streams: TwitchStreams = TwitchStreams(gql),
+    private val fetch: suspend (String, Long, (ByteArray, Int) -> Unit) -> Unit = ::webDownload,
+    private val liveChat: (String) -> Flow<TwitchChatState> = { anonymousChat(it) },
+    private val retryMillis: Long = 1_000,
+    private val pollMillis: Long = 2_000,
+) {
+    var all by mutableStateOf<List<TwitchDownload>>(emptyList())
+        private set
+    val active get() = all.count { it.active }
+    val recording get() = all.any { it.live && it.active }
+    private val slots = Semaphore(2)
+    private var savedAt = 0L
+
+    init { store?.load()?.let { all = it.onEach(::recover) } }
+
+    /** The app closed while this was running. */
+    private fun recover(download: TwitchDownload) {
+        if (!download.active) return
+        if (!download.live) download.status = DownloadStatus.Paused
+        else if (download.bytes > 0 && finish(download)) download.message = "The recording stopped when the app closed."
+        else { download.status = DownloadStatus.Failed; download.message = "The app closed before anything was recorded." }
+    }
+
+    suspend fun qualities(item: HelixItem): List<TwitchQuality> = when (item.kind) {
+        HelixKind.CLIP -> streams.clip(item.id)
+        HelixKind.VIDEO -> streams.video(item.id)
+        else -> streams.live(item.login)
+    }
+
+    fun start(request: DownloadRequest, folder: Path, hideTitle: Boolean = false): TwitchDownload {
+        val download = TwitchDownload(UUID.randomUUID().toString(), request, freeName(folder, downloadName(request, hideTitle)))
+        all = listOf(download) + all
+        launch(download)
+        return download
+    }
+
+    fun resume(download: TwitchDownload) {
+        if (!download.active && download.status != DownloadStatus.Done && !download.live) launch(download)
+    }
+
+    /** Pauses a download. A recording can't continue later, so it ends and keeps what it has. */
+    fun stop(download: TwitchDownload) {
+        if (!download.active) return
+        if (download.live) { download.stop.complete(Unit); return }
+        download.job?.cancel()
+        download.status = DownloadStatus.Paused
+        persist()
+    }
+
+    /** Ends running recordings and waits until their files are complete. */
+    suspend fun finishRecordings() {
+        val running = all.filter { it.live && it.active }
+        running.forEach(::stop)
+        running.forEach { it.job?.join() }
+    }
+
+    /** Takes it off the list. A finished video stays on disk; unfinished parts are deleted. */
+    fun remove(download: TwitchDownload) {
+        all = all - download
+        persist()
+        val job = download.job
+        scope.launch(Dispatchers.IO) {
+            job?.cancelAndJoin()
+            if (download.status != DownloadStatus.Done) for (file in listOfNotNull(download.part, download.chatPart, download.chatFile))
+                try { Files.deleteIfExists(file) } catch (_: IOException) {}
+        }
+    }
+
+    private fun freeName(folder: Path, name: String): Path {
+        val used = all.map { it.target }.toSet()
+        fun taken(path: Path) = path in used || listOf("ts", "mp4", "part", "chat.json").any { Files.exists(path.resolveSibling("${path.fileName}.$it")) }
+        val first = folder.resolve(name)
+        return if (!taken(first)) first else generateSequence(2) { it + 1 }.map { folder.resolve("$name ($it)") }.first { !taken(it) }
+    }
+
+    private fun launch(download: TwitchDownload) {
+        val previous = download.job
+        download.status = DownloadStatus.Waiting
+        download.message = null
+        download.stop = CompletableDeferred()
+        persist()
+        download.job = scope.launch(Dispatchers.IO) {
+            val own = coroutineContext[Job]
+            try {
+                previous?.cancelAndJoin()
+                Files.createDirectories(download.target.toAbsolutePath().parent)
+                if (download.live) record(download)
+                else slots.withPermit {
+                    download.status = DownloadStatus.Running
+                    coroutineScope {
+                        // Chat only needs the range once the video's parts are known.
+                        val range = CompletableDeferred<LongRange>()
+                        if (download.request.chat && download.chatFile == null) launch { saveChat(download, range.await()) }
+                        if (download.item.kind == HelixKind.CLIP) saveClip(download, range) else saveVideo(download, range)
+                    }
+                }
+                ensureActive()
+                if (!finish(download)) throw IOException("Could not finish the file")
+            } catch (e: CancellationException) {
+                // Stopping may have crossed paths with this starting to run.
+                if (download.active && !download.live && download.job === own) download.status = DownloadStatus.Paused
+                throw e
+            } catch (e: Exception) {
+                // Interrupting a read or write also surfaces as an I/O error.
+                ensureActive()
+                download.message = (e as? PlaybackUnavailable)?.message ?: (e as? HelixException)?.message
+                    ?: "Couldn’t write to the download folder. Check that it exists and has free space."
+                download.status = DownloadStatus.Failed
+            } finally {
+                persist()
+            }
+        }
+    }
+
+    private fun finish(download: TwitchDownload): Boolean = try {
+        val file = download.target.resolveSibling("${download.target.fileName}.${download.extension}")
+        Files.move(download.part, file)
+        download.file = file
+        download.status = DownloadStatus.Done
+        true
+    } catch (_: IOException) { false }
+
+    private suspend fun saveVideo(download: TwitchDownload, range: CompletableDeferred<LongRange>) {
+        val options = streams.video(download.item.id)
+        val chosen = pickQuality(options, download.quality.ifBlank { null }) ?: throw PlaybackUnavailable("Twitch returned no playable quality.")
+        val playlist = parseMediaPlaylist(text(chosen.url), chosen.url)
+        // A broadcast can still be growing, so its end is fixed the first time.
+        val end = download.to ?: playlist.millis.also { download.to = it }
+        val selected = selectSegments(playlist.segments, download.request.from, end) ?: throw PlaybackUnavailable("That part of the video isn’t available.")
+        val segments = playlist.segments.subList(selected.first, selected.first + selected.count)
+        if (chosen.name != download.quality || download.mark.parts > segments.size || !Files.exists(download.part)) download.mark = DownloadMark()
+        download.quality = chosen.name
+        download.totalMillis = selected.millis
+        val init = segments.first().init
+        if (segments.any { it.init != init }) throw PlaybackUnavailable(UNSUPPORTED_MEDIA)
+        download.extension = if (init != null) "mp4" else "ts"
+        range.complete(selected.startMillis..selected.startMillis + selected.millis)
+        val header = init?.let { bytes(it) }
+        val mark = download.mark
+        download.bytes = if (mark.parts == 0) 0 else mark.bytes
+        download.savedMillis = if (mark.parts == 0) 0 else mark.savedMillis
+        open(download).use { out ->
+            if (mark.parts == 0 && header != null) write(out, download, header)
+            val timeline = MediaTimeline(header, mark.shift, mark.next)
+            coroutineScope {
+                // Parts arrive in parallel but are written in order; the channel bounds how many wait in memory.
+                val window = Channel<Pair<MediaSegment, Deferred<ByteArray>>>(PARALLEL - 2)
+                launch {
+                    for (segment in segments.drop(mark.parts)) window.send(segment to async { bytes(segment.url) })
+                    window.close()
+                }
+                for ((segment, data) in window) {
+                    write(out, download, timeline.align(data.await(), download.savedMillis, segment.millis))
+                    download.savedMillis += segment.millis
+                    download.mark = DownloadMark(download.mark.parts + 1, download.bytes, download.savedMillis, timeline.shift, timeline.next)
+                    persistSoon()
+                }
+            }
+        }
+    }
+
+    private suspend fun saveClip(download: TwitchDownload, range: CompletableDeferred<LongRange>) {
+        val chosen = pickQuality(streams.clip(download.item.id), download.quality.ifBlank { null }) ?: throw PlaybackUnavailable("This clip isn’t available.")
+        download.quality = chosen.name
+        download.extension = "mp4"
+        val start = download.item.sourceOffsetMillis
+        range.complete(start..start + (download.item.vodDurationMillis ?: 60_000))
+        // A clip is one small file, so it starts over instead of continuing.
+        retry {
+            download.bytes = 0
+            open(download).use { out -> fetch(chosen.url, CLIP_LIMIT) { data, count -> write(out, download, data, count) } }
+        }
+        download.savedMillis = download.item.vodDurationMillis ?: 0
+        if (download.bytes == 0L) throw PlaybackUnavailable("This clip isn’t available.")
+    }
+
+    /** Saves the stream itself and skips the ads Twitch inserts, which belong to a different video. */
+    private suspend fun record(download: TwitchDownload): Unit = coroutineScope {
+        val login = download.item.login
+        val chat = if (!download.request.chat) null else launch {
+            try { recordChat(download, login) } catch (_: IOException) { download.message = "The chat couldn’t be saved." }
+        }
+        var url: String? = null
+        var last = Long.MIN_VALUE
+        var init: String? = null
+        var initBytes: ByteArray? = null
+        var timeline = MediaTimeline(null)
+        var failures = 0
+        open(download).use { out ->
+            recording@ while (!download.stop.isCompleted) {
+                try {
+                    val source = url ?: run {
+                        val chosen = pickQuality(streams.live(login), download.quality.ifBlank { null })
+                            ?: throw PlaybackUnavailable("Twitch returned no playable quality.")
+                        download.quality = chosen.name
+                        chosen.url.also { url = it }
+                    }
+                    val playlist = parseMediaPlaylist(text(source), source)
+                    download.status = DownloadStatus.Running
+                    for (segment in playlist.segments) {
+                        val at = segment.at ?: continue
+                        if (at <= last || download.stop.isCompleted) continue
+                        last = at
+                        if (!segment.title.startsWith("live")) continue
+                        if (segment.init != init) {
+                            val header = segment.init?.let { bytes(it) }
+                            if (download.bytes == 0L) {
+                                download.extension = if (header != null) "mp4" else "ts"
+                                if (header != null) write(out, download, header)
+                                timeline = MediaTimeline(header)
+                            } else if (!header.contentEquals(initBytes)) {
+                                download.message = "The stream changed its format, so the recording ended there."
+                                break@recording
+                            }
+                            init = segment.init
+                            initBytes = header
+                        }
+                        // A part that can't be had leaves a short gap; waiting longer would lose the ones after it.
+                        val data = try { bytes(segment.url, tries = 2) } catch (_: PlaybackUnavailable) { continue }
+                        write(out, download, timeline.align(data, download.savedMillis, segment.millis))
+                        download.savedMillis += segment.millis
+                        download.mark = DownloadMark(0, download.bytes, download.savedMillis)
+                        persistSoon()
+                    }
+                    failures = 0
+                    if (playlist.ended) break
+                } catch (e: PlaybackUnavailable) {
+                    url = null
+                    failures++
+                    // Twitch also reports a stream as offline for a moment while the broadcaster reconnects.
+                    if (failures >= (if (download.savedMillis == 0L) 2 else if (e is ChannelOffline) 4 else 20)) {
+                        if (download.savedMillis == 0L) throw e
+                        break
+                    }
+                    withTimeoutOrNull(retryMillis shl failures.coerceAtMost(5)) { download.stop.await() }
+                }
+                withTimeoutOrNull(pollMillis) { download.stop.await() }
+            }
+        }
+        chat?.cancelAndJoin()
+        if (download.savedMillis == 0L) throw PlaybackUnavailable("The recording stopped before anything was saved.")
+    }
+
+    private fun open(download: TwitchDownload): FileChannel = try {
+        FileChannel.open(download.part, CREATE, WRITE).also {
+            try { it.truncate(download.bytes); it.position(download.bytes) } catch (e: IOException) { it.close(); throw e }
+        }
+    } catch (e: IOException) { throw StorageProblem(e) }
+
+    private fun write(out: FileChannel, download: TwitchDownload, data: ByteArray, count: Int = data.size) {
+        try {
+            val buffer = ByteBuffer.wrap(data, 0, count)
+            while (buffer.hasRemaining()) out.write(buffer)
+        } catch (e: IOException) { throw StorageProblem(e) }
+        download.bytes += count
+    }
+
+    private suspend fun text(url: String): String = bytes(url, PLAYLIST_LIMIT, 3).toString(Charsets.UTF_8)
+
+    private suspend fun bytes(url: String, limit: Long = SEGMENT_LIMIT, tries: Int = 5): ByteArray = retry(tries) {
+        ByteArrayOutputStream(1 shl 20).also { out -> fetch(url, limit) { data, count -> out.write(data, 0, count) } }.toByteArray()
+    }
+
+    private suspend fun <T> retry(tries: Int = 5, block: suspend () -> T): T {
+        repeat(tries) { attempt ->
+            try { return block() } catch (_: IOException) { currentCoroutineContext().ensureActive() }
+            if (attempt < tries - 1) delay(retryMillis shl attempt)
+        }
+        throw PlaybackUnavailable("The connection to Twitch was lost. Resume to continue.")
+    }
+
+    private suspend fun saveChat(download: TwitchDownload, range: LongRange) {
+        val item = download.item
+        val video = if (item.kind == HelixKind.CLIP) item.sourceVodId else item.id
+        if (video.isBlank()) return
+        val start = range.first / 1000
+        try {
+            var messages = 0
+            ChatExport(download.chatPart, item, video, start).use { out ->
+                var cursor: String? = null
+                do {
+                    val page = retryChat { gql.comments(video, if (cursor == null) start else null, cursor) }
+                    for (line in page.lines) {
+                        val at = line.replayPositionMs ?: continue
+                        if (at in start * 1000..range.last) { out.add(line, at / 1000); messages++ }
+                    }
+                    cursor = page.next
+                } while (cursor != null && (page.lines.lastOrNull()?.replayPositionMs ?: 0) <= range.last && messages < CHAT_LIMIT)
+            }
+            keepChat(download, messages)
+        } catch (e: HelixException) {
+            // The video matters more: it is still saved when its chat can't be.
+            download.message = "Saved without chat. ${e.message}"
+        }
+    }
+
+    private suspend fun <T> retryChat(block: suspend () -> T): T {
+        repeat(4) { attempt ->
+            try { return block() } catch (_: HelixException) { delay(retryMillis shl attempt) }
+        }
+        return block()
+    }
+
+    private suspend fun recordChat(download: TwitchDownload, login: String) {
+        var messages = 0
+        ChatExport(download.chatPart, download.item, "", 0).use { out ->
+            val seen = LinkedHashSet<String>()
+            try {
+                liveChat(login).collect { state ->
+                    for (line in state.lines) {
+                        if (!seen.add(line.id)) continue
+                        if (seen.size > 2_000) seen.remove(seen.first())
+                        // While an ad runs before the first saved part there is nothing to show it next to.
+                        if (line.notice || download.savedMillis == 0L || messages >= CHAT_LIMIT) continue
+                        out.add(line, download.savedMillis / 1000)
+                        messages++
+                    }
+                }
+            } catch (_: CancellationException) {
+                // The recording ended. What was said until now is still kept.
+            }
+        }
+        keepChat(download, messages)
+    }
+
+    private fun keepChat(download: TwitchDownload, messages: Int) {
+        if (messages == 0) { Files.deleteIfExists(download.chatPart); return }
+        val file = download.target.resolveSibling("${download.target.fileName}.chat.json")
+        Files.move(download.chatPart, file, REPLACE_EXISTING)
+        download.chatFile = file
+    }
+
+    private fun persistSoon() { if (System.nanoTime() - savedAt > 5_000_000_000L) persist() }
+
+    @Synchronized
+    private fun persist() {
+        savedAt = System.nanoTime()
+        if (store?.save(all) == false) System.err.println("[thysttv] Could not save the download list")
+    }
+
+    private companion object {
+        const val PARALLEL = 6
+        const val SEGMENT_LIMIT = 64L * 1024 * 1024
+        const val PLAYLIST_LIMIT = 16L * 1024 * 1024
+        const val CLIP_LIMIT = 1024L * 1024 * 1024
+        /** As many as a chat replay accepts. */
+        const val CHAT_LIMIT = 500_000
+    }
+}
+
+private val reservedInNames = Regex("[<>:\"/\\\\|?*\\p{Cc}]")
+private val recordedAt = DateTimeFormatter.ofPattern("yyyy-MM-dd HH.mm")
+
+/** A file name Windows accepts. The extension is added once Twitch's format is known. */
+internal fun downloadName(request: DownloadRequest, hideTitle: Boolean, now: LocalDateTime = LocalDateTime.now()): String {
+    val item = request.item
+    if (request.live) return "${item.login} - ${now.format(recordedAt)}"
+    fun stamp(millis: Long) = "%dh%02dm%02ds".format(millis / 3_600_000, millis / 60_000 % 60, millis / 1000 % 60)
+    val range = if (request.from > 0 || request.to != null) " ${stamp(request.from)}-${request.to?.let(::stamp) ?: "end"}" else ""
+    val title = if (hideTitle) "" else item.title.replace(reservedInNames, " ").replace(Regex("\\s+"), " ").trim().take(90).trim()
+    val id = if (item.kind == HelixKind.VIDEO) "[v${item.id}$range]" else "[${item.id.take(40)}]"
+    return listOf(item.login, "-", title, id).filter { it.isNotEmpty() }.joinToString(" ")
+}
+
+/** The chat format the Android app exports and both apps can replay. */
+internal class ChatExport(file: Path, item: HelixItem, video: String, startSeconds: Long) : AutoCloseable {
+    private val out = Files.newBufferedWriter(file)
+    private var first = true
+
+    init {
+        val about = buildJsonObject {
+            if (video.isNotEmpty()) put("id", video)
+            put("title", item.title)
+            put("channelId", item.broadcasterId)
+            put("channelLogin", item.login)
+            if (item.gameId.isNotEmpty()) put("gameId", item.gameId)
+            if (item.gameName.isNotEmpty()) put("gameName", item.gameName)
+        }
+        out.write("{\"video\":$about,\"startTime\":$startSeconds,\"comments\":[")
+    }
+
+    fun add(line: TwitchChatLine, seconds: Long) {
+        if (!first) out.write(",")
+        first = false
+        out.write(buildJsonObject {
+            put("id", line.id)
+            put("contentOffsetSeconds", seconds)
+            putJsonObject("commenter") {
+                put("id", line.userId)
+                put("displayName", line.author)
+            }
+            putJsonObject("message") {
+                putJsonArray("fragments") {
+                    var at = 0
+                    for (emote in line.emotes.filter { it.url == null }.sortedBy { it.start }) {
+                        if (emote.start < at || emote.end > line.text.length) continue
+                        if (emote.start > at) addJsonObject { put("text", line.text.substring(at, emote.start)) }
+                        addJsonObject {
+                            putJsonObject("emote") { put("emoteID", emote.id) }
+                            put("text", line.text.substring(emote.start, emote.end))
+                        }
+                        at = emote.end
+                    }
+                    if (at < line.text.length) addJsonObject { put("text", line.text.substring(at)) }
+                }
+                putJsonArray("userBadges") {
+                    for (badge in line.badges) addJsonObject { put("setID", badge.substringBefore('/')); put("version", badge.substringAfter('/')) }
+                }
+                line.color?.let { put("userColor", "#%06X".format(it and 0xFFFFFF)) }
+            }
+        }.toString())
+    }
+
+    override fun close() { out.use { it.write("]}") } }
+}
+
+internal class TwitchDownloadStore(private val file: Path = LocalData.path("twitch-downloads-v1.json")) {
+    fun load(): List<TwitchDownload> =
+        (LocalData.json(file, MAX_BYTES, FORMAT)?.get("items") as? JsonArray).orEmpty().mapNotNull(::read).take(MAX_ITEMS)
+
+    @Synchronized
+    fun save(all: List<TwitchDownload>): Boolean = LocalData.write(file, buildJsonObject {
+        put("format", FORMAT)
+        putJsonArray("items") {
+            for (download in all.take(MAX_ITEMS)) addJsonObject {
+                put("id", download.id)
+                put("item", helixItemJson(download.item))
+                put("quality", download.quality)
+                put("from", download.request.from)
+                download.to?.let { put("to", it) }
+                put("chat", download.request.chat)
+                put("status", download.status.name)
+                download.message?.let { put("message", it) }
+                put("target", download.target.toString())
+                put("extension", download.extension)
+                val mark = if (download.status == DownloadStatus.Done) DownloadMark(0, download.bytes, download.savedMillis) else download.mark
+                put("bytes", mark.bytes)
+                put("parts", mark.parts)
+                mark.shift?.let { put("shift", it) }
+                mark.next?.let { put("next", it) }
+                put("saved", mark.savedMillis)
+                put("total", download.totalMillis)
+                download.file?.let { put("file", it.toString()) }
+                download.chatFile?.let { put("chatFile", it.toString()) }
+            }
+        }
+    }.toString().toByteArray())
+
+    private fun read(element: JsonElement): TwitchDownload? = try {
+        val row = element as JsonObject
+        fun text(key: String) = (row[key] as? JsonPrimitive)?.takeIf { it.isString }?.content?.take(1000)
+        fun number(key: String) = (row[key] as? JsonPrimitive)?.longOrNull?.takeIf { it >= 0 }
+        fun path(key: String) = text(key)?.let { Path.of(it) }?.takeIf { it.isAbsolute }
+        val item = checkNotNull(helixItem(row.getValue("item")))
+        val request = DownloadRequest(item, text("quality").orEmpty(), number("from") ?: 0, number("to"), (row["chat"] as? JsonPrimitive)?.booleanOrNull == true)
+        TwitchDownload(checkNotNull(text("id")), request, checkNotNull(path("target"))).apply {
+            status = DownloadStatus.valueOf(checkNotNull(text("status")))
+            message = text("message")
+            extension = text("extension")?.takeIf { it == "ts" || it == "mp4" } ?: "ts"
+            mark = DownloadMark((number("parts") ?: 0).toInt(), number("bytes") ?: 0, number("saved") ?: 0,
+                (row["shift"] as? JsonPrimitive)?.longOrNull, (row["next"] as? JsonPrimitive)?.longOrNull)
+            bytes = mark.bytes
+            savedMillis = mark.savedMillis
+            totalMillis = number("total") ?: 0
+            file = path("file")
+            chatFile = path("chatFile")
+        }
+    } catch (_: RuntimeException) { null }
+
+    private companion object {
+        const val FORMAT = "thysttv-twitch-downloads/1"
+        const val MAX_BYTES = 2 * 1024 * 1024
+        const val MAX_ITEMS = 300
+    }
+}

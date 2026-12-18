@@ -127,7 +127,11 @@ internal class TwitchAccountState(
     private val shelfStore: TwitchShelfStore? = null,
     private val vault: TwitchSessionStore? = null,
     val shield: SpoilerShield = SpoilerShield(),
+    val downloads: TwitchDownloads = TwitchDownloads(scope),
 ) {
+    /** What the viewer is about to download or record. The window shows the dialog, over the player or the catalog. */
+    var downloading by mutableStateOf<HelixItem?>(null)
+    var showDownloads by mutableStateOf(false)
     /** The next item for the native player. The window takes it and sets this back to null. */
     var nativePlay by mutableStateOf<TwitchPlay?>(null)
     var showLogin by mutableStateOf(false)
@@ -475,7 +479,7 @@ internal class TwitchAccountState(
 
     /** A pasted channel, video or clip link opens directly, including a video's ?t= position. */
     private fun openLink(text: String): Boolean {
-        val handoff = TwitchVodHandoff.parseLink(text)
+        val handoff = TwitchVodHandoff.parseLink(TwitchLink.withScheme(text))
         val link = TwitchLink.parse(text) ?: handoff?.let { TwitchLink.parse("https://www.twitch.tv/videos/${it.vodId}") } ?: return false
         val run = epoch
         val serial = ++request
@@ -603,7 +607,7 @@ internal fun validationDelay(expiry: Long, now: Long) =
 internal fun rememberTwitchAccount(): TwitchAccountState {
     val scope = rememberCoroutineScope()
     return remember(scope) { TwitchAccountState(scope, shelfStore = TwitchShelfStore(), vault = TwitchSessionStore.forThisComputer(),
-        shield = SpoilerShield(SpoilerRulesStore())) }
+        shield = SpoilerShield(SpoilerRulesStore()), downloads = TwitchDownloads(scope, TwitchDownloadStore())) }
 }
 
 private val Ink = Color(0xFF101118)
@@ -670,6 +674,7 @@ internal fun TwitchAccountUi(
                     account.stopWatching()
                     open()
                 } }
+                LibraryAction(account.downloads.active.let { if (it > 0) "Downloads  $it" else "Downloads" }, account.downloads.active > 0) { account.showDownloads = true }
                 links?.let { LibraryAction("Saved links", false, it) }
                 stats?.let { LibraryAction("Stats", false, it) }
                 preferences?.let { LibraryAction("Settings", false, it) }
@@ -940,7 +945,8 @@ private fun ColumnScope.Catalog(
                         following = account.shelf.isFollowing(item),
                         onFollow = if (item.broadcasterId.isNotBlank()) { { account.toggleFollow(item) } } else null,
                         saved = account.shelf.isSaved(item),
-                        onSave = if (item.kind == HelixKind.VIDEO || item.kind == HelixKind.CLIP) { { account.toggleSaved(item) } } else null)
+                        onSave = if (item.kind == HelixKind.VIDEO || item.kind == HelixKind.CLIP) { { account.toggleSaved(item) } } else null,
+                        onDownload = if (item.kind == HelixKind.VIDEO || item.kind == HelixKind.CLIP) { { account.downloading = item } } else null)
                 }
             }
         }
@@ -952,7 +958,7 @@ private fun CatalogCard(
     item: HelixItem, shield: SpoilerShield, shieldAll: Boolean, allowChat: Boolean, onOpen: () -> Unit,
     onWatch: (() -> Unit)?,
     drill: (TwitchSection) -> Unit, chat: () -> Unit,
-    following: Boolean, onFollow: (() -> Unit)?, saved: Boolean, onSave: (() -> Unit)?,
+    following: Boolean, onFollow: (() -> Unit)?, saved: Boolean, onSave: (() -> Unit)?, onDownload: (() -> Unit)?,
 ) {
     val game = item.kind == HelixKind.GAME
     val channel = item.kind == HelixKind.CHANNEL || item.kind == HelixKind.STREAM
@@ -1009,6 +1015,7 @@ private fun CatalogCard(
                     if (onWatch != null) LibraryAction("Videos", false) { drill(TwitchSection.Videos) }
                     LibraryAction("Clips", false) { drill(TwitchSection.Clips) }
                 }
+                onDownload?.let { LibraryAction("Download", false, it) }
                 Box {
                     LibraryAction("Spoilers", spoilers.covered) { spoilerMenu = true }
                     SpoilerMenu(shield, item, spoilers, spoilerMenu) { spoilerMenu = false }

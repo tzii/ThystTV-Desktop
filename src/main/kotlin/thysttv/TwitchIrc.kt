@@ -142,7 +142,7 @@ internal class IrcRoom(private val channel: String) {
     }
 }
 
-private val ircClient by lazy {
+internal val chatClient by lazy {
     HttpClient.newBuilder().connectTimeout(Duration.ofSeconds(8)).followRedirects(HttpClient.Redirect.NEVER).build()
 }
 
@@ -157,7 +157,7 @@ internal suspend fun recentMessages(login: String): List<String> {
 /** Live chat without an account. Nothing is sent except the join and keepalive replies. */
 internal fun anonymousChat(
     login: String,
-    connect: () -> IrcSocket = { JdkChatSocket(ircClient, ircOrigin) },
+    connect: () -> IrcSocket = { JdkChatSocket(chatClient, ircOrigin) },
     history: suspend (String) -> List<String> = { emptyList() },
     silenceMillis: Long = 60_000L,
     pongMillis: Long = 10_000L,

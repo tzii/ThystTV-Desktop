@@ -189,6 +189,13 @@ class TwitchLiveDataTest {
         println("[smoke] ${streams.size} streams, ${games.size} games, ${videos.size} videos, ${clips.size} clips, ${clips.count { it.sourceVodId.isNotEmpty() }} with a source video")
     }
 
+    @Test fun channelEventsArriveSignedOut() = check {
+        val stream = gql.popular().first()
+        val event = channelEvents(stream.broadcasterId).first { it is ChannelEvent.Viewers } as ChannelEvent.Viewers
+        println("[smoke] channel events report ${event.count} viewers, the list said ${stream.viewers}")
+        assertTrue(event.count > 0)
+    }
+
     @Test fun liveChatConnectsAndEmotesDecode() = check {
         val stream = gql.popular().first()
         val assets = loadChatAssets(stream.broadcasterId, thirdParty = true)
@@ -204,5 +211,48 @@ class TwitchLiveDataTest {
         val animated = loaded.count { it.animated }
         println("[smoke] ${loaded.size} of ${sample.size} 7TV emotes decoded, $animated animated, ${loaded.maxOf { it.frames.size }} frames at most")
         assertTrue(animated > 0)
+    }
+}
+
+class TwitchLiveDownloadTest : TwitchPlayback() {
+    /** Saves part of a real recording and of a running stream, then plays both files like any local video. */
+    @Test fun savedFilesPlayAndSeek() = play(limitMillis = 100_000) { (player) ->
+        val folder = java.nio.file.Files.createTempDirectory("thysttv-saved")
+        val work = CoroutineScope(Dispatchers.IO)
+        try {
+            val gql = TwitchGql()
+            val downloads = TwitchDownloads(work)
+            val popular = gql.popular()
+            val videos = popular.take(6).mapNotNull { gql.recording(it.login, it.id)?.takeIf { found -> found.lengthMillis > 900_000 }?.let { found -> it to found.videoId } }
+            val part = videos.take(3).map { (stream, id) ->
+                downloads.start(DownloadRequest(HelixItem(HelixKind.VIDEO, id, "Saved", broadcasterId = stream.broadcasterId, login = stream.login), "360p", 300_000, 420_000), folder)
+            }
+            val live = popular.take(3).map { downloads.start(DownloadRequest(it, "360p"), folder) }
+            withTimeout(60_000) { while (live.none { it.savedMillis > 30_000 } || part.none { it.status == DownloadStatus.Done }) delay(200) }
+            live.forEach(downloads::stop)
+            withTimeout(10_000) { while (downloads.active > 0) delay(100) }
+            val saved = part.first { it.status == DownloadStatus.Done }
+            for (download in listOf(saved, live.filter { it.status == DownloadStatus.Done }.maxBy { it.savedMillis })) {
+                val file = LocalVideo.open(assertNotNull(download.file))
+                val handle = player.impl as MPVHandle
+                configureMediaSource(handle, bundled = false)
+                configureNetworkPlayback(handle, null)
+                player.playUri(file.uri)
+                player.currentPositionMillis.first { it > 500 }
+                val length = assertNotNull(player.mediaProperties.value?.durationMillis)
+                println("[smoke] saved ${if (download.live) "stream" else "video"} ${download.extension} ${download.quality}, ${sizeText(download.bytes)}, " +
+                    "${download.savedMillis} ms, player length $length, chat ${download.chatFile != null}, ${download.message}")
+                assertTrue(abs(length - download.savedMillis) < 4_000, "The whole file is one continuous video")
+                player.seekTo(length - 8_000)
+                withTimeout(6_000) { player.currentPositionMillis.first { it in length - 9_000..length - 4_000 } }
+                player.stopPlayback()
+            }
+            val chat = ImportedChatReplay.open(assertNotNull(saved.chatFile), images = true)
+            println("[smoke] ${chat.messageCount} saved chat messages")
+            assertTrue(chat.visible(chat.window(100_000)).isNotEmpty())
+        } finally {
+            work.coroutineContext[kotlinx.coroutines.Job]!!.let { it.cancel(); it.join() }
+            folder.toFile().deleteRecursively()
+        }
     }
 }

@@ -43,9 +43,14 @@ internal class TwitchLink private constructor(val label: String, val url: String
             return TwitchLink("@$name", "https://www.twitch.tv/$name")
         }
 
+        private val bareHost = Regex("(?:www\\.|m\\.|clips\\.)?twitch\\.tv/.*", RegexOption.IGNORE_CASE)
+
+        /** Addresses are often typed or copied without "https://". */
+        fun withScheme(input: String): String = input.trim().let { if (bareHost.matches(it)) "https://$it" else it }
+
         fun parse(input: String): TwitchLink? {
             if (input.length > 4096) return null
-            val value = input.trim()
+            val value = withScheme(input)
             if (!value.contains('/')) return channel(value.removePrefix("@"))
             val uri = try { URI(value) } catch (_: URISyntaxException) { return null }
             val host = uri.host?.lowercase() ?: return null

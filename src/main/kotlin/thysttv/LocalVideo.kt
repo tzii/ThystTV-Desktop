@@ -14,7 +14,7 @@ import java.util.HexFormat
 import javax.swing.JFileChooser
 import javax.swing.filechooser.FileNameExtensionFilter
 
-private val supportedVideo = arrayOf("mp4", "m4v", "mov", "mkv", "webm", "avi")
+private val supportedVideo = arrayOf("mp4", "m4v", "mov", "mkv", "webm", "avi", "ts")
 
 /** Called on the AWT event dispatch thread. A cancelled selection keeps the existing player alive. */
 internal fun chooseLocalVideo(owner: Component): Path? {
@@ -23,7 +23,7 @@ internal fun chooseLocalVideo(owner: Component): Path? {
         isMultiSelectionEnabled = false
         fileSelectionMode = JFileChooser.FILES_ONLY
         isAcceptAllFileFilterUsed = false
-        fileFilter = FileNameExtensionFilter("Video (.mp4, .m4v, .mov, .mkv, .webm, .avi)", *supportedVideo)
+        fileFilter = FileNameExtensionFilter("Video (.mp4, .m4v, .mov, .mkv, .webm, .avi, .ts)", *supportedVideo)
     }
     return if (picker.showOpenDialog(owner) == JFileChooser.APPROVE_OPTION) picker.selectedFile?.toPath() else null
 }
@@ -34,6 +34,8 @@ internal class LocalVideo private constructor(val uri: String, val title: String
     fun asItem() = DemoItem("local-file", title, "Local video", "", true, 0L, "")
 
     companion object {
+        private const val TS_PACKET = 188
+
         /** Accept regular media files only, not URL shortcuts or playlists renamed as videos. */
         fun open(path: Path): LocalVideo {
             val file = path.toAbsolutePath().normalize()
@@ -45,13 +47,15 @@ internal class LocalVideo private constructor(val uri: String, val title: String
             val name = actual.fileName.toString()
             val extension = name.substringAfterLast('.', "").lowercase()
             require(extension in supportedVideo)
-            val header = Files.newInputStream(actual).use { it.readNBytes(12) }
-            require(header.size == 12)
+            val header = Files.newInputStream(actual).use { it.readNBytes(TS_PACKET + 1) }
+            require(header.size >= 12)
             val signature = header.toString(Charsets.ISO_8859_1)
             require(when (extension) {
                 "mov", "mp4", "m4v" -> signature.substring(4, 8) in setOf("ftyp", "moov", "wide", "free", "mdat")
                 "mkv", "webm" -> signature.startsWith("\u001a\u0045\u00df\u00a3")
-                "avi" -> signature.startsWith("RIFF") && signature.endsWith("AVI ")
+                "avi" -> signature.startsWith("RIFF") && signature.startsWith("AVI ", 8)
+                // Every packet of a transport stream starts with the same byte.
+                "ts" -> header.size > TS_PACKET && signature[0] == 'G' && signature[TS_PACKET] == 'G'
                 else -> false
             })
             // Replacement at the same path should not inherit the previous recording's position.

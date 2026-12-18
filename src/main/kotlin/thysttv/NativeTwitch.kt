@@ -86,6 +86,7 @@ internal class LiveTimeline(private val clock: () -> Long = { System.nanoTime() 
     private var lastAt = 0L
     private var sought = -1L
     private var soughtAt = 0L
+    private val openedAt = clock()
 
     /** A jump to [target] that the viewer asked for, so the current part stays valid. */
     fun seeking(target: Long) { sought = target; soughtAt = clock() }
@@ -104,15 +105,21 @@ internal class LiveTimeline(private val clock: () -> Long = { System.nanoTime() 
         val root = try { state?.let(Json::parseToJsonElement) as? JsonObject } catch (_: IllegalArgumentException) { null }
             ?: return LiveWindow(position, position, position)
         fun JsonObject.millis(key: String) = (get(key) as? JsonPrimitive)?.doubleOrNull?.let { (it * 1000).toLong() }
-        val starts = (root["seekable-ranges"] as? JsonArray).orEmpty().mapNotNull { (it as? JsonObject)?.millis("start") }
+        val range = (root["seekable-ranges"] as? JsonArray).orEmpty().mapNotNull { it as? JsonObject }
+            .filter { (it.millis("start") ?: Long.MAX_VALUE) <= position }.maxByOrNull { it.millis("start") ?: 0 }
         // Older data is dropped from memory, which moves the start of the range being played.
-        val start = maxOf(sectionStart, starts.filter { it <= position }.maxOrNull() ?: position)
-        return LiveWindow(start, maxOf(root.millis("cache-end") ?: position, position), position)
+        val start = maxOf(sectionStart, range?.millis("start") ?: position)
+        // For some streams mpv never reports "cache-end". Near the end of an ad the newest data is already on the
+        // stream's own clock, hours away, while no more can be loaded than was broadcast since the stream was opened.
+        val end = (root.millis("cache-end") ?: range?.millis("end"))?.takeIf { it - position in 0..now - openedAt + PLAYLIST }
+        return LiveWindow(start, end ?: position, position)
     }
 
     private companion object {
         const val JITTER = 1_500L
         const val SEEK_SLACK = 5_000L
+        /** More than Twitch lists when a stream is opened. */
+        const val PLAYLIST = 60_000L
     }
 }
 
@@ -199,6 +206,9 @@ internal fun RowScope.TwitchControls(
     onFromStart: (() -> Unit)?,
     onGoLive: (() -> Unit)?,
     onTwitchPlayer: (() -> Unit)?,
+    /** Where another device got to in this video. */
+    sharedMillis: Long? = null,
+    onShared: () -> Unit = {},
     channel: @Composable () -> Unit = {},
 ) {
     var choosing by remember { mutableStateOf(false) }
@@ -235,6 +245,7 @@ internal fun RowScope.TwitchControls(
         if (window.atLive) Text("LIVE", Modifier.align(Alignment.CenterVertically).padding(horizontal = 6.dp), color = Color(0xFF85E7C3), fontSize = 12.sp, fontWeight = FontWeight.Bold)
         else Choice("Go live  −${seconds / 60}:${(seconds % 60).toString().padStart(2, '0')}", true, "Go live") { onLiveSeek(window.target(0)) }
     }
+    sharedMillis?.let { Choice("Continue at ${clockText(it)}", true, "Continue where you left off on another device", onShared) }
     onGoLive?.let { Choice("Go live", true, click = it) }
     onFromStart?.let { Choice("From the beginning", false, click = it) }
     channel()
@@ -249,6 +260,8 @@ internal fun NativeTwitchChat(
     position: StateFlow<Long>?,
     settings: DesktopSettings,
     modifier: Modifier = Modifier,
+    now: ChannelNow? = null,
+    onRaid: (ChannelEvent.Raid) -> Unit = {},
 ) {
     val item = play.item
     var assets by remember(item.broadcasterId) { mutableStateOf(ChatAssets()) }
@@ -276,13 +289,18 @@ internal fun NativeTwitchChat(
         }
     }
     val writer = session?.takeIf { play.live && CHAT_WRITE_SCOPE in it.scopes && item.broadcasterId.isNotBlank() }
-    TwitchChatContent(
-        state, item.login, {}, { attempt++ }, modifier,
-        // Recorded timestamps would show how far the video goes.
-        settings.copy(timestamps = settings.timestamps && (play.live || !settings.spoilerShield)), compact = true,
-        composer = writer?.let { account -> {
-            TwitchChatComposer(account.login, state.online, { sendTwitchChatMessage(account, item.broadcasterId, it) })
-        } },
-        assets = assets,
-    )
+    Column(modifier.fillMaxSize()) {
+        if (now != null) ChannelCards(now, settings.voteCards, onRaid, modifier = Modifier.padding(horizontal = 4.dp), onVote = {
+            runCatching { java.awt.Desktop.getDesktop().browse(java.net.URI("https://www.twitch.tv/popout/${item.login}/chat")) }
+        })
+        TwitchChatContent(
+            state, item.login, {}, { attempt++ }, Modifier.weight(1f),
+            // Recorded timestamps would show how far the video goes.
+            settings.copy(timestamps = settings.timestamps && (play.live || !settings.spoilerShield)), compact = true,
+            composer = writer?.let { account -> {
+                TwitchChatComposer(account.login, state.online, { sendTwitchChatMessage(account, item.broadcasterId, it) })
+            } },
+            assets = assets,
+        )
+    }
 }

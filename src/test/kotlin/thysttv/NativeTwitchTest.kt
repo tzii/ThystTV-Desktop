@@ -47,8 +47,19 @@ class NativeTwitchTest {
         assertFalse(window.atLive)
         now += 500
         assertEquals(7_205_000, timeline.update(cache(7_205, 7_244), 7_210_900).startMillis, "Dropped data moves the start")
+        val noEnd = """{"seekable-ranges":[{"start":0.0,"end":18.0},{"start":7205.0,"end":7244.5}]}"""
+        assertEquals(LiveWindow(7_205_000, 7_244_500, 7_210_950), timeline.update(noEnd, 7_210_950), "Some streams only report ranges")
         for (bad in listOf(null, "", "{", "[]", """{"seekable-ranges":[{"start":"x"}]}"""))
             assertEquals(0, timeline.update(bad, 7_211_000).availableMillis)
+    }
+
+    @Test fun anAdDoesNotLookHoursBehindWhenTheStreamIsLoadedBehindIt() {
+        var now = 0L
+        val timeline = LiveTimeline { now }
+        timeline.update("""{"cache-end":15.0,"seekable-ranges":[{"start":0.0,"end":15.0}]}""", 1_000)
+        now += 1_000
+        for (state in listOf("""{"cache-end":86990.0,"seekable-ranges":[{"start":0.0,"end":86990.0}]}""", """{"seekable-ranges":[{"start":0.0,"end":86990.0}]}"""))
+            assertEquals(LiveWindow(1_000, 2_000, 2_000), timeline.update(state, 2_000))
     }
 
     @Test fun playlistIsReusedUntilItExpires() = runBlocking {
