@@ -1,0 +1,19 @@
+.gradle/
+.kotlin/
+build/
+out/
+*.class
+*.log
+*.iml
+.idea/
+.vscode/
+windows-host/bin/
+windows-host/obj/
+windows-host/tests/bin/
+windows-host/tests/obj/
+windows-host/publish/
+__pycache__/
+# Local-only evidence and review output
+.private/
+.review-bundle/
+local.properties

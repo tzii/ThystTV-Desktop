@@ -1,0 +1,216 @@
+package thysttv
+
+import androidx.compose.foundation.background
+import androidx.compose.foundation.layout.*
+import androidx.compose.foundation.rememberScrollState
+import androidx.compose.foundation.selection.selectable
+import androidx.compose.foundation.selection.selectableGroup
+import androidx.compose.foundation.selection.toggleable
+import androidx.compose.foundation.shape.RoundedCornerShape
+import androidx.compose.foundation.verticalScroll
+import androidx.compose.material3.AlertDialog
+import androidx.compose.material3.Button
+import androidx.compose.material3.MaterialTheme
+import androidx.compose.material3.Slider
+import androidx.compose.material3.Switch
+import androidx.compose.material3.Text
+import androidx.compose.material3.TextButton
+import androidx.compose.runtime.*
+import androidx.compose.ui.Alignment
+import androidx.compose.ui.Modifier
+import androidx.compose.ui.draw.clip
+import androidx.compose.ui.semantics.Role
+import androidx.compose.ui.semantics.contentDescription
+import androidx.compose.ui.semantics.semantics
+import androidx.compose.ui.semantics.stateDescription
+import androidx.compose.ui.unit.dp
+import androidx.compose.ui.unit.sp
+import java.io.IOException
+import java.nio.file.AtomicMoveNotSupportedException
+import java.nio.file.Files
+import java.nio.file.Path
+import java.nio.file.StandardCopyOption.ATOMIC_MOVE
+import java.nio.file.StandardCopyOption.REPLACE_EXISTING
+import kotlin.math.roundToInt
+
+enum class ChatMode { Clear, Shade, Solid, Off }
+enum class ChatFontSize(val spSize: Int) { Compact(12), Normal(14), Large(17) }
+
+data class DesktopSettings(
+    val volume: Int = 100,
+    val lastNonZeroVolume: Int = 100,
+    val chatMode: ChatMode = ChatMode.Shade,
+    val chatFontSize: ChatFontSize = ChatFontSize.Normal,
+    val timestamps: Boolean = false,
+    val spoilerShield: Boolean = false,
+) {
+    val muted: Boolean get() = volume <= 0
+
+    fun normalized(): DesktopSettings {
+        val level = volume.coerceIn(0, 100)
+        return copy(
+            volume = level,
+            lastNonZeroVolume = if (level > 0) level else lastNonZeroVolume.coerceIn(1, 100),
+        )
+    }
+
+    /** Keep integer percentages throughout; in particular 29% must survive a mute cycle. */
+    fun withVolume(value: Int): DesktopSettings {
+        val level = value.coerceIn(0, 100)
+        val restore = if (level > 0) level else normalized().lastNonZeroVolume
+        return copy(volume = level, lastNonZeroVolume = restore)
+    }
+
+    fun toggleMute(): DesktopSettings = withVolume(if (muted) normalized().lastNonZeroVolume else 0)
+}
+
+/** A small, separate file. Only known scalar preferences ever get written. */
+class DesktopSettingsStore(private val path: Path = defaultPath()) {
+    fun load(): DesktopSettings {
+        val defaults = DesktopSettings()
+        return try {
+            if (!Files.isRegularFile(path)) return defaults
+            val bytes = Files.newInputStream(path).use { it.readNBytes(MAX_BYTES + 1) }
+            if (bytes.size > MAX_BYTES) return defaults
+            val lines = bytes.toString(Charsets.UTF_8).lines()
+            if (lines.firstOrNull() != HEADER) return defaults
+            val fields = lines.drop(1).filter { '=' in it }.associate {
+                it.substringBefore('=') to it.substringAfter('=')
+            }
+            DesktopSettings(
+                volume = fields["volume"]?.toIntOrNull() ?: defaults.volume,
+                lastNonZeroVolume = fields["lastNonZeroVolume"]?.toIntOrNull() ?: defaults.lastNonZeroVolume,
+                chatMode = ChatMode.entries.find { it.name == fields["chatMode"] } ?: defaults.chatMode,
+                chatFontSize = ChatFontSize.entries.find { it.name == fields["chatFontSize"] } ?: defaults.chatFontSize,
+                timestamps = fields["timestamps"]?.toBooleanStrictOrNull() ?: defaults.timestamps,
+                spoilerShield = fields["spoilerShield"]?.toBooleanStrictOrNull() ?: defaults.spoilerShield,
+            ).normalized()
+        } catch (_: IOException) {
+            defaults
+        } catch (_: SecurityException) {
+            defaults
+        }
+    }
+
+    @Synchronized
+    fun save(settings: DesktopSettings): Boolean {
+        val prefs = settings.normalized()
+        val snapshot = listOf(
+            HEADER,
+            "volume=" + prefs.volume,
+            "lastNonZeroVolume=" + prefs.lastNonZeroVolume,
+            "chatMode=" + prefs.chatMode.name,
+            "chatFontSize=" + prefs.chatFontSize.name,
+            "timestamps=" + prefs.timestamps,
+            "spoilerShield=" + prefs.spoilerShield,
+        ).joinToString("\n")
+        return try {
+            val parent = path.toAbsolutePath().parent ?: return false
+            Files.createDirectories(parent)
+            val temp = Files.createTempFile(parent, ".settings-", ".tmp")
+            try {
+                Files.writeString(temp, snapshot)
+                try {
+                    Files.move(temp, path, ATOMIC_MOVE, REPLACE_EXISTING)
+                } catch (_: AtomicMoveNotSupportedException) {
+                    Files.move(temp, path, REPLACE_EXISTING)
+                }
+                true
+            } finally {
+                Files.deleteIfExists(temp)
+            }
+        } catch (_: IOException) {
+            false
+        } catch (_: SecurityException) {
+            false
+        }
+    }
+
+    private companion object {
+        const val HEADER = "thysttv-desktop-settings/1"
+        const val MAX_BYTES = 4096
+
+        fun defaultPath(): Path {
+            val local = System.getenv("LOCALAPPDATA")?.takeIf { it.isNotBlank() }
+            val dir = if (local != null) Path.of(local, "ThystTV-Preview")
+                else Path.of(System.getProperty("user.home"), ".thysttv-preview")
+            return dir.resolve("settings-v1.txt")
+        }
+    }
+}
+
+@Composable
+fun DesktopSettingsDialog(
+    settings: DesktopSettings,
+    onChange: (DesktopSettings) -> Unit,
+    onDismiss: () -> Unit,
+) {
+    var draft by remember(settings) { mutableStateOf(settings.normalized()) }
+    AlertDialog(
+        onDismissRequest = onDismiss,
+        title = { Text(text = "Settings") },
+        text = {
+            Column(
+                modifier = Modifier.fillMaxWidth().verticalScroll(rememberScrollState()),
+                verticalArrangement = Arrangement.spacedBy(10.dp),
+            ) {
+                Row(verticalAlignment = Alignment.CenterVertically) {
+                    Text(text = "Stream volume  " + draft.volume + "%", modifier = Modifier.weight(1f))
+                    TextButton(onClick = { draft = draft.toggleMute() }) {
+                        Text(text = if (draft.muted) "Restore " + draft.lastNonZeroVolume + "%" else "Mute")
+                    }
+                }
+                Slider(
+                    value = draft.volume.toFloat(),
+                    onValueChange = { draft = draft.withVolume(it.roundToInt()) },
+                    valueRange = 0f..100f,
+                    steps = 99,
+                    modifier = Modifier.semantics {
+                        contentDescription = "Stream volume"
+                        stateDescription = if (draft.muted) "Muted" else draft.volume.toString() + "%"
+                    },
+                )
+                Text(text = "Floating chat")
+                SettingChoices(ChatMode.entries, draft.chatMode) { draft = draft.copy(chatMode = it) }
+                Text(text = "Chat text size", fontSize = draft.chatFontSize.spSize.sp)
+                SettingChoices(ChatFontSize.entries, draft.chatFontSize) { draft = draft.copy(chatFontSize = it) }
+                SettingSwitch("Chat timestamps", draft.timestamps) { draft = draft.copy(timestamps = it) }
+                SettingSwitch("Spoiler Shield", draft.spoilerShield) { draft = draft.copy(spoilerShield = it) }
+            }
+        },
+        confirmButton = {
+            Button(onClick = { onChange(draft.normalized()); onDismiss() }) { Text(text = "Save") }
+        },
+        dismissButton = { TextButton(onClick = onDismiss) { Text(text = "Cancel") } },
+    )
+}
+
+@Composable
+private fun <T : Enum<T>> SettingChoices(values: List<T>, selected: T, pick: (T) -> Unit) {
+    val colors = MaterialTheme.colorScheme
+    Row(modifier = Modifier.fillMaxWidth().selectableGroup(), horizontalArrangement = Arrangement.spacedBy(6.dp)) {
+        values.forEach { value ->
+            val active = selected == value
+            Box(
+                modifier = Modifier.weight(1f).clip(RoundedCornerShape(12.dp))
+                    .background(if (active) colors.primary else colors.surfaceVariant)
+                    .selectable(selected = active, role = Role.RadioButton, onClick = { pick(value) })
+                    .heightIn(min = 40.dp),
+                contentAlignment = Alignment.Center,
+            ) {
+                Text(text = value.name, fontSize = 13.sp, color = if (active) colors.onPrimary else colors.onSurfaceVariant)
+            }
+        }
+    }
+}
+
+@Composable
+private fun SettingSwitch(label: String, enabled: Boolean, change: (Boolean) -> Unit) {
+    Row(
+        modifier = Modifier.fillMaxWidth().toggleable(value = enabled, role = Role.Switch, onValueChange = change),
+        verticalAlignment = Alignment.CenterVertically,
+    ) {
+        Text(text = label, modifier = Modifier.weight(1f))
+        Switch(checked = enabled, onCheckedChange = null)
+    }
+}

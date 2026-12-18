@@ -1,0 +1,95 @@
+import org.jetbrains.compose.desktop.application.dsl.TargetFormat
+import org.gradle.api.tasks.bundling.Zip
+
+plugins {
+    kotlin("jvm") version "2.5.0"
+    kotlin("plugin.compose") version "2.5.0"
+    id("org.jetbrains.compose") version "1.13.0"
+}
+version = "0.5.0"
+kotlin { jvmToolchain(21) }
+
+val windows = configurations.create("windowsRuntime") {
+    isCanBeConsumed = false
+    isCanBeResolved = true
+    extendsFrom(configurations.implementation.get())
+    val base = configurations.runtimeClasspath.get().attributes
+    base.keySet().forEach { key ->
+        @Suppress("UNCHECKED_CAST")
+        val typed = key as org.gradle.api.attributes.Attribute<Any>
+        base.getAttribute(typed)?.let { attributes.attribute(typed, it) }
+    }
+}
+
+configurations.configureEach {
+    exclude(group = "org.jetbrains.skiko", module = "skiko-awt-runtime-all")
+    exclude(group = "org.jetbrains.compose.material", module = "material-icons-extended")
+    exclude(group = "org.jetbrains.compose.material", module = "material-icons-extended-desktop")
+}
+
+dependencies {
+    implementation("org.jetbrains.compose.foundation:foundation-desktop:1.13.0")
+    implementation("org.jetbrains.compose.material3:material3-desktop:1.13.0")
+    implementation("org.jetbrains.compose.ui:ui-desktop:1.13.0")
+    implementation("org.openani.mediamp:mediamp-mpv:0.6.0")
+    implementation("net.java.dev.jna:jna:5.13.0")
+    implementation("org.jetbrains.kotlinx:kotlinx-serialization-json:1.9.0")
+    val os = System.getProperty("os.name").lowercase()
+    val platform = when {
+        os.startsWith("windows") -> "windows-x64"
+        os.startsWith("linux") -> "linux-x64"
+        else -> error("First spike supports Windows and Linux x64 build hosts")
+    }
+    runtimeOnly("org.jetbrains.compose.desktop:desktop-jvm-$platform:1.13.0")
+    runtimeOnly("org.jetbrains.skiko:skiko-awt-runtime-$platform:0.156.1")
+    runtimeOnly("org.openani.mediamp:mediamp-mpv-runtime-$platform:0.6.0")
+    add(windows.name, "org.jetbrains.compose.desktop:desktop-jvm-windows-x64:1.13.0")
+    add(windows.name, "org.jetbrains.skiko:skiko-awt-runtime-windows-x64:0.156.1")
+    add(windows.name, "org.openani.mediamp:mediamp-mpv-runtime-windows-x64:0.6.0")
+    testImplementation(kotlin("test"))
+}
+
+compose.desktop {
+    application {
+        mainClass = "thysttv.MainKt"
+        jvmArgs += "-Dskiko.rendering.windows.direct3DSynchronousLiveResize=true"
+        nativeDistributions {
+            targetFormats(TargetFormat.Msi)
+            packageName = "ThystTV Desktop"
+            packageVersion = "0.5.0"
+            modules("java.desktop", "java.logging", "java.management", "java.net.http", "jdk.httpserver", "jdk.unsupported")
+        }
+    }
+}
+
+tasks.register<Zip>("windowsPortable") {
+    dependsOn(tasks.jar)
+    archiveFileName.set("ThystTV-Desktop-0.5.0-Windows-x64-preview.zip")
+    into("ThystTV Desktop") {
+        from(tasks.jar) { into("app") }
+        val artifacts = windows.incoming.artifacts.resolvedArtifacts
+        fun isAndroidx(artifact: org.gradle.api.artifacts.result.ResolvedArtifactResult): Boolean =
+            (artifact.id.componentIdentifier as? org.gradle.api.artifacts.component.ModuleComponentIdentifier)
+                ?.group?.startsWith("androidx.") == true
+        // AndroidX runtime and JetBrains metadata-forwarder jars can share a filename.
+        from(artifacts.map { it.filterNot(::isAndroidx).map { artifact -> artifact.file } }) { into("app") }
+        from(artifacts.map { it.filter(::isAndroidx).map { artifact -> artifact.file } }) {
+            into("app")
+            rename { name -> "androidx-$name" }
+        }
+        providers.gradleProperty("windowsPlayerHostDir").orNull?.let { dir ->
+            require(file("$dir/ThystTV.PlayerHost.exe").isFile) { "windowsPlayerHostDir must contain the Windows player host" }
+            from(dir) { into("player-host"); exclude("**/*.pdb") }
+        }
+        from("packaging/Start-ThystTV.cmd", "packaging/Measure-ThystTV.ps1")
+        from("README.md", "THIRD-PARTY.md", "ANDROID-PARITY.md", "WINDOWS-QA.md", "PERFORMANCE-QA.md")
+        providers.gradleProperty("windowsJreDir").orNull?.let { dir ->
+            require(file("$dir/bin/java.exe").isFile) { "windowsJreDir must point to a Windows JRE root" }
+            from(dir) { into("runtime") }
+        }
+    }
+}
+
+tasks.test {
+    systemProperty("skiko.data.path", layout.buildDirectory.dir("test-skiko").get().asFile.absolutePath)
+}

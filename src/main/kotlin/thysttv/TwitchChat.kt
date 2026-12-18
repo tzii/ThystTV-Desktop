@@ -1,0 +1,397 @@
+package thysttv
+
+import kotlinx.coroutines.*
+import kotlinx.coroutines.channels.Channel
+import kotlinx.coroutines.channels.ReceiveChannel
+import kotlinx.coroutines.flow.Flow
+import kotlinx.coroutines.flow.conflate
+import kotlinx.coroutines.flow.flow
+import kotlinx.coroutines.flow.flowOn
+import kotlinx.coroutines.selects.select
+import kotlinx.coroutines.sync.withLock
+import kotlinx.serialization.json.*
+import java.io.IOException
+import java.net.URI
+import java.net.http.HttpClient
+import java.net.http.HttpRequest
+import java.net.http.HttpResponse
+import java.net.http.WebSocket
+import java.time.Duration
+import java.time.Instant
+import java.util.concurrent.CompletionStage
+
+private const val MESSAGE = "channel.chat.message"
+private const val DELETE = "channel.chat.message_delete"
+private const val USER_CLEAR = "channel.chat.clear_user_messages"
+private const val ROOM_CLEAR = "channel.chat.clear"
+private val chatEvents = listOf(MESSAGE, DELETE, USER_CLEAR, ROOM_CLEAR)
+private val origin = URI("wss://eventsub.wss.twitch.tv/ws")
+private val subscriptions = URI("https://api.twitch.tv/helix/eventsub/subscriptions")
+private const val MAX_FRAME = 128 * 1024
+private const val MAX_LINES = 300
+
+internal data class TwitchChatLine(
+    val id: String, val userId: String, val author: String, val text: String,
+    val timestamp: Instant?, val color: Int?, val badge: String?,
+    val emotes: List<ChatEmoteSpan> = emptyList(),
+    val replayPositionMs: Long? = null,
+)
+
+internal data class ChatEmoteSpan(val start: Int, val end: Int, val id: String)
+
+private val emoteId = Regex("[A-Za-z0-9_-]{1,96}")
+
+internal fun chatEmoteUrl(id: String): String? =
+    if (emoteId.matches(id)) "https://static-cdn.jtvnw.net/emoticons/v2/$id/static/dark/2.0" else null
+
+/** Trust neither image URLs nor offsets supplied by chat. Discard inconsistent
+ * fragments and display the original plain message, including emote names. */
+internal fun chatEmoteSpans(message: JsonObject, text: String): List<ChatEmoteSpan> {
+    val fragments = message["fragments"] as? JsonArray ?: return emptyList()
+    if (fragments.size > 256) return emptyList()
+    val result = mutableListOf<ChatEmoteSpan>()
+    var offset = 0
+    for (element in fragments) {
+        val fragment = element as? JsonObject ?: return emptyList()
+        val part = fragment.str("text") ?: return emptyList()
+        if (!text.startsWith(part, offset)) return emptyList()
+        if (fragment.str("type") == "emote" && part.isNotBlank() && result.size < 12) {
+            val id = fragment.obj("emote")?.str("id")
+            if (id != null && emoteId.matches(id)) result.add(ChatEmoteSpan(offset, offset + part.length, id))
+        }
+        offset += part.length
+    }
+    return if (offset == text.length) result else emptyList()
+}
+
+internal data class TwitchChatState(
+    val status: String = "Connecting…",
+    val lines: List<TwitchChatLine> = emptyList(),
+    val online: Boolean = false,
+    val stopped: Boolean = false,
+)
+
+internal interface ChatSocket : AutoCloseable {
+    val frames: ReceiveChannel<String>
+}
+
+internal interface TwitchChatTransport {
+    fun connect(uri: URI): ChatSocket
+    suspend fun subscribe(session: TwitchSession, body: String): Int
+}
+
+// No OAuth material goes into websocket frames or query strings. The HTTP client
+// never follows redirects with the Authorization header.
+private object EventSubTransport : TwitchChatTransport {
+    private val client by lazy {
+        HttpClient.newBuilder().connectTimeout(Duration.ofSeconds(8))
+            .followRedirects(HttpClient.Redirect.NEVER).build()
+    }
+
+    override fun connect(uri: URI): ChatSocket = JdkChatSocket(client, uri)
+
+    override suspend fun subscribe(session: TwitchSession, body: String): Int {
+        val request = HttpRequest.newBuilder(subscriptions)
+            .timeout(Duration.ofSeconds(8)).header("Client-Id", session.clientId)
+            .header("Authorization", "Bearer " + session.accessToken)
+            .header("Content-Type", "application/json")
+            .POST(HttpRequest.BodyPublishers.ofString(body)).build()
+        return suspendCancellableCoroutine { continuation ->
+            val call = client.sendAsync(request, HttpResponse.BodyHandlers.discarding())
+            continuation.invokeOnCancellation { call.cancel(true) }
+            call.whenComplete { response, failure ->
+                continuation.resumeWith(
+                    if (failure != null) Result.failure(IOException("Chat subscription unavailable"))
+                    else Result.success(response.statusCode())
+                )
+            }
+        }
+    }
+}
+
+/** JDK WebSocket answers control pings itself. No application frames are sent. */
+private class JdkChatSocket(client: HttpClient, uri: URI) : ChatSocket, WebSocket.Listener {
+    override val frames = Channel<String>(capacity = 256)
+    private val fragment = StringBuilder()
+    @Volatile private var closed = false
+    @Volatile private var socket: WebSocket? = null
+    private val opening = client.newWebSocketBuilder().connectTimeout(Duration.ofSeconds(8))
+        .buildAsync(uri, this).also { future ->
+            future.whenComplete { _, failure -> if (failure != null) frames.close() }
+        }
+
+    override fun onOpen(webSocket: WebSocket) {
+        socket = webSocket
+        if (closed) webSocket.abort() else webSocket.request(1)
+    }
+
+    override fun onText(webSocket: WebSocket, data: CharSequence, last: Boolean): CompletionStage<*>? {
+        if (closed || data.length > MAX_FRAME - fragment.length) {
+            frames.close()
+            webSocket.abort()
+            return null
+        }
+        fragment.append(data)
+        if (last) {
+            val accepted = frames.trySend(fragment.toString()).isSuccess
+            fragment.setLength(0)
+            if (!accepted) {
+                // Don't silently drop a reconnect, moderation or revocation message.
+                frames.close()
+                webSocket.abort()
+                return null
+            }
+        }
+        webSocket.request(1)
+        return null
+    }
+
+    override fun onClose(webSocket: WebSocket, statusCode: Int, reason: String): CompletionStage<*>? {
+        frames.close()
+        return null
+    }
+
+    override fun onError(webSocket: WebSocket, error: Throwable) {
+        frames.close()
+    }
+
+    override fun close() {
+        closed = true
+        frames.cancel()
+        opening.cancel(true)
+        socket?.abort()
+    }
+}
+
+private fun JsonObject.obj(key: String) = this[key] as? JsonObject
+private fun JsonObject.str(key: String) = (this[key] as? JsonPrimitive)?.takeIf { it.isString }?.content
+private val controls = Regex("[\\p{Cc}\\u202A-\\u202E\\u2066-\\u2069]")
+private val colorHex = Regex("#[a-fA-F0-9]{6}")
+
+internal fun chatReconnectUri(raw: String?): URI? {
+    if (raw == null || raw.length !in 1..8192) return null
+    val uri = runCatching { URI(raw) }.getOrNull() ?: return null
+    return uri.takeIf {
+        it.scheme.equals("wss", true) && it.host.equals(origin.host, true) &&
+            it.rawUserInfo == null && it.rawFragment == null && it.port in listOf(-1, 443)
+    }
+}
+
+internal fun chatSubscription(type: String, room: String, user: String, socketId: String): String =
+    buildJsonObject {
+        put("type", type)
+        put("version", "1")
+        putJsonObject("condition") {
+            put("broadcaster_user_id", room)
+            put("user_id", user)
+        }
+        putJsonObject("transport") {
+            put("method", "websocket")
+            put("session_id", socketId)
+        }
+    }.toString()
+
+/** Room-local, bounded, and never written to disk. A deletion keeps the message ID
+ * in the replay filter so a delayed duplicate can't reinsert a removed line. */
+internal class TwitchChatBuffer(private val room: String, private val user: String) {
+    private val seen = LinkedHashSet<String>()
+    private val rows = ArrayDeque<TwitchChatLine>()
+    fun snapshot() = rows.toList()
+
+    private fun mark(id: String): Boolean {
+        if (!seen.add(id)) return false
+        if (seen.size > 4096) seen.remove(seen.first())
+        return true
+    }
+
+    fun apply(metadata: JsonObject, payload: JsonObject): Boolean {
+        val subscription = payload.obj("subscription") ?: return false
+        val condition = subscription.obj("condition") ?: return false
+        val event = payload.obj("event") ?: return false
+        val type = subscription.str("type") ?: return false
+        if (type !in chatEvents || condition.str("user_id") != user ||
+            condition.str("broadcaster_user_id") != room || event.str("broadcaster_user_id") != room
+        ) return false
+        val frameId = metadata.str("message_id")?.takeIf { it.length in 1..160 } ?: return false
+        if (!mark("ws:$frameId")) return false
+        when (type) {
+            ROOM_CLEAR -> rows.clear()
+            USER_CLEAR -> {
+                val target = event.str("target_user_id") ?: return false
+                rows.removeAll { it.userId == target }
+            }
+            DELETE -> {
+                val id = event.str("message_id")?.takeIf { it.length in 1..160 } ?: return false
+                mark("line:$id")
+                rows.removeAll { it.id == id }
+            }
+            MESSAGE -> {
+                val id = event.str("message_id")?.takeIf { it.length in 1..160 } ?: return false
+                val authorId = event.str("chatter_user_id")?.takeIf { it.length in 1..64 } ?: return false
+                val author = (event.str("chatter_user_name") ?: event.str("chatter_user_login"))
+                    ?.take(64)?.replace(controls, "")?.takeIf { it.isNotBlank() } ?: return false
+                val message = event.obj("message") ?: return false
+                val text = message.str("text")?.take(2000)
+                    ?.replace(controls, " ")?.takeIf { it.isNotBlank() } ?: return false
+                // A long run of non-message events can evict a still-visible
+                // line from the replay window. Never admit duplicate UI keys.
+                if (!mark("line:$id") || rows.any { it.id == id }) return false
+                val timestamp = metadata.str("message_timestamp")?.let { runCatching { Instant.parse(it) }.getOrNull() }
+                val color = event.str("color")?.takeIf(colorHex::matches)?.drop(1)?.toIntOrNull(16)
+                val badges = (event["badges"] as? JsonArray)?.mapNotNull { (it as? JsonObject)?.str("set_id") }.orEmpty()
+                val badge = when {
+                    "broadcaster" in badges -> "HOST"
+                    "moderator" in badges -> "MOD"
+                    "vip" in badges -> "VIP"
+                    "subscriber" in badges || "founder" in badges -> "SUB"
+                    else -> null
+                }
+                if (rows.size >= MAX_LINES) rows.removeFirst()
+                rows.addLast(TwitchChatLine(id, authorId, author, text, timestamp, color, badge, chatEmoteSpans(message, text)))
+            }
+        }
+        return true
+    }
+}
+
+private class ChatStopped(val reason: String) : Exception()
+
+private suspend fun subscribeRoom(transport: TwitchChatTransport, session: TwitchSession, room: String, socketId: String) {
+    suspend fun add(type: String) {
+        when (transport.subscribe(session, chatSubscription(type, room, session.userId, socketId))) {
+            202 -> Unit
+            401 -> throw ChatStopped("Session expired. Sign in again to read chat.")
+            403 -> throw ChatStopped("Twitch didn’t allow this account to join this room.")
+            429 -> throw ChatStopped("Twitch chat limit reached. Try again later.")
+            409, in 500..599 -> throw IOException("Reconnect")
+            else -> throw ChatStopped("Twitch couldn’t enable chat for this channel.")
+        }
+    }
+    // Establish the mandatory primary subscription inside the welcome deadline.
+    add(MESSAGE)
+    coroutineScope { chatEvents.drop(1).forEach { type -> launch { add(type) } } }
+}
+
+internal fun twitchChat(
+    session: TwitchSession, broadcasterId: String,
+    transport: TwitchChatTransport = EventSubTransport,
+    firstFrameTimeoutMillis: Long = 12_000L,
+    retryDelayMillis: Long = 1_000L,
+): Flow<TwitchChatState> = flow {
+    if ("user:read:chat" !in session.scopes) {
+        emit(TwitchChatState("Sign in with Read chat enabled.", stopped = true))
+        return@flow
+    }
+    if (!Regex("[0-9]{1,32}").matches(broadcasterId)) {
+        emit(TwitchChatState("Channel unavailable.", stopped = true))
+        return@flow
+    }
+    val buffer = TwitchChatBuffer(broadcasterId, session.userId)
+    var failures = 0
+    fun now() = System.nanoTime() / 1_000_000L
+    while (currentCoroutineContext().isActive) {
+        var active: ChatSocket? = null
+        var pending: ChatSocket? = null
+        var started = now()
+        var online = false
+        // No exception text or raw payloads reach the UI.
+        var stop: String? = null
+        try {
+            // Refreshes are serialized by the OAuth grant. Resolve the current
+            // token before connecting, so the welcome deadline never waits on
+            // a refresh. A handover reuses the server's existing subscriptions.
+            val credential = session.grant.mutex.withLock {
+                if (session.grant.signedOut) throw ChatStopped("Signed out.")
+                session.grant.latest ?: session
+            }
+            active = transport.connect(origin)
+            var timeout = firstFrameTimeoutMillis
+            var expires = now() + timeout
+            var switchBy = Long.MAX_VALUE
+            while (currentCoroutineContext().isActive) {
+                val from = active
+                val to = pending
+                val remaining = (if (to == null) expires else switchBy) - now()
+                val frame = withTimeoutOrNull(remaining) {
+                    select<Pair<ChatSocket, String?>> {
+                        to?.frames?.onReceiveCatching { to to it.getOrNull() }
+                        from?.frames?.onReceiveCatching { from to it.getOrNull() }
+                    }
+                } ?: throw IOException("Chat timed out")
+                val (source, raw) = frame
+                if (raw == null) {
+                    if (source === from && to != null) {
+                        from.close()
+                        active = null
+                        continue
+                    }
+                    throw IOException("Chat disconnected")
+                }
+                val envelope = Json.parseToJsonElement(raw) as? JsonObject ?: continue
+                val metadata = envelope.obj("metadata") ?: continue
+                val payload = envelope.obj("payload") ?: continue
+                val event = metadata.str("message_type")
+                if ((source === to || !online) && event != "session_welcome") throw IOException("Expected welcome")
+                when (event) {
+                    "session_welcome" -> {
+                        if (online && source !== to) continue
+                        val welcome = payload.obj("session") ?: throw IOException("Missing welcome")
+                        val socketId = welcome.str("id")?.takeIf { it.length in 1..256 } ?: throw IOException("Missing ID")
+                        val seconds = (welcome["keepalive_timeout_seconds"] as? JsonPrimitive)?.intOrNull
+                        if (seconds != null) timeout = seconds.coerceIn(10, 600) * 1_000L + 2_000L
+                        expires = now() + timeout
+                        if (source === to) {
+                            // The old socket continues delivering until this welcome.
+                            // Twitch moves the subscriptions, so never re-POST here.
+                            active?.close()
+                            active = source
+                            pending = null
+                        } else {
+                            subscribeRoom(transport, credential, broadcasterId, socketId)
+                            started = now()
+                            // Notifications/keepalives may already be queued while
+                            // the remaining moderation subscriptions were accepted.
+                            expires = started + timeout
+                            online = true
+                        }
+                        emit(TwitchChatState("Connected", buffer.snapshot(), online = true))
+                    }
+                    "session_keepalive" -> expires = now() + timeout
+                    "session_reconnect" -> if (to == null) {
+                        val uri = chatReconnectUri(payload.obj("session")?.str("reconnect_url"))
+                            ?: throw IOException("Invalid handover")
+                        pending = transport.connect(uri)
+                        switchBy = now() + firstFrameTimeoutMillis
+                        emit(TwitchChatState("Reconnecting…", buffer.snapshot()))
+                    }
+                    "revocation" -> throw ChatStopped("Twitch revoked chat access. Sign in again or choose another channel.")
+                    "notification" -> {
+                        expires = now() + timeout
+                        if (buffer.apply(metadata, payload)) {
+                            emit(TwitchChatState(if (to == null) "Connected" else "Reconnecting…",
+                                buffer.snapshot(), online = to == null))
+                        }
+                    }
+                }
+            }
+        } catch (cancelled: CancellationException) {
+            throw cancelled
+        } catch (error: ChatStopped) {
+            stop = error.reason
+        } catch (_: Exception) {
+            currentCoroutineContext().ensureActive()
+            if (online && now() - started > 60_000) failures = 0
+            failures++
+            if (failures > 4) stop = "Connection lost. Check your network and retry."
+        } finally {
+            pending?.close()
+            active?.close()
+        }
+        if (stop != null) {
+            emit(TwitchChatState(stop, stopped = true))
+            return@flow
+        }
+        emit(TwitchChatState("Reconnecting…", buffer.snapshot()))
+        delay(retryDelayMillis * (1L shl (failures - 1).coerceIn(0, 3)))
+    }
+}.flowOn(Dispatchers.IO).conflate()

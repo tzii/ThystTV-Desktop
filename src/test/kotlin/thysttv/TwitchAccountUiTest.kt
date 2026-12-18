@@ -1,0 +1,290 @@
+package thysttv
+
+import androidx.compose.material3.MaterialTheme
+import androidx.compose.material3.darkColorScheme
+import androidx.compose.ui.ExperimentalComposeUiApi
+import androidx.compose.ui.ImageComposeScene
+import java.awt.image.BufferedImage
+import java.io.ByteArrayOutputStream
+import java.net.URI
+import java.nio.file.Files
+import java.nio.file.Path
+import javax.imageio.ImageIO
+import kotlin.test.*
+import kotlinx.coroutines.*
+
+private fun sampleSession(id: String = "12", value: String = "fake-access") = TwitchSession(
+    "publicid", value, id, "sample_account", setOf("user:read:follows", "user:read:chat"),
+    System.currentTimeMillis() + 85_000_000L,
+)
+
+private class SampleTwitchGateway : TwitchGateway {
+    var consent = false to false
+    var connect: suspend () -> TwitchSession = { sampleSession() }
+    var verify: suspend (TwitchSession) -> TwitchSession = { it }
+    var fetch: suspend (TwitchSession, CatalogPage) -> List<HelixItem> = { _, _ -> emptyList() }
+    var archive: suspend (TwitchSession, HelixItem) -> TwitchLiveArchive? = { _, _ -> null }
+    override suspend fun liveArchive(session: TwitchSession, item: HelixItem) = archive(session, item)
+    val revoked = mutableListOf<String>()
+    override suspend fun login(client: String, readChat: Boolean, writeChat: Boolean): TwitchSession {
+        consent = readChat to writeChat
+        return connect()
+    }
+    override suspend fun revoke(session: TwitchSession) { revoked.add(session.userId) }
+    override suspend fun validate(session: TwitchSession) = verify(session)
+    override suspend fun list(session: TwitchSession, page: CatalogPage) = fetch(session, page)
+}
+
+@OptIn(ExperimentalComposeUiApi::class)
+class TwitchAccountUiTest {
+    private val scope = CoroutineScope(SupervisorJob() + Dispatchers.Unconfined)
+    private val backend = SampleTwitchGateway()
+    private val state = TwitchAccountState(scope, backend, "publicid")
+    private val first = HelixItem(HelixKind.STREAM, "3", "Sample channel", "Illustration · Live drawing session",
+        "35", "sample_channel", 213, live = true, url = "https://www.twitch.tv/sample_channel")
+
+    @AfterTest fun finish() { scope.cancel() }
+
+    @Test fun chatSendingIsOptInAndRequiresChatReading() {
+        state.signIn()
+        assertEquals(true to false, backend.consent)
+        state.disconnect()
+        state.wantChat = false
+        state.wantChatWrite = true
+        state.signIn()
+        assertEquals(false to false, backend.consent)
+        state.disconnect()
+        state.wantChat = true
+        state.signIn()
+        assertEquals(true to true, backend.consent)
+    }
+
+    @Test fun signingOutDropsEveryAccountBoundValueAndCancelsStaleResponses() = runBlocking {
+        val delayed = CompletableDeferred<List<HelixItem>>()
+        backend.fetch = { _, _ -> withContext(NonCancellable) { delayed.await() } }
+        state.signIn()
+        assertTrue(state.loading)
+        state.query = "private query"
+        state.chatRoom = first
+        state.watch(first)
+        assertNotNull(state.watchSelection)
+        state.disconnect()
+        assertNull(state.session)
+        assertNull(state.chatRoom)
+        assertNull(state.watchSelection)
+        assertFalse(state.loading)
+        assertEquals("", state.query)
+        assertEquals(listOf("12"), backend.revoked)
+        backend.connect = { sampleSession("23") }
+        backend.fetch = { _, _ -> emptyList() }
+        state.signIn()
+        delayed.complete(listOf(first))
+        yield()
+        assertEquals("23", state.session?.userId)
+        assertTrue(state.rows.isEmpty())
+        assertNull(state.pageError)
+    }
+
+    @Test fun liveArchiveCheckKeepsLiveAndExplicitCatchUpCanReturnToIt() {
+        state.signIn()
+        state.watch(first)
+        val live = state.watchSelection
+        state.checkLiveArchive()
+        assertSame(live, state.watchSelection)
+        assertTrue(state.archiveNotice.orEmpty().contains("No public recording"))
+        backend.archive = { _, _ ->
+            TwitchLiveArchive(HelixItem(HelixKind.VIDEO, "76", "Approved archive"), first.id, 95_000L)
+        }
+        state.checkLiveArchive()
+        assertSame(live, state.watchSelection)
+        state.watchArchive(120_000L) // recording is shorter, do not switch
+        assertSame(live, state.watchSelection)
+        state.watchArchive(30_000L)
+        assertEquals(65_000L, state.watchSelection?.explicitStartMs)
+        assertEquals(first, state.watchSelection?.returnLive)
+        state.goLive()
+        assertEquals(first, state.watchSelection?.item)
+        assertNull(state.watchSelection?.returnLive)
+        assertNull(state.liveArchive)
+    }
+
+    @Test fun importedTimestampIsAnExplicitStartIncludingZeroAndNeedsAccount() {
+        val zero = assertNotNull(TwitchVodHandoff.parseLink("https://www.twitch.tv/videos/42?t=0s"))
+        state.watchHandoff(zero)
+        assertNull(state.watchSelection)
+        state.signIn()
+        state.watchHandoff(zero)
+        assertEquals(0L, state.watchSelection?.explicitStartMs)
+        assertEquals("42", state.watchSelection?.target?.value)
+        val later = assertNotNull(TwitchVodHandoff.parseLink("https://www.twitch.tv/videos/42?t=1m5s"))
+        state.watchHandoff(later)
+        assertEquals(65_000L, state.watchSelection?.explicitStartMs)
+    }
+
+    @Test fun delayedArchiveCannotRepopulateAfterSignOut() = runBlocking {
+        val delayed = CompletableDeferred<TwitchLiveArchive?>()
+        backend.archive = { _, _ -> withContext(NonCancellable) { delayed.await() } }
+        state.signIn()
+        state.watch(first)
+        state.checkLiveArchive()
+        assertTrue(state.checkingArchive)
+        state.disconnect()
+        delayed.complete(TwitchLiveArchive(HelixItem(HelixKind.VIDEO, "88", "Old recording"), first.id, 80_000L))
+        yield()
+        assertNull(state.liveArchive)
+        assertNull(state.watchSelection)
+        assertFalse(state.checkingArchive)
+    }
+
+    @Test fun loginCancelledBeforeBrowserReturnsKeepsTheCatalogEmpty() = runBlocking {
+        val callback = CompletableDeferred<TwitchSession>()
+        backend.connect = { withContext(NonCancellable) { callback.await() } }
+        state.signIn()
+        assertTrue(state.signingIn)
+        state.disconnect()
+        callback.complete(sampleSession())
+        yield()
+        assertFalse(state.signingIn)
+        assertNull(state.session)
+        assertTrue(state.rows.isEmpty())
+        assertNull(state.accountError)
+    }
+
+    @Test fun staleSearchCantReplaceNewerCategory() = runBlocking {
+        val delayed = CompletableDeferred<List<HelixItem>>()
+        backend.fetch = { _, page ->
+            if (page.section == TwitchSection.Search) withContext(NonCancellable) { delayed.await() }
+            else listOf(first)
+        }
+        state.signIn()
+        state.query = "   art  "
+        state.search()
+        assertEquals("art", state.page.argument)
+        state.search(games = true)
+        delayed.complete(emptyList())
+        yield()
+        assertEquals(TwitchSection.SearchGames, state.page.section)
+        assertEquals(listOf(first), state.rows)
+        state.drill(TwitchSection.Videos, first)
+        assertEquals(first.broadcasterId, state.page.argument)
+        assertEquals(TwitchSection.SearchGames, state.origin?.section)
+        state.load(state.origin!!)
+        assertNull(state.origin)
+    }
+
+    @Test fun invalidatedTokenRevalidatedOnceAndCrossAccountRefreshRejected() {
+        var attempts = 0
+        var checks = 0
+        backend.fetch = { session, _ ->
+            attempts++
+            if (session.accessToken == "fake-access") throw HelixException("Unauthorized", 401)
+            listOf(first)
+        }
+        backend.verify = { checks++; sampleSession(value = "replacement") }
+        state.signIn()
+        assertEquals(2, attempts)
+        assertEquals(1, checks)
+        assertEquals(listOf(first), state.rows)
+        backend.fetch = { _, _ -> throw HelixException("Unauthorized", 401) }
+        backend.verify = { checks++; sampleSession(id = "666") }
+        state.reload()
+        assertNull(state.session)
+        assertTrue(state.rows.isEmpty())
+        assertNotNull(state.accountError)
+        assertEquals(2, checks)
+    }
+
+    @Test fun transientValidationFailureKeepsTheGrantOnlyWhileItIsValid() {
+        backend.fetch = { _, _ -> throw HelixException("Unauthorized", 401) }
+        backend.verify = { throw TwitchAuthException("Offline", retryable = true) }
+        state.signIn()
+        assertNotNull(state.session)
+        assertTrue(state.pageError.orEmpty().contains("retry"))
+        assertFalse(state.loading)
+        backend.fetch = { _, _ -> listOf(first) }
+        state.reload()
+        assertEquals(listOf(first), state.rows)
+        state.disconnect()
+        backend.connect = { TwitchSession("publicid", "sample", "23", "sample", emptySet(), 1L) }
+        backend.fetch = { _, _ -> throw HelixException("Unauthorized", 401) }
+        state.signIn()
+        assertNull(state.session)
+        assertNotNull(state.accountError)
+    }
+
+    @Test fun secondRejectionIsTerminalAndUnknownFailuresAreRedacted() {
+        var tries = 0
+        backend.fetch = { _, _ -> tries++; throw HelixException("Unauthorized", 401) }
+        state.signIn()
+        assertEquals(2, tries)
+        assertNull(state.session)
+        backend.fetch = { _, _ -> error("sensitive-transport-details") }
+        state.signIn()
+        assertFalse(requireNotNull(state.pageError).contains("sensitive"))
+        assertFalse(state.loading)
+        backend.fetch = { _, _ -> listOf(first) }
+        state.reload()
+        assertNull(state.pageError)
+        assertEquals(listOf(first), state.rows)
+    }
+
+    @Test fun deadlineIsWithinAnHourAndNeverBusyLoops() {
+        assertEquals(3_600_000L, validationDelay(4_000_000, 10_000))
+        assertEquals(50_000L, validationDelay(120_000L, 10_000))
+        assertEquals(15_000L, validationDelay(1, 10_000))
+    }
+
+    @Test fun thumbnailsRejectUnexpectedDestinationsAndOversizeImages() {
+        assertTrue(isThumbnailUri(URI("https://static-cdn.jtvnw.net/example.png")))
+        for (invalid in listOf("https://fakejtvnw.net/preview", "http://host.jtvnw.net/image",
+            "https://example.com@host.ttvnw.net/image", "https://host.ttvnw.net:443/image",
+            "https://host.ttvnw.net/image?auth=test", "https://host.ttvnw.net.example.com/image")) {
+            assertFalse(isThumbnailUri(URI(invalid)), invalid)
+        }
+        fun png(width: Int): ByteArray = ByteArrayOutputStream().use {
+            ImageIO.write(BufferedImage(width, 10, BufferedImage.TYPE_INT_RGB), "png", it)
+            it.toByteArray()
+        }
+        assertNull(decodeThumbnail(png(1281)))
+        assertNull(decodeThumbnail(ByteArray(1024 * 1024 + 1)))
+        assertEquals(100, decodeThumbnail(png(100))?.width)
+    }
+
+    @Test fun loggedOutAndSampleFollowingRenderThroughLibraryEntryPoint() {
+        val screenshot = System.getenv("THYSTTV_SCREENSHOT_DIR")
+        state.clientId = ""
+        for ((w, h) in listOf(560 to 360, 1160 to 750)) {
+            val scene = ImageComposeScene(w, h)
+            try {
+                scene.setContent {
+                    MaterialTheme(colorScheme = darkColorScheme()) {
+                        LibraryUi(DemoLibrary.items, emptySet(), emptyMap(), { _, _ -> }, {},
+                            onSettings = {}, onStats = {}, onTwitch = {}, twitchAccount = state, onOpenFile = {})
+                    }
+                }
+                fun render(name: String): ByteArray {
+                    scene.render().close()
+                    return scene.render().use { rendered ->
+                        requireNotNull(rendered.encodeToData()).use { encoded ->
+                            val bytes = encoded.bytes
+                            assertTrue(bytes.size > 5000)
+                            if (screenshot != null && w == 1160)
+                                Files.write(Files.createDirectories(Path.of(screenshot)).resolve("ThystTV-$name.png"), bytes)
+                            bytes
+                        }
+                    }
+                }
+                val signedOut = render("sign-in")
+                state.clientId = "publicid"
+                backend.fetch = { _, _ -> listOf(first,
+                    first.copy(id = "4", title = "Sample studio", subtitle = "Music · Evening piano"),
+                    first.copy(id = "5", title = "Sample arcade", subtitle = "Retro · Speedruns")) }
+                state.signIn()
+                val following = render("sample-following")
+                assertFalse(signedOut.contentEquals(following))
+                state.disconnect()
+                state.clientId = ""
+            } finally { scene.close() }
+        }
+    }
+}
