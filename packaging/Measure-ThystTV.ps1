@@ -1,12 +1,14 @@
 # A spawned-process startup benchmark. Windows PowerShell 5.1 or later.
 [CmdletBinding()]
 param(
-    [string]$Launcher = (Join-Path $PSScriptRoot 'Start-ThystTV.cmd'),
+    [string]$Launcher,
     [ValidateRange(1, 30)][int]$Runs = 10,
     [ValidateRange(5, 180)][int]$TimeoutSeconds = 30
 )
 
 $ErrorActionPreference = 'Stop'
+# Windows PowerShell doesn't know the script's folder yet while it fills in parameter defaults.
+if (-not $Launcher) { $Launcher = Join-Path $PSScriptRoot 'Start-ThystTV.cmd' }
 if ([Environment]::OSVersion.Platform -ne [PlatformID]::Win32NT) {
     throw 'This script needs Windows and the extracted Windows preview.'
 }
@@ -19,7 +21,7 @@ if ((Split-Path -Leaf $launcherPath) -ine 'Start-ThystTV.cmd' -or
 # No dynamic command interpolation: choose its folder, invoke only the fixed launcher name.
 $info = New-Object System.Diagnostics.ProcessStartInfo
 $info.FileName = Join-Path ([Environment]::SystemDirectory) 'cmd.exe'
-$info.Arguments = '/d /c Start-ThystTV.cmd'
+$info.Arguments = '/d /c .\Start-ThystTV.cmd'
 $info.WorkingDirectory = Split-Path -Parent $launcherPath
 $info.UseShellExecute = $false
 $info.CreateNoWindow = $true

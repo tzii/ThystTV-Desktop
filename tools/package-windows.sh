@@ -12,5 +12,8 @@ modules+=,jdk.management,jdk.crypto.ec,jdk.crypto.mscapi,jdk.localedata,jdk.char
 "$JAVA_HOME/bin/jlink" --add-modules "$modules" --strip-debug --no-header-files --no-man-pages --compress zip-6 --output "$(cygpath -m "$work/runtime")"
 bash windows-host/build-win-x64.sh "$(cygpath -m "$work/player-host")"
 ./gradlew windowsPortable --console=plain "-PwindowsJreDir=$(cygpath -m "$work/runtime")" "-PwindowsPlayerHostDir=$(cygpath -m "$work/player-host")"
-python tools/verify-windows-zip.py build/distributions/ThystTV-Desktop-*-Windows-x64-preview.zip --require-player-host
-sha256sum build/distributions/*.zip
+zip="$(ls build/distributions/ThystTV-Desktop-*-Windows-x64-preview.zip)"
+# Start the packaged app once. That proves it starts, and lists the classes it needs for a faster start (StartupArchive.kt).
+python tools/startup-classes.py "$(cygpath -m "$PWD/$zip")" "$(cygpath -m "$work/trial")"
+python tools/verify-windows-zip.py "$zip" --require-player-host
+sha256sum "$zip"

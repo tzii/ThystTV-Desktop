@@ -12,3 +12,13 @@ Use the exact ZIP that will be shared. Note its SHA-256, the Windows version, GP
 8. **Trouble:** cancel a sign-in, close the player while it loads, disconnect the network during playback, and open a channel that is offline. Each leaves a clear message and a way back.
 
 ## Results
+
+**18 December 2026, 0.5.0 ZIP**, Windows 11 (26300), 150% scale, one monitor:
+
+- Steps 1 and 2 pass.
+- Step 3: mini player and fullscreen and back pass. Maximizing and resizing were done in runs from source. Other display scales were not tried.
+- Step 4 was done in runs from source.
+- Step 5: recording a stream and closing the app during it passes; the file and its chat were complete before the app was gone. Saving part of a recording was done in runs from source.
+- Step 6: Windows received the notification. The PC was locked, so the pop-up and clicking it were not seen.
+- Step 7 is open: it needs a test account.
+- Step 8 is open.

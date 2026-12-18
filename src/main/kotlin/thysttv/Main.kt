@@ -106,6 +106,7 @@ private fun miniBounds(window: java.awt.Window, video: Pair<Int, Int>?): java.aw
 
 fun main() {
     DesktopPerformance.start()
+    StartupArchive.later()
     val fixture = SampleFixture()
     try {
         application(exitProcessOnExit = false) {

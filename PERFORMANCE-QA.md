@@ -6,7 +6,9 @@
 powershell -ExecutionPolicy Bypass -File .\Measure-ThystTV.ps1 -Runs 10
 ```
 
-Close ThystTV first and leave the computer alone while it runs. The first launch after extracting is slower, because Windows scans the new files, so it is reported apart from the others.
+Half a minute after its first start, ThystTV makes `runtime\startup.jsa` in the background, an archive of its classes that halves the time later starts take. To measure those, keep the app open for a minute once. Then close it and leave the computer alone while the script runs. The first launch is reported apart from the others, because Windows may still have files to load or scan.
+
+On the PC this preview was made on (Windows 11, 16 threads, 150% scale), the first frame came after 2.5 seconds with the archive and 4.2 without it. The very first start after extracting took 6.5 seconds.
 
 | Column | Meaning |
 | --- | --- |
