@@ -152,6 +152,7 @@ internal class TwitchMedia(
     var quality by mutableStateOf<TwitchQuality?>(null)
         private set
     var window by mutableStateOf(LiveWindow())
+    var chapters by mutableStateOf<List<TwitchChapter>>(emptyList())
     private val timeline = LiveTimeline()
     /** Consecutive reconnects without healthy playback in between. */
     var failures by mutableIntStateOf(0)
@@ -209,6 +210,9 @@ internal fun RowScope.TwitchControls(
     /** Where another device got to in this video. */
     sharedMillis: Long? = null,
     onShared: () -> Unit = {},
+    /** Blank while the Spoiler Shield is up, because chapters tell what happens when. */
+    chapters: List<TwitchChapter> = emptyList(),
+    onChapter: (Long) -> Unit = {},
     channel: @Composable () -> Unit = {},
 ) {
     var choosing by remember { mutableStateOf(false) }
@@ -244,6 +248,16 @@ internal fun RowScope.TwitchControls(
         }
         if (window.atLive) Text("LIVE", Modifier.align(Alignment.CenterVertically).padding(horizontal = 6.dp), color = Color(0xFF85E7C3), fontSize = 12.sp, fontWeight = FontWeight.Bold)
         else Choice("Go live  −${seconds / 60}:${(seconds % 60).toString().padStart(2, '0')}", true, "Go live") { onLiveSeek(window.target(0)) }
+    }
+    if (chapters.isNotEmpty()) Box {
+        var listing by remember { mutableStateOf(false) }
+        Choice("Chapters", false, "Jump to a chapter") { listing = true }
+        DropdownMenu(listing, { listing = false }) {
+            for (chapter in chapters) DropdownMenuItem(
+                text = { Text("${clockText(chapter.positionMillis)}   ${chapter.title}", fontSize = 13.sp) },
+                onClick = { listing = false; onChapter(chapter.positionMillis) },
+            )
+        }
     }
     sharedMillis?.let { Choice("Continue at ${clockText(it)}", true, "Continue where you left off on another device", onShared) }
     onGoLive?.let { Choice("Go live", true, click = it) }
@@ -298,7 +312,7 @@ internal fun NativeTwitchChat(
             // Recorded timestamps would show how far the video goes.
             settings.copy(timestamps = settings.timestamps && (play.live || !settings.spoilerShield)), compact = true,
             composer = writer?.let { account -> {
-                TwitchChatComposer(account.login, state.online, { sendTwitchChatMessage(account, item.broadcasterId, it) })
+                TwitchChatComposer(account.login, state.online, assets.emotes.keys, state.lines) { sendTwitchChatMessage(account, item.broadcasterId, it) }
             } },
             assets = assets,
         )

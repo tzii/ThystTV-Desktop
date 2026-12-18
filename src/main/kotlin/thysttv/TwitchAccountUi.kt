@@ -546,6 +546,10 @@ internal class TwitchAccountState(
         }
     }
 
+    /** Followed channels that are live, or null when there is nothing to look at. */
+    suspend fun followedLive(): List<HelixItem>? =
+        if (session == null && shelf.follows.isEmpty()) null else fetch(CatalogPage(TwitchSection.Following), epoch)
+
     /** One page from the account or, without one, from public data. Null when the sign-in ended meanwhile. */
     private suspend fun fetch(target: CatalogPage, run: Long): List<HelixItem>? {
         val initial = session ?: return gateway.guest(target, shelf.follows)

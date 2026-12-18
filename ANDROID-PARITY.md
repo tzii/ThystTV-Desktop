@@ -1,0 +1,43 @@
+# ThystTV Desktop and ThystTV for Android
+
+Compared with ThystTV for Android 1.8.0. "Seen" means it was used in the running app on Windows 11 with real Twitch data. "Tested" means automated tests cover it, some of them against real Twitch (`THYSTTV_LIVE_SMOKE=1`).
+
+## On both
+
+| Feature | On the desktop | Checked |
+| --- | --- | --- |
+| Live streams signed out, quality picker, audio only, chat only | Native player (mpv) | Seen, tested |
+| Live rewind and Go live | Rewinds into what has been loaded (no separate buffer setting) | Seen, tested |
+| Watch a live stream from the start | Uses the stream's recording, if the channel publishes one | Seen, tested |
+| Recordings with resume, speed and chapters | Chapters stay hidden while the Spoiler Shield is on | Seen, tested |
+| Clips, and creating one | Creating needs a sign-in | Playing seen; creating only with a stand-in for Twitch |
+| Floating chat, its backgrounds, size and place | Drag and resize with the mouse | Seen, tested |
+| Chat replay for recordings and clips | | Seen, tested |
+| Badges, animated emotes, 7TV, BTTV, FFZ, earlier messages | Global and channel emotes | Seen, tested |
+| Sending chat, with `:emote` and `@name` suggestions | Needs a sign-in. Suggestions cover 7TV, BTTV and FFZ, not Twitch's own emotes | Only with a stand-in for Twitch |
+| Polls, predictions and raids | Shown above chat. Voting opens Twitch | Predictions seen; the rest tested with sample messages |
+| Follows on this device, saved items, history, search, links | | Seen, tested |
+| Spoiler Shield with channel, category and timed rules | | Seen, tested |
+| Downloads and live recording with chat | | Seen, tested |
+| Watch stats with channels, categories and streaks | | Seen, tested |
+| Mini player, channel switcher, sleep timer, fullscreen | | Seen |
+| Notices when followed channels go live | Only while the app is open | Tested; see [WINDOWS-QA.md](WINDOWS-QA.md) |
+| Position shared through a folder you sync | Needs a sign-in to the same account on both devices | Only tested with sample files |
+| Sign in with a code | | Up to Twitch's confirmation page |
+
+## Only on Android
+
+| Feature | Why |
+| --- | --- |
+| Resume position synced with Twitch, voting and predicting in the app, Channel Points | Twitch offers these only to its own apps' sign-in. Android can use one; the desktop app uses the public sign-in |
+| Evening out loud and quiet sound | The FFmpeg that comes with the player has no compressor |
+| Playlist proxy | Not ported |
+| Chat translation | Not ported |
+| Themes | Not ported: the desktop app has one dark look |
+| 7TV live updates, name paints and personal emotes | Not ported: emotes are loaded when a channel is opened |
+| Backup and restore, in-app updates | Not ported |
+| Cast, gestures, TV and tablet layouts | Specific to Android devices |
+
+## Only on the desktop
+
+Local video files with resume and imported chat, keyboard shortcuts, and Twitch's own player as an alternative while signed in.

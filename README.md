@@ -1,34 +1,67 @@
-# ThystTV Desktop 0.4.0 Preview
+# ThystTV Desktop 0.5.0 Preview
 
-Windows x64 desktop preview of ThystTV. It can play local videos and offline samples, and connect to Twitch for account, browsing, and native live chat. Windows embeds the Twitch player through WebView2 for live streams and VoDs, with a browser fallback. This is separate from the Android release.
+ThystTV for Windows x64. Watch Twitch streams, recordings and clips in a native player with chat floating on the video, without signing in. It is a separate app from [ThystTV for Android](https://github.com/tzii/ThystTV); see [ANDROID-PARITY.md](ANDROID-PARITY.md) for what has been ported and what hasn't.
 
 ## Start on Windows
 
-1. Extract the whole ZIP. Open `Start-ThystTV.cmd` from the extracted folder.
-2. Select **Previews** to test without an account, or **Open file** for a video on your PC. Java 21 is included in the portable package.
-3. For real Twitch data, configure a public client as described below, then sign in from the app. No app secret goes into ThystTV.
+1. Extract the whole ZIP and open `Start-ThystTV.cmd`. Java is included.
+2. Pick a stream from **Popular** or **Games**, search, or paste a Twitch link into the search box.
 
-## Use your Twitch account
+**Follow** saves a channel on this PC, so **Following** works without an account.
 
-Register an application in the [Twitch developer console](https://dev.twitch.tv/console/apps) with client type **Public**, and register this exact OAuth redirect:
+## What it does
+
+- **Live streams:** quality picker, rewind into what has been loaded, or from the start of the stream's recording if the channel publishes one, and **Go live** to return. Viewer count, title and category stay current. Raids can be followed automatically.
+- **Recordings and clips:** resume where you stopped, chapters, speed, and the recorded chat in time with the video.
+- **Floating chat:** drag and resize it on the video; Clear, Shade or Solid background. Badges, animated emotes, and 7TV, BTTV and FFZ. Polls and predictions show above it, and you vote on Twitch.
+- **Spoiler Shield:** hides titles, previews, chapters and video length, everywhere or per channel and category, with a time limit if you like.
+- **Downloads:** save a recording, part of one, or a clip, or record a live stream. Chat is saved next to it and plays back in the app.
+- **The rest:** audio-only and chat-only modes, mini player, channel switcher, sleep timer, saved items, history, watch stats, and notices when followed channels go live (off by default, only while the app is open).
+- **Local files:** **Open file** plays videos from your PC with the same player, resume and optional chat replay.
+
+## Keys
+
+| Key | Action |
+| --- | --- |
+| Space, K | Pause |
+| J, L | Back or forward 10 seconds |
+| Up, Down | Volume |
+| M | Mute |
+| F, F11 | Fullscreen |
+| I | Mini player |
+| Esc | Leave fullscreen |
+| Ctrl+F | Search |
+| Ctrl+O | Open a file |
+
+## Signing in
+
+Signing in adds your Twitch follows, sending chat messages and creating clips. Choose **Sign in** and confirm the code on twitch.tv. The app never sees your password. What it may do is limited to what you tick: reading chat and sending chat are separate choices. The sign-in is stored encrypted for your Windows user; **Sign out** removes it and tells Twitch to cancel it.
+
+Your own Client ID works too: register a **Public** application in the [Twitch developer console](https://dev.twitch.tv/console/apps) with the redirect `http://localhost:37417/callback`, or set `THYSTTV_TWITCH_CLIENT_ID`.
+
+Twitch's own player can be used while signed in, through the WebView2 runtime that Windows includes. A folder you sync yourself can carry the position in recordings between devices; see [SHARED-VOD-QA.md](SHARED-VOD-QA.md).
+
+## What leaves your PC
+
+There is no ThystTV server, tracking or telemetry. The app talks to Twitch and, for chat, to:
+
+- `7tv.io`, `betterttv.net` and `frankerfacez.com` for their emotes. They can see which channel's emotes are loaded.
+- `recent-messages.robotty.de` for messages from before you joined. It can see the channel name.
+
+Both can be turned off in **Settings**. Follows, history, watch stats, progress and settings stay on this PC, in `%LOCALAPPDATA%\ThystTV-Preview`.
+
+Signed-out playback uses the same undocumented Twitch interface as Twitch's website, so a change at Twitch can break it. Ads play as Twitch sends them.
+
+## Build
+
+Use JDK 21.
 
 ```text
-http://localhost:37417/callback
+gradlew.bat run                         start from source
+gradlew.bat test                        unit and render tests
+bash tools/package-windows.sh           portable ZIP with Java and the WebView2 helper (Git Bash, .NET SDK 10.0.405)
 ```
 
-Enter its **Client ID** (or set `THYSTTV_TWITCH_CLIENT_ID` before launch) (not a secret or password) into the app. Twitch opens in your browser for authentication and approval. The app asks for access to Following and, if enabled, read-only chat. Sending chat requires its own separate opt-in. Sign-in tokens stay in memory; quit the app to end the local session. You can also sign out from the app. Port 37417 needs to be free locally only during sign-in.
+Two groups of checks run only when asked: `THYSTTV_NATIVE_SMOKE=1` decodes the bundled sample, and `THYSTTV_LIVE_SMOKE=1` plays, rewinds and records real Twitch streams while signed out. They print no channel names or playlist addresses.
 
-You can browse Following, popular streams, games and search results. Open a channel to see its VoDs and clips. On Windows, choose **Watch in app** for supported live streams and VoDs. Chat can sit next to the live video. Choose **Open on Twitch** for a browser fallback. VoD progress is stored from the latest observed playback sample on the current Windows device, and is separate for each signed-in account; it is not synchronized to Twitch or Android. Twitch chat inside ThystTV is live, not a replay of a VoD. The reader shows message timestamps, badges, username colors, and static first-party Twitch emotes when available.
-
-## Local playback
-
-Local files use the same native player as the two bundled HLS test clips, with stream-only volume, speed, seek, fullscreen, and Spoiler Shield. Local videos resume on reopening. Press Ctrl+O to open a file; Space or K to pause, J/L to seek 10 seconds, F/F11 for fullscreen, and M for stream mute. Offline samples have a draggable floating chat simulation. For a local video, you can separately choose to show the live Twitch room you selected. It is not synced to the video. Local watch stats include 7-day, 30-day and all-time ranges, active days, streaks and a time-of-day heatmap. Time spent in the browser is not counted.
-
-## Build and verification
-
-Use JDK 21. On Windows run `gradlew.bat test windowsPortable`; on Linux run `./gradlew test windowsPortable`. Supply `-PwindowsJreDir=<Windows x64 JRE root>` to bundle Java. Build the Windows helper with `windows-host/build-win-x64.sh`, then pass its publish directory as `-PwindowsPlayerHostDir=<publish directory>`. The helper requires the Microsoft Edge WebView2 Runtime on the target PC. To build a standard Compose application image on Windows, run `gradlew.bat createDistributable`; use the portable build to bundle the Twitch helper automatically.
-
-Run `bash tools/make-fixture.sh` to regenerate the test video, and `python3 tools/verify-windows-zip.py <path>` for archive integrity and DLL architecture. The verifier is not a Windows GUI test. See [WINDOWS-QA.md](WINDOWS-QA.md) for the private-preview smoke test and [ANDROID-PARITY.md](ANDROID-PARITY.md) for what has and has not been ported.
-For repeatable cold-launch and catalog timings on Windows, see [PERFORMANCE-QA.md](PERFORMANCE-QA.md). These diagnostics are opt-in and stay local.
-
-Twitch references: [public-client OAuth](https://dev.twitch.tv/docs/authentication/getting-tokens-oauth/), [Helix](https://dev.twitch.tv/docs/api/reference/), and [EventSub chat](https://dev.twitch.tv/docs/eventsub/reference/chat/).
+`bash tools/make-fixture.sh` regenerates the sample video, and `python tools/verify-windows-zip.py <zip>` checks a ZIP. See [WINDOWS-QA.md](WINDOWS-QA.md) for the checks to do by hand, [PERFORMANCE-QA.md](PERFORMANCE-QA.md) for timings, and [THIRD-PARTY.md](THIRD-PARTY.md) for components and their licences.

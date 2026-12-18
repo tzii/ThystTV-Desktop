@@ -451,6 +451,35 @@ fun main() {
                 }
             }
 
+            LaunchedEffect(twitch) {
+                if (twitch?.play?.item?.kind != HelixKind.VIDEO) return@LaunchedEffect
+                try { twitch.chapters = TwitchGql().chapters(twitch.play.item.id) } catch (_: HelixException) {}
+            }
+
+            val tray = rememberTrayState()
+            var noticed by remember { mutableStateOf<HelixItem?>(null) }
+            if (settings.liveNotices && java.awt.SystemTray.isSupported()) {
+                Tray(AppIcon, tray, "ThystTV", onAction = {
+                    windowState.isMinimized = false
+                    frame?.toFront()
+                    noticed?.let { twitchAccount.play(it) }
+                    noticed = null
+                })
+                LaunchedEffect(Unit) {
+                    val notices = LiveNotices()
+                    while (true) {
+                        val live = try { twitchAccount.followedLive() } catch (e: CancellationException) { throw e } catch (_: Exception) { null }
+                        val fresh = live?.let { notices.fresh(it, twitchAccount.shelf.follows.mapTo(HashSet()) { channel -> channel.id }) }.orEmpty()
+                        if (fresh.isNotEmpty()) {
+                            noticed = fresh.singleOrNull()
+                            val (title, text) = LiveNotices.text(fresh) { twitchAccount.shield.view(it, settings.spoilerShield).title }
+                            tray.sendNotification(Notification(title, text))
+                        }
+                        delay(LiveNotices.EVERY_MS)
+                    }
+                }
+            }
+
             LaunchedEffect(player, hardware, settings.volume) {
                 if (hardware == null) return@LaunchedEffect
                 hardware.setPropertyString("volume", settings.volume.toString())
@@ -668,7 +697,7 @@ fun main() {
 
             Window(
                 onCloseRequest = { if (twitchAccount.downloads.recording) confirmClose = true else closeApp() }, state = windowState,
-                title = "ThystTV Desktop • Windows preview", alwaysOnTop = mini,
+                title = "ThystTV Desktop • Windows preview", icon = AppIcon, alwaysOnTop = mini,
                 // Bubble shortcuts after buttons, sliders and text fields have handled the key.
                 onKeyEvent = { handleKey(it) }
             ) {
@@ -939,6 +968,8 @@ fun main() {
                                             // Playback may have passed it since it was offered.
                                             if (offer?.usable(player?.currentPositionMillis?.value ?: 0, duration) == true) seekVideo(offer.position)
                                         },
+                                        chapters = if (shielded) emptyList() else media.chapters,
+                                        onChapter = ::seekVideo,
                                         channel = { ChannelControls(twitchAccount, media.play, settings) })
                                 } },
                                 onDvrRewind = if (activeDvr != null && current.replay == null && !rewinding && active)

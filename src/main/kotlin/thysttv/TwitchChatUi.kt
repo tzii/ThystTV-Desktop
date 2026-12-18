@@ -5,6 +5,8 @@ import androidx.compose.foundation.background
 import androidx.compose.foundation.text.InlineTextContent
 import androidx.compose.foundation.text.appendInlineContent
 import androidx.compose.foundation.clickable
+import androidx.compose.foundation.horizontalScroll
+import androidx.compose.foundation.rememberScrollState
 import androidx.compose.foundation.layout.*
 import androidx.compose.foundation.lazy.LazyColumn
 import androidx.compose.foundation.lazy.items
@@ -25,6 +27,11 @@ import androidx.compose.ui.graphics.FilterQuality
 import androidx.compose.ui.graphics.Shadow
 import androidx.compose.ui.graphics.lerp
 import androidx.compose.ui.graphics.luminance
+import androidx.compose.ui.input.key.Key
+import androidx.compose.ui.input.key.KeyEventType
+import androidx.compose.ui.input.key.key
+import androidx.compose.ui.input.key.onPreviewKeyEvent
+import androidx.compose.ui.input.key.type
 import androidx.compose.ui.input.pointer.PointerIcon
 import androidx.compose.ui.input.pointer.pointerHoverIcon
 import androidx.compose.ui.semantics.LiveRegionMode
@@ -35,8 +42,10 @@ import androidx.compose.ui.semantics.semantics
 import androidx.compose.ui.text.Placeholder
 import androidx.compose.ui.text.PlaceholderVerticalAlign
 import androidx.compose.ui.text.SpanStyle
+import androidx.compose.ui.text.TextRange
 import androidx.compose.ui.text.buildAnnotatedString
 import androidx.compose.ui.text.font.FontWeight
+import androidx.compose.ui.text.input.TextFieldValue
 import androidx.compose.ui.text.style.TextOverflow
 import androidx.compose.ui.text.withStyle
 import androidx.compose.ui.unit.IntSize
@@ -161,13 +170,29 @@ internal fun TwitchChatContent(
     }
 }
 
+/** What the word being typed could become: ":name" finds emotes and "@name" finds people in the chat. */
+internal fun chatCompletions(draft: String, emotes: Collection<String>, lines: List<TwitchChatLine>): List<String> {
+    val word = draft.substringAfterLast(' ')
+    val typed = word.drop(1)
+    return when {
+        word.startsWith(":") && typed.length >= 2 -> emotes.asSequence().filter { it.contains(typed, true) }
+            .sortedWith(compareBy({ !it.startsWith(typed, true) }, { it.length }, { it })).take(8).toList()
+        word.startsWith("@") && typed.isNotEmpty() -> lines.asReversed().asSequence().map { it.author }
+            .filter { it.isNotEmpty() && it.startsWith(typed, true) && !it.equals(typed, true) }.distinct().take(8).map { "@$it" }.toList()
+        else -> emptyList()
+    }
+}
+
 @Composable
 internal fun TwitchChatComposer(
     login: String,
     connected: Boolean,
+    emotes: Collection<String> = emptyList(),
+    lines: List<TwitchChatLine> = emptyList(),
     post: suspend (String) -> ChatSendResult,
 ) {
-    var draft by remember { mutableStateOf("") }
+    var field by remember { mutableStateOf(TextFieldValue("")) }
+    val draft = field.text
     var sending by remember { mutableStateOf(false) }
     var result by remember { mutableStateOf<String?>(null) }
     var unconfirmed by remember { mutableStateOf<String?>(null) }
@@ -175,27 +200,39 @@ internal fun TwitchChatComposer(
     val message = draft.trim()
     val error = chatMessageError(message)
     val canSend = connected && !sending && error == null && message != unconfirmed
+    val completions = remember(field.selection, draft, emotes, lines) { if (field.selection.end == draft.length) chatCompletions(draft, emotes, lines) else emptyList() }
+    fun complete(choice: String) {
+        val text = draft.dropLast(draft.substringAfterLast(' ').length) + choice + " "
+        if (text.length <= CHAT_DRAFT_LIMIT) field = TextFieldValue(text, TextRange(text.length))
+    }
     Column(Modifier.fillMaxWidth().padding(top = 8.dp), verticalArrangement = Arrangement.spacedBy(4.dp)) {
         Box(Modifier.fillMaxWidth().height(1.dp).background(Color(0xFF303244)))
         Text("Posting as @$login. Shared Chat can include other rooms.",
             color = chatQuiet, fontSize = 11.sp, lineHeight = 14.sp)
+        if (completions.isNotEmpty()) Row(Modifier.fillMaxWidth().horizontalScroll(rememberScrollState()), horizontalArrangement = Arrangement.spacedBy(4.dp)) {
+            for (choice in completions) ChatAction(choice) { complete(choice) }
+        }
         Row(Modifier.fillMaxWidth(), verticalAlignment = Alignment.CenterVertically,
             horizontalArrangement = Arrangement.spacedBy(8.dp)) {
             OutlinedTextField(
-                value = draft,
-                onValueChange = { value ->
+                value = field,
+                onValueChange = { next ->
+                    val value = next.text
                     // Keep the text a single line and reject oversize clipboard input
                     // without silently cutting it into a different outgoing message.
                     if (value.length <= CHAT_DRAFT_LIMIT && value.none { it.isISOControl() ||
                             it == '\u2028' || it == '\u2029' }) {
-                        draft = value
-                        result = null
+                        if (value != draft) result = null
+                        field = next
                     } else {
                         result = if (value.length > CHAT_DRAFT_LIMIT) "Keep chat messages to 500 characters."
                             else "Chat messages must fit on one line."
                     }
                 },
-                modifier = Modifier.weight(1f).keepTyping(),
+                modifier = Modifier.weight(1f).onPreviewKeyEvent { event ->
+                    // Tab takes the first suggestion instead of leaving the field.
+                    (event.key == Key.Tab && completions.isNotEmpty()).also { if (it && event.type == KeyEventType.KeyDown) complete(completions.first()) }
+                }.keepTyping(),
                 singleLine = true,
                 readOnly = sending,
                 placeholder = { Text("Message", color = chatQuiet, fontSize = 13.sp) },
@@ -219,7 +256,7 @@ internal fun TwitchChatComposer(
                     scope.launch {
                         try {
                             when (val sent = post(captured)) {
-                                ChatSendResult.Sent -> { draft = ""; result = "Sent." }
+                                ChatSendResult.Sent -> { field = TextFieldValue(""); result = "Sent." }
                                 is ChatSendResult.Rejected -> result = sent.text
                                 is ChatSendResult.AwaitingConfirmation -> { unconfirmed = captured; result = sent.text }
                             }

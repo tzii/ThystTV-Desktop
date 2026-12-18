@@ -1,13 +1,14 @@
-# ThystTV Desktop Windows x64 smoke test
+# Checks by hand on Windows
 
-Test the exact delivered 0.4.0 ZIP. Record its SHA-256, Windows version, GPU, display scale, and whether the WebView2 runtime is installed. Never include a password, token, OAuth callback URL or private chat in a report.
+Use the exact ZIP that will be shared. Note its SHA-256, the Windows version, GPU and display scale. Never put a password, token, sign-in address or private chat in a report.
 
-- Extract the whole ZIP and launch `Start-ThystTV.cmd`. Verify it starts twice, can return to Following from the player, and leaves no Java or player helper process after closing.
-- **No account:** open Previews and a local MP4, verify local seek, fullscreen, mute at 29% and restore, and that reopening resumes.
-- **Test account:** use a registered public Twitch Client ID. Verify browser authorization returns to ThystTV, public browser fallback works, and real Following, Popular, Games, Search, VoDs and Clips load.
-- **Embedded live:** choose Watch in app on a public live channel. Confirm the player actually loads within the app, opens in a separate ThystTV player window when needed, and does not open the normal browser unless you choose the fallback. Dock chat beside the video. Resize the window at 100% and 150% scaling; no app controls should block the video.
-- **Embedded VoD resume:** watch at least 30 seconds; change views and reopen the same VoD. Confirm the local position returns, Start over clears it, and signing into a separate test account does not show the other account's position. Confirm the local progress does not change the viewing position on Twitch's site.
-- **Chat:** confirm reading works with Read chat only. With sending explicitly enabled, submit one agreed test message in a test room, then verify the app does not silently retry or duplicate it. Do not send test messages in unrelated channels.
-- **Failure cases:** cancel browser consent, close the player quickly during load, lose network, and use an unavailable channel/VoD. Confirm failure is recoverable, the same native window closes once, and there is a clear browser fallback.
+1. **Start:** extract the whole ZIP and open `Start-ThystTV.cmd`, twice. After closing the app, no `javaw`, `java` or `ThystTV.PlayerHost` process of it is left.
+2. **Signed out:** Popular, Games and search load. A live stream plays with chat, rewinds and returns to live. A recording plays with its chat, jumps between chapters, and resumes after reopening. A clip plays.
+3. **Window:** resize, maximize, fullscreen, mini player and back, at 100% and 150% scale, and on two monitors with different scales if possible. No control ends up outside the window.
+4. **Local file:** open an MP4, seek, set the volume to 29%, mute and unmute, close and reopen. It resumes.
+5. **Downloads:** save part of a recording and record a live stream, then play both with their chat. Close the app while recording and choose to stop: the recording is complete at the next start.
+6. **Notices:** turn on go-live notices in Settings, follow a channel that is offline, and wait until it goes live. A Windows notification appears within two minutes, and clicking it opens the stream. Windows names the sender "OpenJDK Platform binary".
+7. **Signed in, with a test account:** confirm the code on twitch.tv. Follows load. In a room where you may test, send one message and check that it appears once. Create a clip. Close and start the app: still signed in. Sign out: follows on Twitch are gone from the app.
+8. **Trouble:** cancel a sign-in, close the player while it loads, disconnect the network during playback, and open a channel that is offline. Each leaves a clear message and a way back.
 
-Linux native playback / mocked service tests and ZIP verification are separate from physical Windows/WebView2 and live authenticated Twitch verification.
+## Results

@@ -58,7 +58,7 @@ compose.desktop {
             targetFormats(TargetFormat.Msi)
             packageName = "ThystTV Desktop"
             packageVersion = "0.5.0"
-            modules("java.desktop", "java.logging", "java.management", "java.net.http", "jdk.httpserver", "jdk.unsupported")
+            modules("java.desktop", "java.logging", "java.management", "java.net.http", "jdk.crypto.ec", "jdk.httpserver", "jdk.management", "jdk.unsupported")
         }
     }
 }

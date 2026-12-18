@@ -3,6 +3,8 @@ package thysttv
 import kotlinx.coroutines.CompletableDeferred
 import kotlinx.coroutines.CoroutineScope
 import kotlinx.coroutines.Dispatchers
+import kotlinx.coroutines.async
+import kotlinx.coroutines.awaitAll
 import kotlinx.coroutines.delay
 import kotlinx.coroutines.flow.first
 import kotlinx.coroutines.launch
@@ -186,6 +188,10 @@ class TwitchLiveDataTest {
         val clips = streams.take(6).flatMap { gql.clips(it.broadcasterId) }
         assertTrue(clips.isNotEmpty())
         assertEquals(clips.first().id, gql.clip(clips.first().id)?.id)
+        // Most videos keep to one category, so look at several at once.
+        val chapters = videos.groupBy { it.broadcasterId }.values.flatMap { it.take(5) }.map { async { gql.chapters(it.id) } }.awaitAll()
+        println("[smoke] ${chapters.count { it.isNotEmpty() }} of ${chapters.size} videos have chapters")
+        assertTrue(chapters.any { it.size > 1 })
         println("[smoke] ${streams.size} streams, ${games.size} games, ${videos.size} videos, ${clips.size} clips, ${clips.count { it.sourceVodId.isNotEmpty() }} with a source video")
     }
 
@@ -205,7 +211,7 @@ class TwitchLiveDataTest {
         println("[smoke] chat joined with ${state.lines.size} messages, ${state.lines.count { it.badges.isNotEmpty() }} with badges")
         val urls = listOf("7tv", "betterttv", "frankerfacez").mapNotNull { host -> assets.emotes.values.firstOrNull { host in it } } +
             assets.badges.values.first() + "https://static-cdn.jtvnw.net/emoticons/v2/25/default/dark/2.0"
-        for (url in urls) assertNotNull(ChatImages.load(url), "Decodes $url")
+        for (url in urls) assertNotNull(ChatImages.decode(assertNotNull(webBytes(java.net.URI(url), 1_000_000), "Loads $url")), "Decodes $url")
         val sample = assets.emotes.values.filter { "7tv" in it }.take(40)
         val loaded = sample.mapNotNull { ChatImages.load(it) }
         val animated = loaded.count { it.animated }

@@ -180,6 +180,44 @@ class NativeChatTest {
         } finally { live.close(); fresh.close() }
     }
 
+    @Test fun emotesAndNamesAreSuggestedForTheWordBeingTyped() {
+        val emotes = listOf("catJAM", "peepoCat", "Catge", "OMEGALUL")
+        val said = listOf("Anna", "anton", "Ben", "Anna").mapIndexed { i, name -> TwitchChatLine("$i", "$i", name, "hi", null, null, null) }
+        assertEquals(listOf("Catge", "catJAM", "peepoCat"), chatCompletions("nice :cat", emotes, said))
+        assertEquals(emptyList(), chatCompletions("nice :c", emotes, said), "One letter matches too much")
+        assertEquals(listOf("@Anna", "@anton"), chatCompletions("hello @an", emotes, said), "The latest to write comes first")
+        assertEquals(emptyList(), chatCompletions("@Anna", emotes, said).filter { it == "@Anna" }, "Already complete")
+        assertEquals(emptyList(), chatCompletions("cat", emotes, said))
+        assertEquals(emptyList(), chatCompletions("@anna ", emotes, said))
+    }
+
+    @OptIn(androidx.compose.ui.InternalComposeUiApi::class)
+    @Test fun tabTakesTheFirstSuggestion() {
+        fun ImageComposeScene.press(key: Key) = sendKeyEvent(KeyEvent(key, KeyEventType.KeyDown))
+        // Text fields take characters from the AWT event inside.
+        fun ImageComposeScene.write(text: String) = text.forEach { sendKeyEvent(KeyEvent(Key.Unknown, KeyEventType.Unknown, it.code, nativeEvent =
+            java.awt.event.KeyEvent(javax.swing.JPanel(), java.awt.event.KeyEvent.KEY_TYPED, 0, 0, java.awt.event.KeyEvent.VK_UNDEFINED, it))) }
+        fun ImageComposeScene.click(x: Float, y: Float) = listOf(PointerEventType.Press, PointerEventType.Release).forEach {
+            sendPointerEvent(it, Offset(x, y), button = androidx.compose.ui.input.pointer.PointerButton.Primary) }
+        val sent = mutableListOf<String>()
+        val scene = ImageComposeScene(400, 240)
+        try {
+            scene.setContent { TwitchChatComposer("viewer", true, listOf("catJAM")) { sent += it; ChatSendResult.Sent } }
+            scene.render(0).close()
+            scene.click(80f, 65f)
+            scene.render(16_000_000).close()
+            scene.write("so :ca")
+            scene.render(32_000_000).close()
+            assertTrue(scene.press(Key.Tab))
+            scene.render(48_000_000).close()
+            scene.write("wow")
+            scene.render(64_000_000).close()
+            scene.click(365f, 65f)
+            scene.render(80_000_000).close()
+            assertEquals(listOf("so catJAM wow"), sent)
+        } finally { scene.close() }
+    }
+
     @OptIn(androidx.compose.ui.InternalComposeUiApi::class)
     @Test fun writingAMessageDoesNotTriggerPlaybackShortcuts() {
         fun ImageComposeScene.press(key: Key, ctrl: Boolean = false) = sendKeyEvent(KeyEvent(key, KeyEventType.KeyDown, isCtrlPressed = ctrl))

@@ -89,6 +89,16 @@ class TwitchGqlTest {
         assertEquals(VodCommentPage(emptyList(), null), gql("""{"data":{"video":{"comments":null}}}""").comments("42", 0))
     }
 
+    @Test fun chaptersAreNamedAndOrderedAndASingleOneIsLeftOut() = runBlocking {
+        fun moments(vararg nodes: String) = """{"data":{"video":{"moments":{"edges":[${nodes.joinToString(",") { """{"node":$it}""" }}]}}}}"""
+        val chess = """{"positionMilliseconds":60000,"description":"x","details":{"game":{"displayName":"Chess"}}}"""
+        val talk = """{"positionMilliseconds":0,"description":"Just Chatting","details":{}}"""
+        assertEquals(listOf(TwitchChapter("Just Chatting", 0), TwitchChapter("Chess", 60_000)),
+            gql(moments(chess, talk, """{"positionMilliseconds":null,"description":"y"}""")).chapters("99"))
+        assertEquals(emptyList(), gql(moments(talk)).chapters("99"))
+        assertEquals(emptyList(), gql("""{"data":{"video":null}}""").chapters("99"))
+    }
+
     @Test fun recordingMustBelongToTheSameBroadcast() = runBlocking {
         val reply = """{"data":{"user":{"stream":{"id":"7","archiveVideo":{"id":"99","lengthSeconds":600}}}}}"""
         assertEquals(TwitchRecording("99", 600_000), gql(reply).recording("sample", "7"))

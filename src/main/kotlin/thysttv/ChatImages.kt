@@ -136,7 +136,9 @@ internal object ChatImages {
     private val slots = Semaphore(6)
     private val scope = CoroutineScope(SupervisorJob() + Dispatchers.IO)
     private val loading = HashMap<String, Deferred<ChatImage?>>()
-    private val cache = LinkedHashMap<String, ChatImage?>(256, .75f, true)
+    private val cache = LinkedHashMap<String, ChatImage>(256, .75f, true)
+    private val failed = HashMap<String, Long>()
+    private const val RETRY_NANOS = 60_000_000_000L
     private var cached = 0L
 
     fun cached(url: String): ChatImage? = synchronized(cache) { cache[url] }
@@ -145,6 +147,7 @@ internal object ChatImages {
         if (!isChatImage(url)) return null
         val job = synchronized(cache) {
             if (cache.containsKey(url)) return cache[url]
+            failed[url]?.let { if (System.nanoTime() - it < RETRY_NANOS) return null }
             loading.getOrPut(url) { scope.async { fetch(url) } }
         }
         return job.await()
@@ -158,12 +161,18 @@ internal object ChatImages {
         }
         synchronized(cache) {
             loading.remove(url)
-            // Remember a failure too, so one missing image isn't requested for every message.
+            if (image == null) {
+                // Remember a failure for a while, so one missing image isn't requested for every message.
+                if (failed.size > 2_000) failed.clear()
+                failed[url] = System.nanoTime()
+                return null
+            }
+            failed.remove(url)
             cache[url] = image
-            cached += image?.bytes ?: 0
+            cached += image.bytes
             val oldest = cache.entries.iterator()
             while ((cached > ALL_IMAGES || cache.size > 2_000) && oldest.hasNext()) {
-                cached -= oldest.next().value?.bytes ?: 0
+                cached -= oldest.next().value.bytes
                 oldest.remove()
             }
         }

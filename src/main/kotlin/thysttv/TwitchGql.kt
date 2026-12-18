@@ -76,6 +76,7 @@ internal class PlaybackToken(val signature: String, val value: String) {
 }
 
 internal data class TwitchRecording(val videoId: String, val lengthMillis: Long)
+internal data class TwitchChapter(val title: String, val positionMillis: Long)
 internal data class VodCommentPage(val lines: List<TwitchChatLine>, val next: String?)
 
 /**
@@ -111,6 +112,15 @@ internal class TwitchGql(private val post: suspend (String) -> HelixReply = ::gq
             "id" to id(channelId), "n" to JsonPrimitive(PAGE)).obj("user") ?: return emptyList()
         return nodes(user.obj("videos")).mapNotNull { video(it, user) }
     }
+
+    /** Where a video changes category. A video with a single category has no chapters worth listing. */
+    suspend fun chapters(videoId: String): List<TwitchChapter> = nodes(query(
+        "query(\$id:ID!){video(id:\$id){moments(first:100,sort:ASC,types:[GAME_CHANGE],momentRequestType:VIDEO_CHAPTER_MARKERS)" +
+            "{edges{node{positionMilliseconds description details{...on GameChangeMomentDetails{game{displayName}}}}}}}}",
+        "id" to id(videoId)).obj("video")?.obj("moments")).mapNotNull { moment ->
+            val title = moment.obj("details")?.obj("game")?.label("displayName")?.ifBlank { null } ?: moment.label("description")
+            moment.whole("positionMilliseconds")?.takeIf { title.isNotBlank() }?.let { TwitchChapter(title, it) }
+        }.sortedBy { it.positionMillis }.takeIf { it.size > 1 }.orEmpty()
 
     suspend fun clips(channelId: String): List<HelixItem> {
         val user = query("query(\$id:ID!,\$n:Int){user(id:\$id){id login displayName clips(first:\$n,criteria:{period:ALL_TIME}){" +

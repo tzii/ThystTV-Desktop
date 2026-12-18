@@ -51,6 +51,8 @@ data class DesktopSettings(
     val voteCards: Boolean = true,
     /** Move to the raided channel together with the other viewers. */
     val followRaids: Boolean = true,
+    /** Notify when a followed channel goes live, while the app is open. */
+    val liveNotices: Boolean = false,
     /** Where videos are saved. Blank means the ThystTV folder next to the user's other videos. */
     val downloadFolder: String = "",
 ) {
@@ -102,6 +104,7 @@ class DesktopSettingsStore(private val path: Path = defaultPath()) {
                 recentMessages = fields["recentMessages"]?.toBooleanStrictOrNull() ?: defaults.recentMessages,
                 voteCards = fields["voteCards"]?.toBooleanStrictOrNull() ?: defaults.voteCards,
                 followRaids = fields["followRaids"]?.toBooleanStrictOrNull() ?: defaults.followRaids,
+                liveNotices = fields["liveNotices"]?.toBooleanStrictOrNull() ?: defaults.liveNotices,
                 downloadFolder = fields["downloadFolder"] ?: defaults.downloadFolder,
             ).normalized()
         } catch (_: IOException) {
@@ -128,6 +131,7 @@ class DesktopSettingsStore(private val path: Path = defaultPath()) {
             "recentMessages=" + prefs.recentMessages,
             "voteCards=" + prefs.voteCards,
             "followRaids=" + prefs.followRaids,
+            "liveNotices=" + prefs.liveNotices,
             "downloadFolder=" + prefs.downloadFolder,
         ).joinToString("\n")
         return try {
@@ -196,6 +200,7 @@ fun DesktopSettingsDialog(
                         stateDescription = if (draft.muted) "Muted" else draft.volume.toString() + "%"
                     },
                 )
+                SettingSwitch("Notify when followed channels go live", draft.liveNotices) { draft = draft.copy(liveNotices = it) }
                 Text(text = "Floating chat")
                 SettingChoices(ChatMode.entries, draft.chatMode) { draft = draft.copy(chatMode = it) }
                 Text(text = "Chat text size", fontSize = draft.chatFontSize.spSize.sp)
