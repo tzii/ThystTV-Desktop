@@ -1,0 +1,8 @@
+blank_issues_enabled: false
+contact_links:
+  - name: Security issue
+    url: https://github.com/tzii/ThystTV-Desktop/security
+    about: Report vulnerabilities privately.
+  - name: ThystTV for Android
+    url: https://github.com/tzii/ThystTV/issues
+    about: Report problems with the Android app there.

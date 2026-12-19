@@ -1,0 +1,52 @@
+name: Release
+
+# Push a tag such as v0.5.0 to build that version and prepare a draft release.
+on:
+  push:
+    tags: ["v*"]
+
+permissions:
+  contents: read
+
+jobs:
+  release:
+    runs-on: windows-latest
+    timeout-minutes: 40
+    permissions:
+      contents: write
+    defaults:
+      run:
+        shell: bash
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          persist-credentials: false
+      - name: Check that the tag matches the version in build.gradle.kts
+        env:
+          TAG: ${{ github.ref_name }}
+        run: |
+          version="$(sed -n 's/^version = "\(.*\)"$/\1/p' build.gradle.kts)"
+          test "$TAG" = "v$version" || { echo "The tag is $TAG, but the version is $version"; exit 1; }
+      - uses: actions/setup-java@d1374f8ac74474200d16ef8ecee22c7ae7a51880 # v6.3.0
+        with:
+          distribution: microsoft
+          java-version: "21"
+      - uses: actions/setup-dotnet@0f4a354dd5547a28c70b7853dbd95d5b67886e73 # v6.1.0
+        with:
+          global-json-file: windows-host/global.json
+      # No build cache here: a release is built from the tagged source alone.
+      - name: Test
+        run: |
+          ./gradlew test --console=plain
+          node windows-host/tests/resume-page.test.cjs
+          (cd windows-host && dotnet run --project tests/HostTests.csproj)
+      - name: Build the ZIP
+        run: bash tools/package-windows.sh
+      - name: Prepare a draft release
+        env:
+          GH_TOKEN: ${{ github.token }}
+          TAG: ${{ github.ref_name }}
+        run: |
+          cd build/distributions
+          sha256sum *.zip > SHA256SUMS.txt
+          gh release create "$TAG" *.zip SHA256SUMS.txt --repo "$GITHUB_REPOSITORY" --verify-tag --draft --title "ThystTV Desktop ${TAG#v}" --generate-notes

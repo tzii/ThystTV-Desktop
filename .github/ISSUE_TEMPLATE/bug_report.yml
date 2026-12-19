@@ -1,0 +1,59 @@
+name: Bug report
+description: Report a reproducible bug in ThystTV Desktop
+title: "[bug] "
+labels: ["bug"]
+body:
+  - type: input
+    id: version
+    attributes:
+      label: ThystTV Desktop version
+      placeholder: "e.g. 0.5.0"
+    validations:
+      required: true
+  - type: input
+    id: windows
+    attributes:
+      label: Windows version
+      placeholder: "e.g. Windows 11 25H2"
+    validations:
+      required: true
+  - type: input
+    id: hardware
+    attributes:
+      label: Graphics card and display scale
+      placeholder: "e.g. Intel Iris Xe, 150%"
+  - type: dropdown
+    id: category
+    attributes:
+      label: Area
+      options:
+        - playback
+        - chat
+        - downloads and recording
+        - signing in
+        - library, search, stats
+        - window, mini player, fullscreen
+        - starting or crashing
+        - other
+    validations:
+      required: true
+  - type: textarea
+    id: steps
+    attributes:
+      label: Steps to reproduce
+      placeholder: |
+        1. Open ...
+        2. Click ...
+    validations:
+      required: true
+  - type: textarea
+    id: result
+    attributes:
+      label: What happens, and what did you expect?
+    validations:
+      required: true
+  - type: textarea
+    id: media
+    attributes:
+      label: Screenshot or recording
+      description: Leave out private chat, sign-in codes and account details.

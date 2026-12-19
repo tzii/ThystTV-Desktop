@@ -57,7 +57,7 @@ compose.desktop {
         nativeDistributions {
             targetFormats(TargetFormat.Msi)
             packageName = "ThystTV Desktop"
-            packageVersion = "0.5.0"
+            packageVersion = project.version.toString()
             modules("java.desktop", "java.logging", "java.management", "java.net.http", "jdk.crypto.ec", "jdk.httpserver", "jdk.management", "jdk.unsupported")
         }
     }
@@ -65,7 +65,7 @@ compose.desktop {
 
 tasks.register<Zip>("windowsPortable") {
     dependsOn(tasks.jar)
-    archiveFileName.set("ThystTV-Desktop-0.5.0-Windows-x64-preview.zip")
+    archiveFileName.set("ThystTV-Desktop-$version-Windows-x64-preview.zip")
     into("ThystTV Desktop") {
         from(tasks.jar) { into("app") }
         val artifacts = windows.incoming.artifacts.resolvedArtifacts
@@ -83,7 +83,7 @@ tasks.register<Zip>("windowsPortable") {
             from(dir) { into("player-host"); exclude("**/*.pdb") }
         }
         from("packaging/Start-ThystTV.cmd", "packaging/Measure-ThystTV.ps1")
-        from("README.md", "THIRD-PARTY.md", "ANDROID-PARITY.md", "WINDOWS-QA.md", "PERFORMANCE-QA.md")
+        from("LICENSE", "README.md", "THIRD-PARTY.md", "ANDROID-PARITY.md", "WINDOWS-QA.md", "PERFORMANCE-QA.md")
         providers.gradleProperty("windowsJreDir").orNull?.let { dir ->
             require(file("$dir/bin/java.exe").isFile) { "windowsJreDir must point to a Windows JRE root" }
             from(dir) { into("runtime") }
