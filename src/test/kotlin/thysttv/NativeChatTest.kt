@@ -149,10 +149,11 @@ class NativeChatTest {
             "https://7tv.io/v3/emote-sets/SET1" to """{"emotes":[{"name":"Shared","data":{"host":{"url":"//cdn.7tv.app/emote/x","files":[{"name":"1x.avif"},{"name":"2x.webp"}]}}},
                 {"name":"Elsewhere","data":{"host":{"url":"//evil.example/emote/x","files":[]}}}]}""",
         )
-        val assets = loadChatAssets("5", true, { url -> replies[url]?.let(Json::parseToJsonElement) ?: error("offline") }, { mapOf("vip/1" to "https://static-cdn.jtvnw.net/badges/v1/x/2") })
+        val assets = loadChatAssets("5", EmoteService.entries.toSet(), { url -> replies[url]?.let(Json::parseToJsonElement) ?: error("offline") }, { mapOf("vip/1" to "https://static-cdn.jtvnw.net/badges/v1/x/2") })
         assertEquals(mapOf("ZreknarF" to "https://cdn.frankerfacez.com/emote/1/1", "Shared" to "https://cdn.7tv.app/emote/x/2x.webp"), assets.emotes.mapValues { it.value.url })
         assertEquals(1, assets.badges.size)
-        assertTrue(loadChatAssets("5", false, { error("not requested") }, { emptyMap() }).emotes.isEmpty())
+        assertTrue(loadChatAssets("5", emptySet(), { error("not requested") }, { emptyMap() }).emotes.isEmpty())
+        assertEquals(setOf("Shared"), loadChatAssets("5", setOf(EmoteService.BetterTtv), { url -> assertTrue("betterttv" in url); replies[url]?.let(Json::parseToJsonElement) }, { emptyMap() }).emotes.keys)
         val text = "Shared Kappa Shared, Shared"
         val spans = withThirdPartyEmotes(text, listOf(ChatEmoteSpan(7, 12, "25")), assets.emotes)
         assertEquals(listOf(0 to 6, 7 to 12, 21 to 27), spans.map { it.start to it.end })

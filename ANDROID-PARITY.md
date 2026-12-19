@@ -16,6 +16,10 @@ Compared with ThystTV for Android 1.8.0. "Seen" means it was used in the running
 | Badges, animated emotes, 7TV, BTTV, FFZ, earlier messages | Global and channel emotes, and overlay emotes on top of the one before | Seen, tested |
 | 7TV name paints, badges and personal emotes | | Seen, tested |
 | 7TV emotes added or removed during a stream | | Tested with sample messages; the connection itself with 7TV |
+| Replies, mentions, first messages, rewards and announcements marked in chat | Replying needs a sign-in | Labels seen; the rest tested |
+| Who wrote a message, with the earlier messages, and the list of people in chat | Twitch shows follow dates only to its own apps' sign-in | Seen, tested |
+| Chat rules of the channel, and messages moderators removed | Removed messages are off by default and shown crossed out | Tested with sample messages |
+| 7TV, BTTV and FFZ switched on and off separately | | Tested |
 | Sending chat, with `:emote` and `@name` suggestions | Needs a sign-in | Sending seen, tested |
 | Emote picker with recent, channel, Twitch and other emotes | Subscriber emotes need a sign-in made with this version or later | Seen with emotes for everyone, tested; subscriber emotes only tested with sample answers |
 | Polls, predictions and raids | Shown above chat. Voting opens Twitch | Predictions seen; the rest tested with sample messages |
@@ -26,7 +30,7 @@ Compared with ThystTV for Android 1.8.0. "Seen" means it was used in the running
 | Mini player, channel switcher, sleep timer, fullscreen | | Seen |
 | Notices when followed channels go live | Only while the app is open | Tested; see [WINDOWS-QA.md](WINDOWS-QA.md) |
 | Position shared through a folder you sync | Needs a sign-in to the same account on both devices | Only tested with sample files |
-| Sign in with a code | | Seen, tested; signing out only tested |
+| Sign in with a code, or in the browser by copying an address | Twitch ends a sign-in by code after about four hours | Code seen, tested; the address way only tested with sample answers; signing out only tested |
 | Playlist proxy: an address of your own, or an HTTP proxy | For looking up live streams. Saved encrypted and not part of a backup | Seen, tested with a proxy on the same PC |
 | Themes: like Windows, dark, black, light | The player stays dark in the light theme | Seen, tested |
 | Backup and restore | One file with follows, history, progress and settings. It can't be exchanged with Android's | Seen, tested |

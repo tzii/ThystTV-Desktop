@@ -98,7 +98,8 @@ internal class LiveTimeline(private val clock: () -> Long = { System.nanoTime() 
         else {
             val expected = sought >= 0 && abs(position - sought) < SEEK_SLACK
             if (!expected && (position < last - JITTER || position > last + (now - lastAt) * 2 + SEEK_SLACK)) sectionStart = position
-            if (expected || now - soughtAt > 10_000) sought = -1
+            // Being near the target doesn't mean the seek is done: the position being left can be near it too.
+            if (now - soughtAt > 10_000) sought = -1
         }
         last = position
         lastAt = now
@@ -286,8 +287,8 @@ internal fun NativeTwitchChat(
     var attempt by remember(play) { mutableIntStateOf(0) }
     var state by remember(play, attempt) { mutableStateOf(TwitchChatState(if (play.live) "Connecting…" else "Loading chat…")) }
     if (play.live) {
-        LaunchedEffect(item.login, attempt) {
-            anonymousChat(item.login, history = { if (settings.recentMessages) recentMessages(it) else emptyList() }).collect { state = it }
+        LaunchedEffect(item.login, attempt, settings.removedMessages) {
+            anonymousChat(item.login, keepRemoved = settings.removedMessages, history = { if (settings.recentMessages) recentMessages(it) else emptyList() }).collect { state = it }
         }
     } else {
         val video = if (play.clip) item.sourceVodId else item.id
@@ -303,6 +304,7 @@ internal fun NativeTwitchChat(
             }
         }
     }
+    val composing = remember(play) { ChatComposing() }
     val writer = session?.takeIf { play.live && CHAT_WRITE_SCOPE in it.scopes && item.broadcasterId.isNotBlank() }
     Column(modifier.fillMaxSize()) {
         if (now != null) ChannelCards(now, settings.voteCards, onRaid, modifier = Modifier.padding(horizontal = 4.dp), onVote = {
@@ -313,9 +315,9 @@ internal fun NativeTwitchChat(
             // Recorded timestamps would show how far the video goes.
             settings.copy(timestamps = settings.timestamps && (play.live || !settings.spoilerShield)), compact = true,
             composer = writer?.let { account -> {
-                OwnChatComposer(account, item.broadcasterId, state, assets, people, settings)
+                OwnChatComposer(account, item.broadcasterId, state, assets, people, settings, composing)
             } },
-            assets = assets, people = people,
+            assets = assets, people = people, me = session?.login, composing = composing.takeIf { writer != null },
         )
     }
 }

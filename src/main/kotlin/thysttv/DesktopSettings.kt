@@ -46,10 +46,12 @@ data class DesktopSettings(
     /** Preferred Twitch quality, such as "720p60". Blank means the best available. */
     val quality: String = "",
     val animatedEmotes: Boolean = true,
-    val thirdPartyEmotes: Boolean = true,
+    val emoteServices: Set<EmoteService> = EmoteService.entries.toSet(),
     /** Show what 7TV users wear: name colors, a badge and their own emotes. Asks 7TV about the people in chat. */
     val sevenTvStyles: Boolean = true,
     val recentMessages: Boolean = true,
+    /** Keep what moderators take away, crossed out, and say who was timed out or banned. */
+    val removedMessages: Boolean = false,
     val voteCards: Boolean = true,
     /** Move to the raided channel together with the other viewers. */
     val followRaids: Boolean = true,
@@ -106,9 +108,12 @@ class DesktopSettingsStore(private val path: Path = defaultPath()) {
                 spoilerShield = fields["spoilerShield"]?.toBooleanStrictOrNull() ?: defaults.spoilerShield,
                 quality = fields["quality"] ?: defaults.quality,
                 animatedEmotes = fields["animatedEmotes"]?.toBooleanStrictOrNull() ?: defaults.animatedEmotes,
-                thirdPartyEmotes = fields["thirdPartyEmotes"]?.toBooleanStrictOrNull() ?: defaults.thirdPartyEmotes,
+                emoteServices = fields["emoteServices"]?.split(',')?.let { names -> EmoteService.entries.filter { it.name in names }.toSet() }
+                    // Earlier versions had one switch for all of them.
+                    ?: if (fields["thirdPartyEmotes"] == "false") emptySet() else defaults.emoteServices,
                 sevenTvStyles = fields["sevenTvStyles"]?.toBooleanStrictOrNull() ?: defaults.sevenTvStyles,
                 recentMessages = fields["recentMessages"]?.toBooleanStrictOrNull() ?: defaults.recentMessages,
+                removedMessages = fields["removedMessages"]?.toBooleanStrictOrNull() ?: defaults.removedMessages,
                 voteCards = fields["voteCards"]?.toBooleanStrictOrNull() ?: defaults.voteCards,
                 followRaids = fields["followRaids"]?.toBooleanStrictOrNull() ?: defaults.followRaids,
                 liveNotices = fields["liveNotices"]?.toBooleanStrictOrNull() ?: defaults.liveNotices,
@@ -136,9 +141,10 @@ class DesktopSettingsStore(private val path: Path = defaultPath()) {
             "spoilerShield=" + prefs.spoilerShield,
             "quality=" + prefs.quality,
             "animatedEmotes=" + prefs.animatedEmotes,
-            "thirdPartyEmotes=" + prefs.thirdPartyEmotes,
+            "emoteServices=" + prefs.emoteServices.joinToString(",") { it.name },
             "sevenTvStyles=" + prefs.sevenTvStyles,
             "recentMessages=" + prefs.recentMessages,
+            "removedMessages=" + prefs.removedMessages,
             "voteCards=" + prefs.voteCards,
             "followRaids=" + prefs.followRaids,
             "liveNotices=" + prefs.liveNotices,
@@ -222,9 +228,12 @@ fun DesktopSettingsDialog(
                 SettingChoices(ChatFontSize.entries, draft.chatFontSize) { draft = draft.copy(chatFontSize = it) }
                 SettingSwitch("Chat timestamps", draft.timestamps) { draft = draft.copy(timestamps = it) }
                 SettingSwitch("Animated emotes", draft.animatedEmotes) { draft = draft.copy(animatedEmotes = it) }
-                SettingSwitch("7TV, BTTV and FFZ emotes", draft.thirdPartyEmotes) { draft = draft.copy(thirdPartyEmotes = it) }
+                for (service in EmoteService.entries) SettingSwitch("${service.label} emotes", service in draft.emoteServices) { on ->
+                    draft = draft.copy(emoteServices = if (on) draft.emoteServices + service else draft.emoteServices - service)
+                }
                 SettingSwitch("7TV name colors, badges and personal emotes", draft.sevenTvStyles) { draft = draft.copy(sevenTvStyles = it) }
                 SettingSwitch("Show messages from before you joined", draft.recentMessages) { draft = draft.copy(recentMessages = it) }
+                SettingSwitch("Show what moderators remove, crossed out", draft.removedMessages) { draft = draft.copy(removedMessages = it) }
                 SettingSwitch("Show polls and predictions", draft.voteCards) { draft = draft.copy(voteCards = it) }
                 SettingSwitch("Follow raids to the next channel", draft.followRaids) { draft = draft.copy(followRaids = it) }
                 SettingSwitch("Hide spoilers everywhere", draft.spoilerShield) { draft = draft.copy(spoilerShield = it) }

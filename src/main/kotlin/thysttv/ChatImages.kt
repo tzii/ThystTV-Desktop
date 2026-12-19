@@ -72,41 +72,42 @@ internal fun frankerFaceZEmotes(root: JsonElement?): Map<String, ChatEmote> = bu
 internal suspend fun publicJson(url: String): JsonElement? =
     webRequest(URI(url), limit = 12 * 1024 * 1024).takeIf { it.status == 200 }?.let { Json.parseToJsonElement(it.body) }
 
-/** How many of the sources below are for every channel. They come first. */
-private const val GLOBAL_SETS = 3
+enum class EmoteService(val label: String) { SevenTv("7TV"), BetterTtv("BTTV"), FrankerFaceZ("FFZ") }
 
 /** Load every source at once. One that fails or is slow only costs its own emotes. */
 internal suspend fun loadChatAssets(
     channelId: String,
-    thirdParty: Boolean,
+    services: Set<EmoteService>,
     get: suspend (String) -> JsonElement? = ::publicJson,
     badges: suspend (String) -> Map<String, String> = { TwitchGql().badges(it) },
 ): ChatAssets = coroutineScope {
     if (!Regex("[0-9]{1,20}").matches(channelId)) return@coroutineScope ChatAssets()
-    fun <T> source(load: suspend () -> T) = async(Dispatchers.Default) {
+    fun <T> source(service: EmoteService? = null, load: suspend () -> T) = async(Dispatchers.Default) {
         try {
-            withTimeoutOrNull(15_000) { load() }
+            if (service == null || service in services) withTimeoutOrNull(15_000) { load() } else null
         } catch (e: CancellationException) {
             throw e
         } catch (_: Exception) {
             null
         }
     }
-    val sources = if (!thirdParty) emptyList() else listOf(
-        source { frankerFaceZEmotes(get("https://api.frankerfacez.com/v1/set/global")) },
-        source { betterTtvEmotes(get("https://api.betterttv.net/3/cached/emotes/global")) },
-        source { sevenTvEmotes(get("https://7tv.io/v3/emote-sets/global")) },
-        source { frankerFaceZEmotes(get("https://api.frankerfacez.com/v1/room/id/$channelId")) },
-        source { betterTtvEmotes(get("https://api.betterttv.net/3/cached/users/twitch/$channelId")) },
+    val everywhere = listOf(
+        source(EmoteService.FrankerFaceZ) { frankerFaceZEmotes(get("https://api.frankerfacez.com/v1/set/global")) },
+        source(EmoteService.BetterTtv) { betterTtvEmotes(get("https://api.betterttv.net/3/cached/emotes/global")) },
+        source(EmoteService.SevenTv) { sevenTvEmotes(get("https://7tv.io/v3/emote-sets/global")) },
     )
-    val sevenTv = if (thirdParty) source { sevenTvChannel(channelId, get) } else null
+    val here = listOf(
+        source(EmoteService.FrankerFaceZ) { frankerFaceZEmotes(get("https://api.frankerfacez.com/v1/room/id/$channelId")) },
+        source(EmoteService.BetterTtv) { betterTtvEmotes(get("https://api.betterttv.net/3/cached/users/twitch/$channelId")) },
+    )
+    val sevenTv = source(EmoteService.SevenTv) { sevenTvChannel(channelId, get) }
     val shown = source { badges(channelId) }
     // Channel sets come last, so they replace a global emote with the same name.
     fun List<Map<String, ChatEmote>?>.merged() = buildMap { for (found in this@merged) if (found != null) putAll(found) }
-    val found = sources.awaitAll()
-    val everything = found.merged()
-    val others = ChatAssets(everything, shown.await().orEmpty(), others = everything, channel = found.drop(GLOBAL_SETS).merged())
-    sevenTv?.await()?.let(others::with) ?: others
+    val channel = here.awaitAll().merged()
+    val everything = everywhere.awaitAll().merged() + channel
+    val others = ChatAssets(everything, shown.await().orEmpty(), others = everything, channel = channel)
+    sevenTv.await()?.let(others::with) ?: others
 }
 
 /** Add third-party emotes to the words Twitch hasn't already marked. */

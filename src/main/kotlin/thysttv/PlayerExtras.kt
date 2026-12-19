@@ -26,6 +26,11 @@ internal fun ChannelControls(account: TwitchAccountState, play: TwitchPlay, sett
     val recording = if (play.live) account.downloads.all.firstOrNull { it.live && it.active && it.item.login == item.login } else null
     if (recording != null) Choice("Stop recording", true) { account.downloads.stop(recording) }
     else Choice(if (play.live) "Record" else "Download", false, if (play.live) "Record this stream" else "Download this video") { account.downloading = item }
+    if (play.live) {
+        var listing by remember { mutableStateOf(false) }
+        Choice("Viewers", false, "See who is in the chat") { listing = true }
+        if (listing) ViewerListDialog(item.login) { listing = false }
+    }
     val session = account.session
     if (play.live && session != null && CLIP_SCOPE in session.scopes && item.broadcasterId.isNotBlank()) {
         var clipping by remember { mutableStateOf(false) }

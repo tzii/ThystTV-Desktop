@@ -13,7 +13,7 @@ ThystTV for Windows x64. Watch Twitch streams, recordings and clips in a native 
 
 - **Live streams:** quality picker, rewind into what has been loaded, or from the start of the stream's recording if the channel publishes one, and **Go live** to return. Viewer count, title and category stay current. Raids can be followed automatically.
 - **Recordings and clips:** resume where you stopped, chapters, speed, and the recorded chat in time with the video.
-- **Floating chat:** drag and resize it on the video; Clear, Shade or Solid background. Badges, animated emotes, 7TV, BTTV and FFZ, and 7TV name colors. Signed in, you can write and pick emotes from a list. Polls and predictions show above it, and you vote on Twitch.
+- **Floating chat:** drag and resize it on the video; Clear, Shade or Solid background. Badges, animated emotes, 7TV, BTTV and FFZ, and 7TV name colors. Click a message to see who wrote it. Signed in, you can write, reply and pick emotes from a list. Polls and predictions show above it, and you vote on Twitch.
 - **Spoiler Shield:** hides titles, previews, chapters and video length, everywhere or per channel and category, with a time limit if you like.
 - **Downloads:** save a recording, part of one, or a clip, or record a live stream. Chat is saved next to it and plays back in the app.
 - **The rest:** audio-only and chat-only modes, mini player, channel switcher, sleep timer, saved items, history, watch stats, and notices when followed channels go live (off by default, only while the app is open).
@@ -36,9 +36,14 @@ ThystTV for Windows x64. Watch Twitch streams, recordings and clips in a native 
 
 ## Signing in
 
-Signing in adds your Twitch follows, sending chat messages and creating clips. Choose **Sign in** and confirm the code on twitch.tv. The app never sees your password. What it may do is limited to what you tick: reading chat and sending chat are separate choices. The sign-in is stored encrypted for your Windows user; **Sign out** removes it and tells Twitch to cancel it.
+Signing in adds your Twitch follows, sending chat messages and creating clips. Choose **Sign in**, then one of two ways:
 
-Your own Client ID works too: register a **Public** application in the [Twitch developer console](https://dev.twitch.tv/console/apps) with the redirect `http://localhost:37417/callback`, or set `THYSTTV_TWITCH_CLIENT_ID`.
+- **Sign in with a code:** confirm the code on twitch.tv. Twitch ends this sign-in after about four hours, because it renews sign-ins only for some kinds of registered apps.
+- **Sign in for longer:** approve ThystTV in your browser, then copy the address it ends on into the app. Treat that address like a password.
+
+The app never sees your password. What it may do is limited to what you tick: reading chat and sending chat are separate choices. The sign-in is stored encrypted for your Windows user; **Sign out** removes it and tells Twitch to cancel it.
+
+Your own Client ID works too, and its sign-ins are renewed: register a **Public** application in the [Twitch developer console](https://dev.twitch.tv/console/apps) with the redirect `http://localhost:37417/callback`, or set `THYSTTV_TWITCH_CLIENT_ID`.
 
 Twitch's own player can be used while signed in, through the WebView2 runtime that Windows includes. A folder you sync yourself can carry the position in recordings between devices; see [SHARED-VOD-QA.md](SHARED-VOD-QA.md).
 

@@ -8,6 +8,7 @@ import kotlinx.coroutines.runInterruptible
 import kotlinx.serialization.json.*
 import java.net.URI
 import java.security.SecureRandom
+import java.time.Instant
 import javax.net.ssl.HttpsURLConnection
 
 private const val GQL_LIMIT = 4 * 1024 * 1024
@@ -80,6 +81,9 @@ internal class PlaybackToken(val signature: String, val value: String) {
 
 internal data class TwitchRecording(val videoId: String, val lengthMillis: Long)
 internal data class TwitchChapter(val title: String, val positionMillis: Long)
+internal data class TwitchPerson(val login: String, val name: String, val picture: String, val created: Instant?)
+/** Who Twitch lists in a channel's chat: everyone with a role and some of the other viewers. */
+internal data class ChannelViewers(val count: Long, val groups: List<Pair<String, List<String>>>)
 internal data class VodCommentPage(val lines: List<TwitchChatLine>, val next: String?)
 
 /**
@@ -231,6 +235,23 @@ internal class TwitchGql(private val post: suspend (String) -> HelixReply = { gq
         return result
     }
 
+    /** Someone in a chat. */
+    suspend fun person(userId: String, login: String): TwitchPerson? {
+        val byId = digits.matches(userId)
+        val node = query("query(\$id:ID,\$l:String){user(id:\$id,login:\$l,lookupType:ALL){login displayName createdAt profileImageURL(width:300)}}",
+            "id" to if (byId) id(userId) else JsonNull, "l" to if (byId) JsonNull else login(login)).obj("user") ?: return null
+        val name = node.text("login")?.takeIf(loginName::matches) ?: return null
+        return TwitchPerson(name, node.label("displayName").ifBlank { name }, image(node.text("profileImageURL")), node.time("createdAt"))
+    }
+
+    suspend fun viewers(login: String): ChannelViewers? {
+        val found = query("query(\$l:String!){user(login:\$l){channel{chatters{count broadcasters{login} moderators{login} vips{login} viewers{login}}}}}",
+            "l" to login(login)).obj("user")?.obj("channel")?.obj("chatters") ?: return null
+        return ChannelViewers(found.whole("count") ?: 0, listOf("Broadcaster" to "broadcasters", "Moderators" to "moderators", "VIPs" to "vips", "Viewers" to "viewers")
+            .map { (label, key) -> label to (found[key] as? JsonArray).orEmpty().mapNotNull { (it as? JsonObject)?.text("login")?.takeIf(loginName::matches) }.distinct() }
+            .filter { it.second.isNotEmpty() })
+    }
+
     private suspend fun query(text: String, vararg variables: Pair<String, JsonElement>): JsonObject =
         send(buildJsonObject { put("query", text); put("variables", JsonObject(variables.toMap())) })
 
@@ -365,6 +386,7 @@ internal fun encode(value: String): String = java.net.URLEncoder.encode(value, C
 private fun JsonObject.obj(key: String) = get(key) as? JsonObject
 private fun JsonObject.text(key: String) = (get(key) as? JsonPrimitive)?.takeIf { it.isString }?.content
 private fun JsonObject.whole(key: String) = (get(key) as? JsonPrimitive)?.takeUnless { it.isString }?.longOrNull?.takeIf { it >= 0 }
+private fun JsonObject.time(key: String) = text(key)?.let { runCatching { Instant.parse(it) }.getOrNull() }
 private fun JsonObject.label(key: String) = text(key).orEmpty().take(500).filterNot(Char::isISOControl).trim()
 private fun joined(vararg parts: String?) = parts.filter { !it.isNullOrBlank() }.joinToString(" · ")
 private fun image(url: String?) = url?.takeIf { it.length <= 2048 && runCatching { isThumbnailUri(URI(it)) }.getOrDefault(false) }.orEmpty()

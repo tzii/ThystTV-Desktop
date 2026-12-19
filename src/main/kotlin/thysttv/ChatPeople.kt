@@ -1,0 +1,160 @@
+package thysttv
+
+import androidx.compose.foundation.Image
+import androidx.compose.foundation.background
+import androidx.compose.foundation.border
+import androidx.compose.foundation.layout.*
+import androidx.compose.foundation.lazy.LazyColumn
+import androidx.compose.foundation.lazy.items
+import androidx.compose.foundation.shape.CircleShape
+import androidx.compose.foundation.shape.RoundedCornerShape
+import androidx.compose.material3.*
+import androidx.compose.runtime.*
+import androidx.compose.ui.Alignment
+import androidx.compose.ui.Modifier
+import androidx.compose.ui.draw.clip
+import androidx.compose.ui.graphics.ImageBitmap
+import androidx.compose.ui.input.key.Key
+import androidx.compose.ui.input.key.KeyEventType
+import androidx.compose.ui.input.key.key
+import androidx.compose.ui.input.key.type
+import androidx.compose.ui.text.font.FontWeight
+import androidx.compose.ui.text.style.TextOverflow
+import androidx.compose.ui.unit.*
+import androidx.compose.ui.window.Popup
+import androidx.compose.ui.window.PopupPositionProvider
+import androidx.compose.ui.window.PopupProperties
+import java.awt.Desktop
+import java.awt.Toolkit
+import java.awt.datatransfer.StringSelection
+import java.net.URI
+import java.text.NumberFormat
+import java.time.Instant
+import java.time.ZoneId
+import java.time.format.DateTimeFormatter
+import java.time.format.FormatStyle
+
+/** What the message being written answers or names. The message field and the card about a person share it. */
+@Stable
+internal class ChatComposing {
+    var reply by mutableStateOf<TwitchChatLine?>(null)
+    /** A name to put into the message. */
+    var mention by mutableStateOf<String?>(null)
+    /** Set when the message field should get the keyboard. */
+    var asked = false
+
+    fun answer(line: TwitchChatLine) { asked = true; reply = line }
+    fun name(person: String) { asked = true; mention = person }
+}
+
+/** The colors Twitch gives people who haven't picked one. The same name always gets the same color. */
+private val nameColors = intArrayOf(0xFF0000, 0x0000FF, 0x008000, 0xB22222, 0xFF7F50, 0x9ACD32, 0xFF4500, 0x2E8B57, 0xDAA520, 0xD2691E, 0x5F9EA0, 0x1E90FF, 0xFF69B4, 0x8A2BE2, 0x00FF7F)
+internal fun defaultNameColor(name: String): Int = nameColors[Math.floorMod(name.lowercase().hashCode(), nameColors.size)]
+
+/** Whether a message speaks to [login], with or without an @. */
+internal fun chatNames(text: String, login: String): Boolean {
+    var at = text.indexOf(login, ignoreCase = true)
+    while (at >= 0 && login.isNotEmpty()) {
+        val end = at + login.length
+        if ((at == 0 || !text[at - 1].isNamePart()) && (end == text.length || !text[end].isNamePart())) return true
+        at = text.indexOf(login, at + 1, ignoreCase = true)
+    }
+    return false
+}
+
+private fun Char.isNamePart() = isLetterOrDigit() || this == '_'
+
+/** Addresses with https:// or www, and bare ones on the domains people post most. */
+private val link = Regex("""(?i)(?<![\w@./:-])(?:https?://[^\s<>"]+|(?:[a-z0-9-]{1,63}\.){1,4}(?:com|tv|net|org|gg|be|io|me|co|app|live|de|fr|es|it|uk)(?:/[^\s<>"]*)?(?![\w.-]))""")
+
+internal fun chatLinks(text: String): List<Pair<IntRange, String>> = link.findAll(text).mapNotNull { found ->
+    val shown = found.value.trimEnd('.', ',', '!', '?', ';', ':', '\'', ')', ']')
+    val url = if (shown.startsWith("http", true) && "://" in shown) shown else "https://$shown"
+    val valid = runCatching { URI(url).let { it.scheme.lowercase() in setOf("http", "https") && !it.host.isNullOrBlank() && it.rawUserInfo == null } }.getOrDefault(false)
+    if (valid) found.range.first until found.range.first + shown.length to url else null
+}.toList()
+
+internal fun openInBrowser(url: String) { runCatching { Desktop.getDesktop().browse(URI(url)) } }
+
+/** In the middle of the chat, but never outside the window. */
+private object OverChat : PopupPositionProvider {
+    override fun calculatePosition(anchorBounds: IntRect, windowSize: IntSize, layoutDirection: LayoutDirection, popupContentSize: IntSize) = IntOffset(
+        (anchorBounds.center.x - popupContentSize.width / 2).coerceIn(0, (windowSize.width - popupContentSize.width).coerceAtLeast(0)),
+        (anchorBounds.center.y - popupContentSize.height / 2).coerceIn(0, (windowSize.height - popupContentSize.height).coerceAtLeast(0)),
+    )
+}
+
+private val day = DateTimeFormatter.ofLocalizedDate(FormatStyle.MEDIUM)
+internal fun shownDay(at: Instant): String = day.format(at.atZone(ZoneId.systemDefault()))
+
+/** Who wrote a message, what else they said here, and what can be done with it. */
+@Composable
+internal fun ChatPersonCard(
+    line: TwitchChatLine, lines: List<TwitchChatLine>, composing: ChatComposing?, onClose: () -> Unit,
+    load: suspend () -> TwitchPerson? = { TwitchGql().person(line.userId, line.login) },
+    message: @Composable (TwitchChatLine) -> Unit,
+) {
+    val look = LocalLook.current
+    val person by produceState<TwitchPerson?>(null, line.userId, line.login) { value = try { load() } catch (_: HelixException) { null } }
+    val login = line.login.ifBlank { person?.login.orEmpty() }
+    val said = remember(lines, line) {
+        lines.filter { !it.notice && (if (line.userId.isNotEmpty()) it.userId == line.userId else it.login == line.login) || login.isNotEmpty() && it.reply?.login.equals(login, true) }
+            .ifEmpty { listOf(line) }.takeLast(100)
+    }
+    Popup(OverChat, onClose, PopupProperties(focusable = true), onPreviewKeyEvent = { (it.key == Key.Escape).also { escape -> if (escape && it.type == KeyEventType.KeyDown) onClose() } }) {
+        Column(Modifier.widthIn(max = 340.dp).heightIn(max = 380.dp).clip(RoundedCornerShape(14.dp)).background(look.card).border(1.dp, look.outline, RoundedCornerShape(14.dp)).padding(12.dp),
+            verticalArrangement = Arrangement.spacedBy(10.dp)) {
+            Row(verticalAlignment = Alignment.CenterVertically, horizontalArrangement = Arrangement.spacedBy(10.dp)) {
+                val picture by produceState<ImageBitmap?>(null, person?.picture) { value = person?.picture?.ifEmpty { null }?.let { fetchThumbnail(it) } }
+                Box(Modifier.size(42.dp).clip(CircleShape).background(look.control)) { picture?.let { Image(it, null, Modifier.fillMaxSize()) } }
+                Column(Modifier.weight(1f)) {
+                    Text(if (login.isEmpty() || login.equals(line.author, true)) line.author else "${line.author} ($login)", color = look.text, fontSize = 15.sp, fontWeight = FontWeight.SemiBold,
+                        maxLines = 1, overflow = TextOverflow.Ellipsis)
+                    Text(person?.created?.let { "On Twitch since ${shownDay(it)}" } ?: " ", color = look.quiet, fontSize = 12.sp, maxLines = 1)
+                }
+                ChatAction("✕", onClick = onClose)
+            }
+            LazyColumn(Modifier.weight(1f, fill = false).fillMaxWidth(), reverseLayout = true, verticalArrangement = Arrangement.spacedBy(6.dp, Alignment.Bottom)) {
+                items(said.asReversed(), key = { it.id }) { message(it) }
+            }
+            FlowRow(horizontalArrangement = Arrangement.spacedBy(6.dp), verticalArrangement = Arrangement.spacedBy(6.dp)) {
+                if (composing != null && !line.removed) ChatAction("Reply") { composing.answer(line); onClose() }
+                if (composing != null) ChatAction("Mention") { composing.name(login.ifEmpty { line.author }); onClose() }
+                ChatAction("Copy message") { runCatching { Toolkit.getDefaultToolkit().systemClipboard.setContents(StringSelection(line.text), null) }; onClose() }
+                if (login.isNotEmpty()) ChatAction("Open on Twitch") { openInBrowser("https://www.twitch.tv/${encode(login)}"); onClose() }
+            }
+        }
+    }
+}
+
+/** Who is in the chat. Twitch lists everyone with a role, but only some of the other viewers. */
+@Composable
+internal fun ViewerListDialog(login: String, load: suspend () -> ChannelViewers? = { TwitchGql().viewers(login) }, onClose: () -> Unit) {
+    var attempt by remember { mutableIntStateOf(0) }
+    var found by remember { mutableStateOf<ChannelViewers?>(null) }
+    var status by remember { mutableStateOf("Loading…") }
+    var query by remember { mutableStateOf("") }
+    LaunchedEffect(attempt) {
+        status = "Loading…"
+        status = try {
+            found = load()
+            found?.let { "${NumberFormat.getIntegerInstance().format(it.count)} in chat" } ?: "Twitch has no list for this channel."
+        } catch (e: HelixException) {
+            e.message.orEmpty()
+        }
+    }
+    AlertDialog(onClose, title = { Text("People in @$login’s chat") }, text = {
+        Column(verticalArrangement = Arrangement.spacedBy(10.dp)) {
+            Text(status, color = LocalLook.current.quiet, fontSize = 13.sp)
+            OutlinedTextField(query, { query = it.take(60) }, Modifier.fillMaxWidth().keepTyping(), singleLine = true, placeholder = { Text("Find a name") })
+            LazyColumn(Modifier.fillMaxWidth().height(320.dp)) {
+                for ((label, names) in found?.groups.orEmpty()) {
+                    val shown = names.filter { it.contains(query.trim(), true) }
+                    if (shown.isEmpty()) continue
+                    item(label) { Text("$label  ${shown.size}", Modifier.padding(top = 8.dp, bottom = 4.dp), color = LocalLook.current.accent, fontSize = 13.sp, fontWeight = FontWeight.Bold) }
+                    items(shown, key = { "$label/$it" }) { Text(it, Modifier.padding(vertical = 3.dp), fontSize = 14.sp) }
+                }
+            }
+        }
+    }, confirmButton = { TextButton(onClose) { Text("Close") } }, dismissButton = { TextButton({ attempt++ }) { Text("Refresh") } })
+}

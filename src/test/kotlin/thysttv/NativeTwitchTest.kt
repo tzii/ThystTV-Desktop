@@ -62,6 +62,20 @@ class NativeTwitchTest {
             assertEquals(LiveWindow(1_000, 2_000, 2_000), timeline.update(state, 2_000))
     }
 
+    @Test fun aShortRewindKeepsTheWholeWindow() {
+        var now = 0L
+        val timeline = LiveTimeline { now }
+        val state = """{"cache-end":7220.0,"seekable-ranges":[{"start":7200.0,"end":7220.0}]}"""
+        timeline.update(state, 7_200_000)
+        repeat(14) { now += 1_000; timeline.update(state, 7_201_000L + it * 1_000) }
+        timeline.seeking(7_211_000)
+        // The player still reports the place it is leaving, which is close to the target.
+        now += 100
+        assertEquals(7_200_000, timeline.update(state, 7_214_100).startMillis)
+        now += 250
+        assertEquals(LiveWindow(7_200_000, 7_220_000, 7_211_000), timeline.update(state, 7_211_000))
+    }
+
     @Test fun playlistIsReusedUntilItExpires() = runBlocking {
         var requests = 0
         var now = 0L

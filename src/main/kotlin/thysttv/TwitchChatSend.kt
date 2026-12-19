@@ -113,6 +113,8 @@ internal suspend fun sendTwitchChatMessage(
     broadcasterId: String,
     draft: String,
     transport: ChatSendTransport = TwitchChatSender,
+    /** The message this one answers. */
+    replyTo: String? = null,
 ): ChatSendResult {
     if (!channelId.matches(broadcasterId)) return ChatSendResult.Rejected("This chat room is unavailable.")
     val message = draft.trim()
@@ -129,9 +131,10 @@ internal suspend fun sendTwitchChatMessage(
             put("broadcaster_id", broadcasterId)
             put("sender_id", current.userId)
             put("message", message)
+            if (replyTo != null) put("reply_parent_message_id", replyTo)
         }.toString()
         // One POST per explicit user action. No auto-retry, refresh/replay,
-        // queue, echoed line, pin, reply, or app-token-only routing override.
+        // queue, echoed line, pin, or app-token-only routing override.
         val reply = try {
             withTimeoutOrNull(12_000) { transport.post(current, body) } ?: return@withLock unconfirmed()
         } catch (cancelled: CancellationException) {

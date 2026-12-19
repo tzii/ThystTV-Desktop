@@ -215,7 +215,7 @@ class TwitchLiveDataTest {
 
     @Test fun liveChatConnectsAndEmotesDecode() = check {
         val stream = gql.popular().first()
-        val assets = loadChatAssets(stream.broadcasterId, thirdParty = true)
+        val assets = loadChatAssets(stream.broadcasterId, services = EmoteService.entries.toSet())
         println("[smoke] ${assets.emotes.size} third-party emotes, ${assets.badges.size} badges")
         assertTrue(assets.emotes.size > 50 && assets.badges.size > 50)
         val state = anonymousChat(stream.login, history = ::recentMessages).first { it.online && it.lines.size >= 10 }
@@ -231,7 +231,7 @@ class TwitchLiveDataTest {
     }
 
     @Test fun sevenTvStylesAndLiveEmotes() = check {
-        val stream = gql.popular().first { channel -> loadChatAssets(channel.broadcasterId, thirdParty = true).sevenTv?.owner != null }
+        val stream = gql.popular().first { channel -> loadChatAssets(channel.broadcasterId, services = EmoteService.entries.toSet()).sevenTv?.owner != null }
         val set = sevenTvChannel(stream.broadcasterId, ::publicJson)!!
         // 7TV answers a subscription with an acknowledgement; closing the connection would make the flow try again.
         val socket = JdkChatSocket(chatClient, java.net.URI("wss://events.7tv.io/v3"))

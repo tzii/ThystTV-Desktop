@@ -5,6 +5,7 @@ import androidx.compose.foundation.background
 import androidx.compose.foundation.text.InlineTextContent
 import androidx.compose.foundation.text.appendInlineContent
 import androidx.compose.foundation.clickable
+import androidx.compose.foundation.gestures.detectTapGestures
 import androidx.compose.foundation.horizontalScroll
 import androidx.compose.foundation.rememberScrollState
 import androidx.compose.foundation.layout.*
@@ -22,6 +23,7 @@ import androidx.compose.material3.Text
 import androidx.compose.runtime.*
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
+import androidx.compose.ui.draw.alpha
 import androidx.compose.ui.draw.clip
 import androidx.compose.ui.focus.FocusRequester
 import androidx.compose.ui.focus.focusRequester
@@ -35,21 +37,28 @@ import androidx.compose.ui.input.key.onPreviewKeyEvent
 import androidx.compose.ui.input.key.type
 import androidx.compose.ui.input.pointer.PointerIcon
 import androidx.compose.ui.input.pointer.pointerHoverIcon
+import androidx.compose.ui.input.pointer.pointerInput
 import androidx.compose.ui.platform.LocalDensity
 import androidx.compose.ui.semantics.LiveRegionMode
 import androidx.compose.ui.semantics.Role
 import androidx.compose.ui.semantics.contentDescription
 import androidx.compose.ui.semantics.liveRegion
+import androidx.compose.ui.semantics.onClick
 import androidx.compose.ui.semantics.semantics
+import androidx.compose.ui.text.AnnotatedString
+import androidx.compose.ui.text.LinkAnnotation
 import androidx.compose.ui.text.Placeholder
 import androidx.compose.ui.text.PlaceholderVerticalAlign
 import androidx.compose.ui.text.SpanStyle
+import androidx.compose.ui.text.TextLinkStyles
 import androidx.compose.ui.text.TextRange
 import androidx.compose.ui.text.buildAnnotatedString
 import androidx.compose.ui.text.rememberTextMeasurer
 import androidx.compose.ui.text.font.FontWeight
 import androidx.compose.ui.text.input.TextFieldValue
+import androidx.compose.ui.text.style.TextDecoration
 import androidx.compose.ui.text.style.TextOverflow
+import androidx.compose.ui.text.withLink
 import androidx.compose.ui.text.withStyle
 import androidx.compose.ui.unit.IntOffset
 import androidx.compose.ui.unit.IntSize
@@ -84,8 +93,9 @@ internal fun TwitchChatPanel(
     key(session.grant, session.userId, broadcasterId) {
         var attempt by remember { mutableIntStateOf(0) }
         var state by remember { mutableStateOf(TwitchChatState()) }
-        LaunchedEffect(attempt) {
-            twitchChat(session, broadcasterId, history = {
+        val composing = remember { ChatComposing() }
+        LaunchedEffect(attempt, settings.removedMessages) {
+            twitchChat(session, broadcasterId, keepRemoved = settings.removedMessages, history = {
                 if (settings.recentMessages) chatLines(channelName, recentMessages(channelName.lowercase())) else emptyList()
             }).collect { state = it }
         }
@@ -97,8 +107,8 @@ internal fun TwitchChatPanel(
             attempt++
         }, modifier, settings, compact,
             composer = if (canWrite) ({
-                OwnChatComposer(session, broadcasterId, state, assets, people, settings)
-            }) else null, assets = assets, people = people)
+                OwnChatComposer(session, broadcasterId, state, assets, people, settings, composing)
+            }) else null, assets = assets, people = people, me = session.login, composing = composing.takeIf { canWrite })
     }
 }
 
@@ -106,7 +116,7 @@ internal fun TwitchChatPanel(
 @Composable
 internal fun rememberChatAssets(channelId: String, settings: DesktopSettings, live: Boolean): ChatAssets {
     var assets by remember(channelId) { mutableStateOf(ChatAssets()) }
-    LaunchedEffect(channelId, settings.thirdPartyEmotes) { assets = loadChatAssets(channelId, settings.thirdPartyEmotes) }
+    LaunchedEffect(channelId, settings.emoteServices) { assets = loadChatAssets(channelId, settings.emoteServices) }
     if (live) LaunchedEffect(channelId, assets.sevenTv != null) {
         assets.sevenTv?.let { set -> sevenTvUpdates(channelId, set).collect { assets = assets.with(it) } }
     }
@@ -114,7 +124,7 @@ internal fun rememberChatAssets(channelId: String, settings: DesktopSettings, li
 }
 
 internal fun chatPeople(settings: DesktopSettings): SevenTvPeople? =
-    if (settings.thirdPartyEmotes && settings.sevenTvStyles) SevenTvPeople.shared else null
+    if (EmoteService.SevenTv in settings.emoteServices && settings.sevenTvStyles) SevenTvPeople.shared else null
 
 @Composable
 internal fun TwitchChatContent(
@@ -128,7 +138,11 @@ internal fun TwitchChatContent(
     composer: (@Composable () -> Unit)? = null,
     assets: ChatAssets = ChatAssets(),
     people: SevenTvPeople? = null,
+    /** The signed-in login. Messages that name it stand out. */
+    me: String? = null,
+    composing: ChatComposing? = null,
 ) {
+    var picked by remember { mutableStateOf<TwitchChatLine?>(null) }
     if (people != null) LaunchedEffect(people, state.lines) { people.seen(state.lines.mapTo(LinkedHashSet()) { it.userId }) }
     val list = rememberLazyListState()
     val ticker = rememberChatTicker()
@@ -173,8 +187,11 @@ internal fun TwitchChatContent(
                 verticalArrangement = Arrangement.spacedBy(6.dp, Alignment.Bottom),
                 contentPadding = PaddingValues(vertical = 8.dp)) {
                 items(state.lines.asReversed(), key = { it.id }) { row ->
-                    ChatLineText(row, settings, compact, assets, people?.get(row.userId), ticker)
+                    ChatLineText(row, settings, compact, assets, people?.get(row.userId), ticker, me) { picked = row }
                 }
+            }
+            picked?.let { row ->
+                ChatPersonCard(row, state.lines, composing, { picked = null }) { line -> ChatLineText(line, settings, false, assets, people?.get(line.userId), ticker, me) }
             }
             if (!following && state.lines.isNotEmpty()) {
                 Box(Modifier.align(Alignment.BottomCenter).padding(bottom = 5.dp)) {
@@ -201,13 +218,15 @@ internal fun chatCompletions(draft: String, emotes: Collection<String>, lines: L
 
 /** The message field with everything this account can send in the channel. */
 @Composable
-internal fun OwnChatComposer(session: TwitchSession, broadcasterId: String, state: TwitchChatState, assets: ChatAssets, people: SevenTvPeople?, settings: DesktopSettings) {
+internal fun OwnChatComposer(
+    session: TwitchSession, broadcasterId: String, state: TwitchChatState, assets: ChatAssets, people: SevenTvPeople?, settings: DesktopSettings, composing: ChatComposing,
+) {
     LaunchedEffect(people, session.userId) { people?.seen(listOf(session.userId)) }
     LaunchedEffect(Unit) { RecentEmotes.shared.load() }
     TwitchChatComposer(
         session.login, state.online, rememberEmoteGroups(session, broadcasterId, assets, people?.get(session.userId)?.emotes.orEmpty()), state.lines,
-        RecentEmotes.shared, settings.animatedEmotes,
-    ) { sendTwitchChatMessage(session, broadcasterId, it) }
+        RecentEmotes.shared, settings.animatedEmotes, composing, state.rules,
+    ) { sendTwitchChatMessage(session, broadcasterId, it, replyTo = composing.reply?.id) }
 }
 
 @Composable
@@ -218,6 +237,8 @@ internal fun TwitchChatComposer(
     lines: List<TwitchChatLine> = emptyList(),
     recent: RecentEmotes? = null,
     animate: Boolean = true,
+    composing: ChatComposing = remember { ChatComposing() },
+    rules: List<String> = emptyList(),
     post: suspend (String) -> ChatSendResult,
 ) {
     val known = remember(emotes) { buildMap { for (group in emotes.asReversed()) putAll(group.emotes) } }
@@ -243,6 +264,11 @@ internal fun TwitchChatComposer(
         val text = before + draft.drop(field.selection.max).trimStart()
         if (text.length <= CHAT_DRAFT_LIMIT) field = TextFieldValue(text, TextRange(before.length))
     }
+    LaunchedEffect(composing.reply, composing.mention, sending) {
+        if (sending) return@LaunchedEffect
+        composing.mention?.let { add("@$it"); composing.mention = null }
+        if (composing.asked) { composing.asked = false; typing.requestFocus() }
+    }
     fun submit() {
         // Guard here as well as in the button's enabled state: a queued second click can run before recomposition.
         val captured = field.text.trim()
@@ -253,7 +279,7 @@ internal fun TwitchChatComposer(
         scope.launch {
             try {
                 when (val sent = post(captured)) {
-                    ChatSendResult.Sent -> { field = TextFieldValue(""); result = "Sent."; recent?.sent(captured) { it in known } }
+                    ChatSendResult.Sent -> { field = TextFieldValue(""); composing.reply = null; result = "Sent."; recent?.sent(captured) { it in known } }
                     is ChatSendResult.Rejected -> result = sent.text
                     is ChatSendResult.AwaitingConfirmation -> { unconfirmed = captured; result = sent.text }
                 }
@@ -266,6 +292,13 @@ internal fun TwitchChatComposer(
         Box(Modifier.fillMaxWidth().height(1.dp).background(LocalLook.current.line))
         Text("Posting as @$login. Shared Chat can include other rooms.",
             color = chatQuiet, fontSize = 11.sp, lineHeight = 14.sp)
+        if (rules.isNotEmpty()) Text(rules.joinToString("  ·  "), color = chatPaper, fontSize = 11.sp, lineHeight = 14.sp)
+        composing.reply?.let { answered ->
+            Row(Modifier.fillMaxWidth(), verticalAlignment = Alignment.CenterVertically, horizontalArrangement = Arrangement.spacedBy(6.dp)) {
+                Text("Replying to ${answered.author}: ${answered.text}", Modifier.weight(1f), color = chatLilac, fontSize = 12.sp, maxLines = 1, overflow = TextOverflow.Ellipsis)
+                ChatAction("Don’t reply") { if (!sending) composing.reply = null }
+            }
+        }
         if (completions.isNotEmpty()) Row(Modifier.fillMaxWidth().horizontalScroll(rememberScrollState()), horizontalArrangement = Arrangement.spacedBy(4.dp)) {
             val ticker = rememberChatTicker()
             for (choice in completions) ChatAction(choice, known[choice]?.let { emote -> { EmotePicture(emote, animate, ticker, Modifier.height(18.dp).width(22.dp)) } }) { complete(choice) }
@@ -294,13 +327,16 @@ internal fun TwitchChatComposer(
                         Key.Tab -> completions.isNotEmpty().also { if (it && pressed) complete(completions.first()) }
                         // Holding Enter must not send an unconfirmed message again; that takes the button.
                         Key.Enter, Key.NumPadEnter -> true.also { if (pressed && message != unconfirmed) submit() }
+                        // Escape leaves the reply first, and only then does what it does elsewhere.
+                        Key.Escape -> (composing.reply != null && !sending).also { if (it && pressed) composing.reply = null }
                         else -> false
                     }
                 }.keepTyping(),
                 singleLine = true,
                 readOnly = sending,
                 placeholder = { Text("Message", color = chatQuiet, fontSize = 13.sp) },
-                trailingIcon = if (emotes.isEmpty()) null else { {
+                // Nothing can be added while a message is on its way, because the field is emptied after that.
+                trailingIcon = if (emotes.isEmpty() || sending) null else { {
                     Box {
                         EmoteButton(chatQuiet) { picking = true }
                         if (picking) EmotePicker(emotes, recent?.names.orEmpty(), animate, { add(it) }) { picking = false; typing.requestFocus() }
@@ -330,10 +366,13 @@ internal fun TwitchChatComposer(
 }
 
 @Composable
-private fun ChatLineText(row: TwitchChatLine, settings: DesktopSettings, compact: Boolean, assets: ChatAssets, style: SevenTvStyle?, ticker: ChatTicker) {
+private fun ChatLineText(
+    row: TwitchChatLine, settings: DesktopSettings, compact: Boolean, assets: ChatAssets, style: SevenTvStyle?, ticker: ChatTicker,
+    me: String? = null, onPick: (() -> Unit)? = null,
+) {
     val size = settings.chatFontSize.spSize
     val look = LocalLook.current
-    val accent = row.color?.let { look.readable(Color(it or 0xff000000.toInt())) } ?: chatLilac
+    val accent = look.readable(Color((row.color ?: defaultNameColor(row.author)) or 0xff000000.toInt()))
     val emotes = remember(row, assets.emotes, style) {
         val personal = style?.emotes.orEmpty()
         chatPictures(row.text, withThirdPartyEmotes(row.text, row.emotes, if (personal.isEmpty()) assets.emotes else assets.emotes + personal))
@@ -395,21 +434,44 @@ private fun ChatLineText(row: TwitchChatLine, settings: DesktopSettings, compact
             }
             var offset = 0
             for (emote in emotes) {
-                append(row.text.substring(offset, emote.start))
+                appendWithLinks(row.text.substring(offset, emote.start), look.accent)
                 val name = row.text.substring(emote.start, emote.end)
                 val urls = emote.urls(settings.animatedEmotes)
                 if (urls.isEmpty()) append(name) else appendInlineContent(urls.joinToString(" "), name)
                 offset = emote.end
             }
-            append(row.text.substring(offset))
+            appendWithLinks(row.text.substring(offset), look.accent)
         }
     }
-    Text(body, Modifier.fillMaxWidth(), inlineContent = inline, color = if (row.notice) chatMint else chatPaper, fontSize = size.sp, lineHeight = (size + 5).sp,
-        style = androidx.compose.ui.text.TextStyle(shadow = if (compact) Shadow(Color.Black, blurRadius = 4f) else null))
+    val shadow = androidx.compose.ui.text.TextStyle(shadow = if (compact) Shadow(Color.Black, blurRadius = 4f) else null,
+        textDecoration = if (row.removed) TextDecoration.LineThrough else null)
+    val named = remember(row, me) { me != null && !row.notice && (row.reply?.login.equals(me, true) || chatNames(row.text, me)) }
+    val marked = named || row.label != null
+    val click = if (onPick == null || row.notice || row.author.isEmpty() || row.userId.isEmpty() && row.login.isEmpty()) Modifier
+        // Not clickable(), which would put every message between the buttons when moving with the Tab key.
+        else Modifier.pointerHoverIcon(PointerIcon.Hand).pointerInput(row) { detectTapGestures { onPick() } }.semantics { onClick("Show ${row.author}") { onPick(); true } }
+    Column((if (marked) Modifier.clip(RoundedCornerShape(6.dp)).background(look.accent.copy(alpha = if (named) .3f else .14f)).padding(horizontal = 6.dp, vertical = 3.dp) else Modifier)
+        .fillMaxWidth().then(click).alpha(if (row.removed) .6f else 1f)) {
+        (if (row.removed) "Removed by a moderator" else row.label)?.let {
+            Text(it, color = look.accent, fontSize = (size - 3).sp, lineHeight = size.sp, fontWeight = FontWeight.SemiBold, style = shadow.copy(textDecoration = null))
+        }
+        row.reply?.let { Text("↩ ${it.author}: ${it.text}", color = look.quiet, fontSize = (size - 2).sp, lineHeight = (size + 2).sp, maxLines = 1, overflow = TextOverflow.Ellipsis, style = shadow.copy(textDecoration = null)) }
+        Text(body, Modifier.fillMaxWidth(), inlineContent = inline, color = if (row.notice) chatMint else chatPaper, fontSize = size.sp, lineHeight = (size + 5).sp, style = shadow)
+    }
+}
+
+private fun AnnotatedString.Builder.appendWithLinks(text: String, color: Color) {
+    var end = 0
+    for ((range, url) in chatLinks(text)) {
+        append(text.substring(end, range.first))
+        withLink(LinkAnnotation.Url(url, TextLinkStyles(SpanStyle(color = color, textDecoration = TextDecoration.Underline))) { openInBrowser(url) }) { append(text.substring(range)) }
+        end = range.last + 1
+    }
+    append(text.substring(end))
 }
 
 @Composable
-private fun ChatAction(label: String, picture: (@Composable () -> Unit)? = null, onClick: () -> Unit) {
+internal fun ChatAction(label: String, picture: (@Composable () -> Unit)? = null, onClick: () -> Unit) {
     Row(Modifier.clip(RoundedCornerShape(18.dp)).background(LocalLook.current.let { if (it.light) it.control else it.controlHover })
         .pointerHoverIcon(PointerIcon.Hand).clickable(role = Role.Button, onClick = onClick)
         .padding(horizontal = 12.dp, vertical = 9.dp), verticalAlignment = Alignment.CenterVertically, horizontalArrangement = Arrangement.spacedBy(6.dp)) {

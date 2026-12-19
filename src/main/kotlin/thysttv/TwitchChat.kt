@@ -40,7 +40,24 @@ internal data class TwitchChatLine(
     val badges: List<String> = emptyList(),
     /** Subscriptions, raids and other channel events rather than something a viewer typed. */
     val notice: Boolean = false,
+    val login: String = "",
+    /** The message this one answers. */
+    val reply: ChatQuote? = null,
+    /** Why Twitch sets this message apart, such as a viewer's first one in this channel. */
+    val label: String? = null,
+    /** Taken away by a moderator. Only kept when the viewer asked for that. */
+    val removed: Boolean = false,
 )
+
+internal data class ChatQuote(val login: String, val author: String, val text: String)
+
+internal fun chatLabel(first: Boolean, highlighted: Boolean, reward: Boolean, bits: Int?): String? = when {
+    first -> "First message here"
+    bits != null && bits > 0 -> "Cheered $bits Bits"
+    highlighted -> "Highlighted message"
+    reward -> "Channel Points reward"
+    else -> null
+}
 
 /** [url] is set only for images outside Twitch's own emote service. */
 internal data class ChatEmoteSpan(val start: Int, val end: Int, val id: String, val url: String? = null, val overlay: Boolean = false)
@@ -77,6 +94,8 @@ internal data class TwitchChatState(
     val lines: List<TwitchChatLine> = emptyList(),
     val online: Boolean = false,
     val stopped: Boolean = false,
+    /** What limits who can write here, such as slow mode. */
+    val rules: List<String> = emptyList(),
 )
 
 internal interface ChatSocket : AutoCloseable {
@@ -226,7 +245,7 @@ internal fun chatSubscription(type: String, room: String, user: String, socketId
 
 /** Room-local, bounded, and never written to disk. A deletion keeps the message ID
  * in the replay filter so a delayed duplicate can't reinsert a removed line. */
-internal class TwitchChatBuffer(private val room: String, private val user: String) {
+internal class TwitchChatBuffer(private val room: String, private val user: String, private val keepRemoved: Boolean = false) {
     private val seen = LinkedHashSet<String>()
     private val rows = ArrayDeque<TwitchChatLine>()
     fun snapshot() = rows.toList()
@@ -248,15 +267,15 @@ internal class TwitchChatBuffer(private val room: String, private val user: Stri
         val frameId = metadata.str("message_id")?.takeIf { it.length in 1..160 } ?: return false
         if (!mark("ws:$frameId")) return false
         when (type) {
-            ROOM_CLEAR -> rows.clear()
+            ROOM_CLEAR -> rows.takeAway(keepRemoved) { true }
             USER_CLEAR -> {
                 val target = event.str("target_user_id") ?: return false
-                rows.removeAll { it.userId == target }
+                rows.takeAway(keepRemoved) { it.userId == target }
             }
             DELETE -> {
                 val id = event.str("message_id")?.takeIf { it.length in 1..160 } ?: return false
                 mark("line:$id")
-                rows.removeAll { it.id == id }
+                rows.takeAway(keepRemoved) { it.id == id }
             }
             MESSAGE, NOTICE -> {
                 val id = event.str("message_id")?.takeIf { it.length in 1..160 } ?: return false
@@ -279,8 +298,16 @@ internal class TwitchChatBuffer(private val room: String, private val user: Stri
         val badges = (event["badges"] as? JsonArray)?.mapNotNull { row ->
             (row as? JsonObject)?.let { badge -> badge.str("set_id")?.let { "$it/${badge.str("id").orEmpty()}" } }
         }.orEmpty()
+        val reply = event.obj("reply")?.let { parent ->
+            val login = parent.str("parent_user_login").orEmpty()
+            ChatQuote(login, chatName(parent.str("parent_user_name")) ?: login, chatText(parent.str("parent_message_body").orEmpty()))
+        }
+        val kind = event.str("message_type")
         return TwitchChatLine(id, authorId, author, text, timestamp, chatColor(event.str("color")),
-            chatRole(badges.map { it.substringBefore('/') }), chatEmoteSpans(message, text), badges = badges)
+            chatRole(badges.map { it.substringBefore('/') }), chatEmoteSpans(message, text), badges = badges,
+            login = event.str("chatter_user_login").orEmpty().take(64), reply = reply?.takeIf { it.author.isNotBlank() },
+            label = chatLabel(kind == "user_intro", kind == "channel_points_highlighted", event.str("channel_points_custom_reward_id") != null,
+                (event.obj("cheer")?.get("bits") as? JsonPrimitive)?.intOrNull))
     }
 
     /** A long run of other events can push a line that is still visible out of [seen]. Never add the same key twice. */
@@ -290,6 +317,14 @@ internal class TwitchChatBuffer(private val room: String, private val user: Stri
         rows.addLast(line)
         return true
     }
+}
+
+/** Removes what a moderator took away, or only marks it. True when something changed. */
+internal fun ArrayDeque<TwitchChatLine>.takeAway(keep: Boolean, which: (TwitchChatLine) -> Boolean): Boolean {
+    if (!keep) return removeAll(which)
+    var changed = false
+    for (index in indices) if (!this[index].removed && !this[index].notice && which(this[index])) { this[index] = this[index].copy(removed = true); changed = true }
+    return changed
 }
 
 private class ChatStopped(val reason: String) : Exception()
@@ -315,6 +350,7 @@ internal fun twitchChat(
     transport: TwitchChatTransport = EventSubTransport,
     firstFrameTimeoutMillis: Long = 12_000L,
     retryDelayMillis: Long = 1_000L,
+    keepRemoved: Boolean = false,
     history: suspend () -> List<TwitchChatLine> = { emptyList() },
 ): Flow<TwitchChatState> = flow {
     if ("user:read:chat" !in session.scopes) {
@@ -325,7 +361,7 @@ internal fun twitchChat(
         emit(TwitchChatState("Channel unavailable.", stopped = true))
         return@flow
     }
-    val buffer = TwitchChatBuffer(broadcasterId, session.userId)
+    val buffer = TwitchChatBuffer(broadcasterId, session.userId, keepRemoved)
     var loaded = false
     var failures = 0
     fun now() = System.nanoTime() / 1_000_000L

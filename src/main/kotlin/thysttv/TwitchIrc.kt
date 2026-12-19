@@ -17,6 +17,15 @@ import kotlin.random.Random
 private val ircOrigin = URI("wss://irc-ws.chat.twitch.tv")
 private val ircLogin = Regex("[a-z0-9_]{1,25}")
 private const val IRC_LINES = 300
+private val roomModes = listOf("slow", "followers-only", "subs-only", "emote-only", "r9k")
+
+/** "45 s", "10 min", "2 h" or "7 days". */
+internal fun spokenSeconds(seconds: Long): String = when {
+    seconds < 60 -> "$seconds s"
+    seconds < 3_600 -> "${seconds / 60} min"
+    seconds < 48 * 3_600 -> "${seconds / 3_600} h"
+    else -> "${seconds / 86_400} days"
+}
 
 internal class IrcMessage(val tags: Map<String, String>, val prefix: String, val command: String, val params: List<String>)
 
@@ -61,12 +70,26 @@ private fun unescapeTag(value: String): String {
     }
 }
 
-/** One room's visible messages. A deleted message stays known, so a late copy can't bring it back. */
-internal class IrcRoom(private val channel: String) {
+/**
+ * One room's visible messages. A deleted message stays known, so a late copy can't bring it back. With [keepRemoved]
+ * it also stays in the list, marked, and timeouts and bans are announced.
+ */
+internal class IrcRoom(private val channel: String, private val keepRemoved: Boolean = false) {
     private val rows = ArrayDeque<TwitchChatLine>()
     private val seen = LinkedHashSet<String>()
     private var notices = 0L
+    private val modes = HashMap<String, Int>()
     fun snapshot(): List<TwitchChatLine> = rows.toList()
+
+    fun rules(): List<String> = buildList {
+        val slow = modes["slow"] ?: 0
+        val followers = modes["followers-only"] ?: -1
+        if (slow > 0) add("Slow mode: ${spokenSeconds(slow.toLong())}")
+        if (followers >= 0) add(if (followers == 0) "Followers only" else "Followers only, for ${spokenSeconds(followers * 60L)} or longer")
+        if (modes["subs-only"] == 1) add("Subscribers only")
+        if (modes["emote-only"] == 1) add("Emotes only")
+        if (modes["r9k"] == 1) add("No repeated messages")
+    }
 
     private fun add(line: TwitchChatLine): Boolean {
         if (!seen.add(line.id) || rows.any { it.id == line.id }) return false
@@ -92,18 +115,30 @@ internal class IrcRoom(private val channel: String) {
             "CLEARMSG" -> {
                 val id = message.tags["target-msg-id"] ?: return false
                 seen.add(id)
-                rows.removeAll { it.id == id }
+                rows.takeAway(keepRemoved) { it.id == id }
             }
             "CLEARCHAT" -> {
-                if (message.params.size < 2) rows.isNotEmpty().also { rows.clear() }
+                if (message.params.size < 2) rows.takeAway(keepRemoved) { true } or announce(message, "A moderator cleared the chat.")
                 else {
                     val user = message.tags["target-user-id"]?.takeIf { it.isNotEmpty() } ?: return false
-                    rows.removeAll { it.userId == user }
+                    val name = chatName(message.params[1]) ?: return false
+                    val seconds = message.tags["ban-duration"]?.toLongOrNull()
+                    rows.takeAway(keepRemoved) { it.userId == user } or
+                        announce(message, if (seconds == null) "$name was banned." else "$name was timed out for ${spokenSeconds(seconds)}.")
                 }
+            }
+            // The first one lists every mode, later ones only what changed.
+            "ROOMSTATE" -> {
+                var changed = false
+                for (mode in roomModes) message.tags[mode]?.toIntOrNull()?.let { if (modes.put(mode, it) != it) changed = true }
+                changed
             }
             else -> false
         }
     }
+
+    private fun announce(message: IrcMessage, text: String) = keepRemoved &&
+        add(TwitchChatLine("notice-${notices++}", "", "", text, sentAt(message), null, null, notice = true))
 
     private fun sentAt(message: IrcMessage): Instant? =
         message.tags["tmi-sent-ts"]?.toLongOrNull()?.takeIf { it in 1..253_402_300_799_000L }?.let(Instant::ofEpochMilli)
@@ -116,9 +151,14 @@ internal class IrcRoom(private val channel: String) {
         if (text.isBlank()) return null
         val author = chatName(message.tags["display-name"]) ?: chatName(message.prefix.substringBefore('!')) ?: return null
         val badges = message.tags["badges"].orEmpty().split(',').filter { '/' in it && it.length <= 120 }.take(12)
+        val parent = message.tags["reply-parent-user-login"].orEmpty()
+        val reply = (chatName(message.tags["reply-parent-display-name"]) ?: chatName(parent))
+            ?.let { ChatQuote(parent.take(64), it, chatText(message.tags["reply-parent-msg-body"].orEmpty())) }
         return TwitchChatLine(id, message.tags["user-id"].orEmpty(), author, text, sentAt(message),
             chatColor(message.tags["color"]), chatRole(badges.map { it.substringBefore('/') }),
-            emotes(message.tags["emotes"].orEmpty(), text), badges = badges)
+            emotes(message.tags["emotes"].orEmpty(), text), badges = badges, login = message.prefix.substringBefore('!').take(64), reply = reply,
+            label = chatLabel(message.tags["first-msg"] == "1", message.tags["msg-id"] == "highlighted-message",
+                !message.tags["custom-reward-id"].isNullOrEmpty(), message.tags["bits"]?.toIntOrNull()))
     }
 
     /** "id:first-last,first-last/id:…" with inclusive positions counted in Unicode characters. */
@@ -174,13 +214,15 @@ internal fun anonymousChat(
     silenceMillis: Long = 60_000L,
     pongMillis: Long = 10_000L,
     retryMillis: Long = 1_000L,
+    keepRemoved: Boolean = false,
 ): Flow<TwitchChatState> = channelFlow {
     val channel = login.lowercase()
     if (!ircLogin.matches(channel)) {
         send(TwitchChatState("Channel unavailable.", stopped = true))
         return@channelFlow
     }
-    val room = IrcRoom(channel)
+    val room = IrcRoom(channel, keepRemoved)
+    fun state(status: String, online: Boolean = false, stopped: Boolean = false) = TwitchChatState(status, room.snapshot(), online, stopped, room.rules())
     var failures = 0
     var started = false
     while (isActive) {
@@ -203,20 +245,20 @@ internal fun anonymousChat(
                         when (message.command) {
                             "PING" -> socket.send("PONG :${message.params.lastOrNull().orEmpty()}")
                             "RECONNECT" -> throw IOException("Chat is moving")
-                            "366", "ROOMSTATE" -> if (!joined) {
+                            "366", "ROOMSTATE" -> if (room.apply(message) or !joined) {
                                 joined = true
                                 // New messages wait in the connection meanwhile, so none are missing in between.
                                 if (!started) { started = true; earlier { history(channel) }?.forEach { old -> parseIrc(old)?.let(room::apply) } }
                                 changed = true
                             }
                             "NOTICE" -> if (!joined && message.tags["msg-id"] in setOf("msg_channel_suspended", "msg_banned", "tos_ban")) {
-                                send(TwitchChatState("Chat isn’t available for this channel.", room.snapshot(), stopped = true))
+                                send(state("Chat isn’t available for this channel.", stopped = true))
                                 return@channelFlow
                             }
                             else -> if (room.apply(message)) changed = true
                         }
                     }
-                    if (changed) send(TwitchChatState(if (joined) "Connected" else "Connecting…", room.snapshot(), online = joined))
+                    if (changed) send(state(if (joined) "Connected" else "Connecting…", online = joined))
                 }
             }
         } catch (e: CancellationException) {
@@ -229,10 +271,10 @@ internal fun anonymousChat(
         // A connection that lasted counts as a fresh start, so a long stream can't use up its retries.
         failures = if (joined && System.nanoTime() - since > 60_000_000_000L) 1 else failures + 1
         if (failures > 8) {
-            send(TwitchChatState("Connection lost. Check your network and retry.", room.snapshot(), stopped = true))
+            send(state("Connection lost. Check your network and retry.", stopped = true))
             return@channelFlow
         }
-        send(TwitchChatState("Reconnecting…", room.snapshot()))
+        send(state("Reconnecting…"))
         delay(retryMillis * (1L shl (failures - 1).coerceIn(0, 4)))
     }
 }.flowOn(Dispatchers.IO).conflate()
