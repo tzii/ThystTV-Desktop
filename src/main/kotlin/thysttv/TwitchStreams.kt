@@ -84,7 +84,8 @@ internal class TwitchStreams(
         }
         val route = settings.route
         val token = if (settings.proxyToken && route != null) {
-            try { proxiedGql(route).liveToken(login) } catch (_: HelixException) { throw PlaybackUnavailable(PROXY_FAILED) }
+            // With a status, the proxy worked and Twitch itself refused.
+            try { proxiedGql(route).liveToken(login) } catch (e: HelixException) { throw if (e.status == null) PlaybackUnavailable(PROXY_FAILED) else e }
         } else gql.liveToken(login)
         return playlist("api/v2/channel/hls/${login.lowercase()}", token, "fast_bread=true", live = true, route.takeIf { settings.proxyPlaylist })
     }

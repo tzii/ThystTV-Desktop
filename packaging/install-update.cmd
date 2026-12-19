@@ -4,6 +4,11 @@ rem update\old and the new one from update\new into its place. If that fails, it
 rem Every step can be repeated: Start-ThystTV.cmd runs this again when it was cut off, for example by a shutdown.
 setlocal DisableDelayedExpansion
 cd /d "%~dp0.." 2>nul || exit /b 1
+if not exist "update\installing" goto begin
+rem Cut off while the old version was being put back, or the new one is damaged by now.
+if exist "update\failed" goto undo
+if not exist "update\new\Start-ThystTV.cmd" goto undo
+:begin
 if not exist "update\new\Start-ThystTV.cmd" exit /b 1
 if not exist "update\old" md "update\old"
 echo installing> "update\installing"

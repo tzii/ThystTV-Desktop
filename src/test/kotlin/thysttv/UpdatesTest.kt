@@ -193,6 +193,28 @@ class UpdatesTest {
         }
     }
 
+    @Test fun finishesPuttingTheOldVersionBack() {
+        if (!System.getProperty("os.name").startsWith("Windows")) return
+        installed("0.5.0")
+        val folder = prepare("0.6.0")
+        // The old version was being put back: part of the new one is already deleted, and nothing has been moved yet.
+        app.resolve("update/old").createDirectories()
+        for (part in listOf("runtime", "player-host", "app")) {
+            Files.move(app.resolve(part), app.resolve("update/old/$part"))
+            Files.move(app.resolve("update/new/$part"), app.resolve(part))
+        }
+        Files.delete(app.resolve("app/app.jar"))
+        Files.copy(app.resolve("Start-ThystTV.cmd"), app.resolve("update/old/Start-ThystTV.cmd"))
+        Files.copy(Path.of("packaging/Start-ThystTV.cmd"), app.resolve("Start-ThystTV.cmd"), java.nio.file.StandardCopyOption.REPLACE_EXISTING)
+        app.resolve("update/installing").writeText("installing")
+        app.resolve("update/failed").writeText("failed")
+        runScript(app, "Start-ThystTV.cmd")
+        assertEquals("started 0.5.0", waitForStart())
+        assertEquals(listOf("old 0.5.0", "old 0.5.0", "old 0.5.0"), listOf("runtime/bin/javaw.exe", "app/app.jar", "player-host/host.exe").map { app.resolve(it).readText() })
+        assertTrue(folder.failed())
+        assertFalse(folder.interrupted())
+    }
+
     @Test fun saysThatAnUpdateWasCutOffAndRemovesNothingYet() = runBlocking {
         installed("0.5.0")
         prepare("0.6.0")

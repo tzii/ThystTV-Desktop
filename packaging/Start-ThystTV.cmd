@@ -9,7 +9,7 @@ exit /b 1
 rem An update that was cut off, for example by a shutdown, is finished first. After that it starts ThystTV itself.
 if not "%~1"=="" goto ready
 if not exist "update\installing" goto ready
-if exist "runtime" if exist "app" if exist "player-host" goto ready
+if not exist "update\failed" if exist "runtime\bin\javaw.exe" if exist "app" if exist "player-host" goto ready
 if exist "update\install-update.cmd" "update\install-update.cmd"
 
 :ready

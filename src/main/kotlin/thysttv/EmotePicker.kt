@@ -182,7 +182,10 @@ internal fun EmotePicker(groups: List<EmoteGroup>, recent: List<String>, animate
                 items(shown, key = { it.first }) { (name, emote) ->
                     val touched = remember { MutableInteractionSource() }
                     val over by touched.collectIsHoveredAsState()
-                    LaunchedEffect(over) { if (over) hovered = name else if (hovered == name) hovered = null }
+                    DisposableEffect(over) {
+                        if (over) hovered = name
+                        onDispose { if (hovered == name) hovered = null }
+                    }
                     Box(Modifier.size(44.dp).clip(RoundedCornerShape(8.dp)).background(if (over) look.controlHover else Color.Transparent).hoverable(touched)
                         .pointerHoverIcon(PointerIcon.Hand).clickable(role = Role.Button) { onPick(name) }.semantics { contentDescription = name }.padding(6.dp), contentAlignment = Alignment.Center) {
                         EmotePicture(emote, animate, ticker)

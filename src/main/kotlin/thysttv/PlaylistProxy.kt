@@ -73,7 +73,7 @@ internal data class PlaylistProxy(
 }
 
 internal class ProxyRoute(private val host: String, private val port: Int, user: String, password: String) {
-    // Unresolved, so the address is looked up again for each connection.
+    // Made for each connection, so the address is looked up again.
     val proxy get() = Proxy(Proxy.Type.HTTP, InetSocketAddress(host.removeSurrounding("[", "]"), port))
     val login: Authenticator? = if (user.isBlank()) null else object : Authenticator() {
         /** Only the proxy is told, never the site behind it. */

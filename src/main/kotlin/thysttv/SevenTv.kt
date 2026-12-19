@@ -229,18 +229,18 @@ internal class SevenTvPeople(
             if (batch.isEmpty()) return
             val found = ask(people(batch), "users")
             val wanted = found?.values.orEmpty().mapNotNull { it.at("style").at("activePaintId").id() }.distinct()
+            if (paints.size > MAX_KNOWN) paints.clear()
             for (ids in wanted.filter { it !in paints }.chunked(PAINTS)) {
                 delay(gapMillis)
                 ask(paints(ids), "paints")?.let { answer -> for (id in ids) paints[id] = namePaint(answer["p$id"]) }
             }
-            if (paints.size > MAX_KNOWN) paints.clear()
             val forgotten = mutableListOf<String>()
             synchronized(waiting) {
                 for (id in batch) if (found == null || found["u$id"].at("style").at("activePaintId").id().let { it != null && it !in paints }) askAgain[id] = clock() + AFTER_FAILURE
                 while (askAgain.size > MAX_KNOWN) forgotten += askAgain.keys.first().also(askAgain::remove)
             }
-            if (found != null) Snapshot.withMutableSnapshot {
-                for (id in batch) style(found["u$id"])?.let { styles[id] = it } ?: styles.remove(id)
+            Snapshot.withMutableSnapshot {
+                if (found != null) for (id in batch) style(found["u$id"])?.let { styles[id] = it } ?: styles.remove(id)
                 forgotten.forEach(styles::remove)
             }
             delay(gapMillis)
