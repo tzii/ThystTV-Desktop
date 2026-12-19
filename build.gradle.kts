@@ -108,5 +108,6 @@ tasks.test {
     inputs.property("nativeSmoke", providers.environmentVariable("THYSTTV_NATIVE_SMOKE").orElse("0"))
     inputs.property("liveSmoke", providers.environmentVariable("THYSTTV_LIVE_SMOKE").orElse("0"))
     inputs.property("playerHostSmoke", providers.environmentVariable("THYSTTV_PLAYER_HOST").orElse(""))
+    systemProperty("jdk.http.auth.tunneling.disabledSchemes", "") // As main() does.
     systemProperty("skiko.data.path", layout.buildDirectory.dir("test-skiko").get().asFile.absolutePath)
 }

@@ -58,8 +58,9 @@ class NativeChatTest {
         withTimeout(10_000) {
             val sockets = Channel<FakeSocket>(Channel.UNLIMITED)
             val states = Channel<TwitchChatState>(Channel.UNLIMITED)
+            var joined = false
             val job = launch {
-                anonymousChat("Sample", { FakeSocket().also(sockets::trySend) }, { listOf(message("old", "earlier")) }, retryMillis = 5)
+                anonymousChat("Sample", { FakeSocket().also(sockets::trySend) }, { joined = true; listOf(message("old", "earlier")) }, retryMillis = 5)
                     .collect { states.send(it) }
             }
             suspend fun until(check: (TwitchChatState) -> Boolean): TwitchChatState { while (true) states.receive().let { if (check(it)) return it } }
@@ -67,6 +68,7 @@ class NativeChatTest {
             assertTrue(first.sent.receive().startsWith("CAP REQ"))
             assertTrue(first.sent.receive().matches(Regex("NICK justinfan[0-9]{4}")))
             assertEquals("JOIN #sample", first.sent.receive())
+            assertFalse(joined, "Nothing can be missed between the earlier messages and joining")
             first.frames.send(":tmi.twitch.tv 366 x #sample :End\r\nPING :tmi.twitch.tv\r\n${message("a", "hello")}\r\n")
             assertEquals("PONG :tmi.twitch.tv", first.sent.receive())
             assertEquals(listOf("earlier", "hello"), until { it.online && it.lines.size == 2 }.lines.map { it.text })

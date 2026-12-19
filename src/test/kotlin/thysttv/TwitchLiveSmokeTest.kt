@@ -196,6 +196,16 @@ class TwitchLiveDataTest {
         println("[smoke] ${streams.size} streams, ${games.size} games, ${videos.size} videos, ${clips.size} clips, ${clips.count { it.sourceVodId.isNotEmpty() }} with a source video")
     }
 
+    @Test fun qualitiesArriveThroughAnHttpProxyWithAPassword() = check {
+        val login = gql.popular().first().login
+        TestProxy(connects = true).use { proxy ->
+            val settings = PlaylistProxy(proxyToken = true, proxyPlaylist = true, host = "127.0.0.1", port = proxy.port, user = "viewer", password = "p:ss")
+            assertTrue(TwitchStreams(proxy = { settings }) { error("Not asked directly") }.live(login).isNotEmpty())
+            val reached = proxy.asked.filter { it.second != null }.map { it.first.substringAfter(' ').substringBefore(':') }
+            assertEquals(setOf("gql.twitch.tv", "usher.ttvnw.net"), reached.toSet())
+        }
+    }
+
     @Test fun channelEventsArriveSignedOut() = check {
         val stream = gql.popular().first()
         val event = channelEvents(stream.broadcasterId).first { it is ChannelEvent.Viewers } as ChannelEvent.Viewers

@@ -127,13 +127,17 @@ class TwitchChatTest {
         val state = MutableStateFlow(TwitchChatState())
         val earlier = listOf("@id=one;user-id=46;display-name=Alba :alba!a@b PRIVMSG #room :First", "@id=two;user-id=46;display-name=Alba :alba!a@b PRIVMSG #room :Second",
             "@id=x;user-id=46;display-name=Alba :alba!a@b PRIVMSG #other :Elsewhere")
-        val job = launch { twitchChat(session, "52", wire, history = { chatLines("Room", earlier) }).collect { state.value = it } }
+        val asked = kotlinx.coroutines.CompletableDeferred<Unit>()
+        val answer = kotlinx.coroutines.CompletableDeferred<Unit>()
+        val job = launch { twitchChat(session, "52", wire, history = { asked.complete(Unit); answer.await(); chatLines("Room", earlier) }).collect { state.value = it } }
         try {
             val socket = wire.awaitSocket()
+            assertFalse(asked.isCompleted, "Nothing can be missed between the earlier messages and joining")
             socket.emit(welcome("first"))
-            assertEquals(listOf("First", "Second"), withTimeout(3_000) { state.first { it.online } }.lines.map { it.text })
+            withTimeout(3_000) { asked.await() }
             socket.emit(event("two"))
             socket.emit(event("three"))
+            answer.complete(Unit)
             assertEquals(listOf("one", "two", "three"), withTimeout(3_000) { state.first { it.lines.size > 2 } }.lines.map { it.id })
         } finally { job.cancelAndJoin() }
         val failing = Wire()

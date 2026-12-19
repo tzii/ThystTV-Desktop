@@ -59,7 +59,7 @@ class TwitchAccountUiTest {
         assertEquals(true to true, backend.consent)
     }
 
-    private fun vault(dir: Path) = TwitchSessionStore(dir.resolve("session.bin"), { it.reversedArray() }, { it.reversedArray() })
+    private fun vault(dir: Path) = TwitchSessionStore(SealedFile(dir.resolve("session.bin"), { it.reversedArray() }, { it.reversedArray() }))
 
     @Test fun savedSignInIsRestoredRenewedAndForgottenOnSignOut() = runBlocking {
         val dir = Files.createTempDirectory("thysttv-session")
@@ -134,7 +134,7 @@ class TwitchAccountUiTest {
         if (!com.sun.jna.Platform.isWindows()) return
         val dir = Files.createTempDirectory("thysttv-session")
         try {
-            val store = TwitchSessionStore(dir.resolve("session.bin"))
+            val store = TwitchSessionStore(SealedFile(dir.resolve("session.bin")))
             assertTrue(store.save(sampleSession()))
             val raw = Files.readAllBytes(dir.resolve("session.bin")).toString(Charsets.ISO_8859_1)
             for (secret in listOf("fake-access", "sample_account", "publicid")) assertFalse(raw.contains(secret))

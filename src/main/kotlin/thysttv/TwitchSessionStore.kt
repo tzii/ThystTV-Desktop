@@ -1,36 +1,14 @@
 package thysttv
 
 import com.sun.jna.Platform
-import com.sun.jna.platform.win32.Crypt32Util
-import com.sun.jna.platform.win32.WinCrypt
 import kotlinx.serialization.json.*
-import java.io.IOException
-import java.nio.file.Files
-import java.nio.file.Path
 
-/**
- * Keeps one sign-in between launches. Windows encrypts it for the current Windows account (DPAPI), so a copy of the
- * file is useless on another computer or to another user. Without that protection nothing is ever written.
- */
-internal class TwitchSessionStore(
-    private val file: Path,
-    private val protect: (ByteArray) -> ByteArray = { Crypt32Util.cryptProtectData(it, WinCrypt.CRYPTPROTECT_UI_FORBIDDEN) },
-    private val unprotect: (ByteArray) -> ByteArray = { Crypt32Util.cryptUnprotectData(it, WinCrypt.CRYPTPROTECT_UI_FORBIDDEN) },
-) {
-    fun exists(): Boolean = Files.isRegularFile(file)
-
-    @Synchronized
-    fun load(): TwitchSession? = try {
-        LocalData.read(file, MAX_BYTES)?.let { read(unprotect(it).toString(Charsets.UTF_8)) }
-    } catch (_: RuntimeException) { null } catch (_: LinkageError) { null }
-
-    @Synchronized
-    fun save(session: TwitchSession): Boolean = try {
-        LocalData.write(file, protect(write(session).toByteArray()))
-    } catch (_: RuntimeException) { false } catch (_: LinkageError) { false }
-
-    @Synchronized
-    fun clear(): Boolean = try { Files.deleteIfExists(file); true } catch (_: IOException) { false } catch (_: SecurityException) { false }
+/** Keeps one sign-in between launches, encrypted for this Windows account. */
+internal class TwitchSessionStore(private val file: SealedFile) {
+    fun exists(): Boolean = file.exists()
+    fun load(): TwitchSession? = file.load(MAX_BYTES, ::read)
+    fun save(session: TwitchSession): Boolean = file.save { write(session) }
+    fun clear(): Boolean = file.clear()
 
     private fun write(session: TwitchSession) = buildJsonObject {
         put("format", FORMAT)
@@ -61,7 +39,7 @@ internal class TwitchSessionStore(
         /** Null where the sign-in can't be encrypted, so it stays in memory there. */
         fun forThisComputer(): TwitchSessionStore? {
             if (!Platform.isWindows()) return null
-            return TwitchSessionStore(LocalData.path("twitch-session-v1.bin"))
+            return TwitchSessionStore(SealedFile(LocalData.path("twitch-session-v1.bin")))
         }
     }
 }

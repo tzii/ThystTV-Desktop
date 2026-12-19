@@ -178,10 +178,16 @@ internal class UpdateFolder(private val app: Path) {
     val zip: Path = folder.resolve("ThystTV.zip")
 
     /** Whether the last update didn't go through and the old version is still here. Says so once. */
-    fun failed(): Boolean = try { folder.resolve("failed").deleteIfExists() } catch (_: IOException) { false }
+    fun failed(): Boolean = said("failed")
+
+    /** Whether installing was cut off, while ThystTV can still start. Says so once. */
+    fun interrupted(): Boolean = said("installing")
+
+    private fun said(name: String) = try { folder.resolve(name).deleteIfExists() } catch (_: IOException) { false }
 
     fun start() {
         clear()
+        if (folder.resolve("old").exists() || fresh.exists()) throw UpdateProblem("What the last update left behind is still in use. Restart your PC and try again.")
         try { Files.createDirectories(folder) } catch (_: IOException) {
             throw UpdateProblem("ThystTV can’t write to its own folder. Download the new version from its page instead.")
         }
@@ -291,6 +297,10 @@ internal class AppUpdates(
         if (runInterruptible(Dispatchers.IO) { folder.failed() }) {
             state = UpdateState.Failed("The update couldn’t be installed, because some of ThystTV’s files were still in use. Version $version is unchanged.")
             showing = true
+        } else if (runInterruptible(Dispatchers.IO) { folder.interrupted() }) {
+            state = UpdateState.Failed("The last update was cut off before it was finished. Check for updates to install it again.")
+            showing = true
+            return // Nothing is removed yet, in case something is missing.
         }
         // The old version stays on disk until the new one has proven that it runs.
         delay(settleMillis)

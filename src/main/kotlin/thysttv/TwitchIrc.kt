@@ -157,6 +157,15 @@ internal suspend fun recentMessages(login: String): List<String> {
 internal fun chatLines(login: String, raw: List<String>): List<TwitchChatLine> =
     IrcRoom(login.lowercase()).also { room -> raw.forEach { parseIrc(it)?.let(room::apply) } }.snapshot()
 
+/** Earlier messages are optional: a slow or failing service must not hold up live chat for long. */
+internal suspend fun <T> earlier(load: suspend () -> T): T? = try {
+    withTimeoutOrNull(3_000) { load() }
+} catch (e: CancellationException) {
+    throw e
+} catch (_: Exception) {
+    null
+}
+
 /** Live chat without an account. Nothing is sent except the join and keepalive replies. */
 internal fun anonymousChat(
     login: String,
@@ -173,13 +182,7 @@ internal fun anonymousChat(
     }
     val room = IrcRoom(channel)
     var failures = 0
-    // Earlier messages are optional: a slow or failing service must not hold up live chat.
-    try {
-        withTimeoutOrNull(3_000) { history(channel) }?.forEach { raw -> parseIrc(raw)?.let(room::apply) }
-    } catch (e: CancellationException) {
-        throw e
-    } catch (_: Exception) {
-    }
+    var started = false
     while (isActive) {
         var joined = false
         val since = System.nanoTime()
@@ -202,6 +205,8 @@ internal fun anonymousChat(
                             "RECONNECT" -> throw IOException("Chat is moving")
                             "366", "ROOMSTATE" -> if (!joined) {
                                 joined = true
+                                // New messages wait in the connection meanwhile, so none are missing in between.
+                                if (!started) { started = true; earlier { history(channel) }?.forEach { old -> parseIrc(old)?.let(room::apply) } }
                                 changed = true
                             }
                             "NOTICE" -> if (!joined && message.tags["msg-id"] in setOf("msg_channel_suspended", "msg_banned", "tos_ban")) {

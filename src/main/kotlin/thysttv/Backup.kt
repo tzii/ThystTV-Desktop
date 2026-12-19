@@ -40,7 +40,7 @@ internal class Backup(private val folder: Path = LocalData.path("settings-v1.txt
     /** What was there before the last restore. */
     val previous: Path = folder.resolve("before-restore.json")
 
-    fun save(target: Path): Boolean = LocalData.write(target, collect())
+    fun save(target: Path): Boolean = collect().let { it.size <= MAX_BYTES && LocalData.write(target, it) }
 
     /** Returns false if the file isn't a ThystTV backup. Otherwise the next start restores it. */
     fun restoreLater(source: Path): Boolean {
@@ -48,12 +48,12 @@ internal class Backup(private val folder: Path = LocalData.path("settings-v1.txt
         return parse(bytes) != null && LocalData.write(waiting, bytes)
     }
 
-    /** Puts a waiting backup back. Call this before anything is loaded. Returns whether there was one. */
-    fun finishRestore(): Boolean {
+    /** Puts a waiting backup back. Call this before anything is loaded. Null when there was none, false when it didn’t work. */
+    fun finishRestore(): Boolean? {
         try {
             // If the app stops halfway, the next start repeats the second half and keeps the copy of the old data.
             if (!restoring.exists()) {
-                if (!waiting.exists()) return false
+                if (!waiting.exists()) return null
                 if (!LocalData.write(previous, collect())) return false
                 Files.move(waiting, restoring, ATOMIC_MOVE)
             }
@@ -98,11 +98,11 @@ internal class Backup(private val folder: Path = LocalData.path("settings-v1.txt
     companion object {
         private const val FORMAT = "thysttv-desktop-backup/1"
         private const val LAYOUTS = "chat-layouts/"
-        private const val MAX_FILE = 8 shl 20
-        private const val MAX_BYTES = 40 shl 20
+        private const val MAX_FILE = 16 shl 20
+        private const val MAX_BYTES = 64 shl 20
         private const val MAX_LAYOUTS = 5_000
         private val LAYOUT = Regex("chat-layouts/channel-[A-Za-z0-9_-]{1,160}\\.txt")
-        private val NAMES = listOf("settings-v1.txt", "library-v1.txt", "spoiler-rules-v1.json", "twitch-shelf-v1.json", "twitch-links-v1.txt",
+        val NAMES = listOf("settings-v1.txt", "library-v1.txt", "spoiler-rules-v1.json", "twitch-shelf-v1.json", "twitch-links-v1.txt",
             "twitch-vod-resume-v1.txt", "local-resume-v1.txt", "twitch-watch-v1.json", "watch-stats-v1.txt",
             "recent-emotes-v1.json")
     }

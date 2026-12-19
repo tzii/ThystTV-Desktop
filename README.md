@@ -46,10 +46,10 @@ Twitch's own player can be used while signed in, through the WebView2 runtime th
 
 There is no ThystTV server, tracking or telemetry. The app talks to Twitch and, for chat, to:
 
-- `7tv.io`, `betterttv.net` and `frankerfacez.com` for their emotes. They can see which channel's emotes are loaded. For name colors, badges and personal emotes, 7TV is also asked about the people writing in that chat, by their Twitch user number.
+- `7tv.io`, `betterttv.net` and `frankerfacez.com` for their emotes. They can see which channel's emotes are loaded. For name colors, badges and personal emotes, 7TV is also asked about the people writing in that chat, by their Twitch user number, and about you while you can write there.
 - `recent-messages.robotty.de` for messages from before you joined. It can see the channel name.
 
-Each can be turned off in **Settings**, the 7TV name colors also on their own. GitHub is asked for a newer version only when you choose **Check for updates** or turn on the weekly check.
+Each can be turned off in **Settings**, the 7TV name colors also on their own. If you set up a playlist proxy there, whoever runs it can see which channels you open. GitHub is asked for a newer version only when you choose **Check for updates** or turn on the weekly check.
 
 Follows, history, watch stats, progress and settings stay on this PC, in `%LOCALAPPDATA%\ThystTV-Preview`.
 

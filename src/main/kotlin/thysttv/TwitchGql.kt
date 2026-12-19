@@ -34,11 +34,12 @@ internal suspend fun webBytes(uri: URI, limit: Int): ByteArray? = runInterruptib
 
 /** Bounded HTTPS request. Redirects are not followed, so headers can't reach another host. */
 internal suspend fun webRequest(
-    uri: URI, headers: Map<String, String> = emptyMap(), body: String? = null, limit: Int = GQL_LIMIT,
+    uri: URI, headers: Map<String, String> = emptyMap(), body: String? = null, limit: Int = GQL_LIMIT, through: ProxyRoute? = null,
 ): HelixReply = runInterruptible(Dispatchers.IO) {
     require(uri.scheme == "https")
-    val connection = uri.toURL().openConnection() as HttpsURLConnection
+    val connection = uri.toURL().let { if (through == null) it.openConnection() else it.openConnection(through.proxy) } as HttpsURLConnection
     try {
+        through?.login?.let(connection::setAuthenticator)
         connection.instanceFollowRedirects = false
         connection.useCaches = false
         connection.connectTimeout = 8_000
@@ -67,9 +68,11 @@ private val deviceId = SecureRandom().let { random ->
     String(CharArray(32) { alphabet[random.nextInt(alphabet.length)] })
 }
 
-private suspend fun gqlPost(body: String): HelixReply = webRequest(
-    URI("https://gql.twitch.tv/gql"), mapOf("Client-Id" to PUBLIC_CLIENT, "X-Device-Id" to deviceId), body,
+private suspend fun gqlPost(body: String, through: ProxyRoute? = null): HelixReply = webRequest(
+    URI("https://gql.twitch.tv/gql"), mapOf("Client-Id" to PUBLIC_CLIENT, "X-Device-Id" to deviceId), body, through = through,
 )
+
+internal fun gqlThrough(proxy: ProxyRoute) = TwitchGql { gqlPost(it, proxy) }
 
 internal class PlaybackToken(val signature: String, val value: String) {
     override fun toString() = "PlaybackToken(redacted)"
@@ -83,7 +86,7 @@ internal data class VodCommentPage(val lines: List<TwitchChatLine>, val next: St
  * Signed-out browsing, playback tokens and recorded chat, ported from the Android app's requests.
  * No account token is ever sent here; account features stay on the documented Helix API.
  */
-internal class TwitchGql(private val post: suspend (String) -> HelixReply = ::gqlPost) {
+internal class TwitchGql(private val post: suspend (String) -> HelixReply = { gqlPost(it) }) {
     suspend fun popular(gameId: String? = null): List<HelixItem> {
         if (gameId == null) return nodes(query("query(\$n:Int){streams(first:\$n){edges{node{$STREAM}}}}",
             "n" to JsonPrimitive(PAGE)).obj("streams")).mapNotNull(::stream)

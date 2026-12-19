@@ -27,6 +27,7 @@ Compared with ThystTV for Android 1.8.0. "Seen" means it was used in the running
 | Notices when followed channels go live | Only while the app is open | Tested; see [WINDOWS-QA.md](WINDOWS-QA.md) |
 | Position shared through a folder you sync | Needs a sign-in to the same account on both devices | Only tested with sample files |
 | Sign in with a code | | Seen, tested; signing out only tested |
+| Playlist proxy: an address of your own, or an HTTP proxy | For looking up live streams. Saved encrypted and not part of a backup | Seen, tested with a proxy on the same PC |
 | Themes: like Windows, dark, black, light | The player stays dark in the light theme | Seen, tested |
 | Backup and restore | One file with follows, history, progress and settings. It can't be exchanged with Android's | Seen, tested |
 | In-app updates | From the GitHub releases, once there are any. Checking weekly is off by default | Seen with a pretend release on the same PC, tested |
@@ -37,8 +38,8 @@ Compared with ThystTV for Android 1.8.0. "Seen" means it was used in the running
 | --- | --- |
 | Resume position synced with Twitch, voting and predicting in the app, Channel Points | Twitch offers these only to its own apps' sign-in. Android can use one; the desktop app uses the public sign-in |
 | Evening out loud and quiet sound | The FFmpeg that comes with the player has no compressor |
-| Playlist proxy | Not ported |
-| Chat translation | Not ported |
+| Using the proxy only while an ad plays | The player loads the video itself, so only the requests before it can take another way |
+| Chat translation | Android translates on the device with Google’s ML Kit, which doesn’t run on Windows |
 | Cast, gestures, TV and tablet layouts | Specific to Android devices |
 
 ## Only on the desktop

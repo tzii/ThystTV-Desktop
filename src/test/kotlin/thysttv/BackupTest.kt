@@ -11,6 +11,7 @@ import kotlin.io.path.writeText
 import kotlin.test.Test
 import kotlin.test.assertEquals
 import kotlin.test.assertFalse
+import kotlin.test.assertNull
 import kotlin.test.assertTrue
 
 class BackupTest {
@@ -45,7 +46,7 @@ class BackupTest {
         val settings = DesktopSettingsStore(data.resolve("settings-v1.txt"))
         assertEquals(90, settings.load().volume, "Nothing changes while the app still runs")
 
-        assertTrue(Backup(data).finishRestore())
+        assertEquals(true, Backup(data).finishRestore())
         assertEquals(40, settings.load().volume)
         assertEquals(ThemeChoice.Light, settings.load().theme)
         assertEquals(.3f, layouts.load("sample")?.y)
@@ -53,7 +54,7 @@ class BackupTest {
         assertFalse(data.resolve("watch-stats-v1.txt").exists())
         assertEquals("secret sign-in", data.resolve("twitch-session-v1.bin").readText())
         assertTrue("volume=90" in backup.previous.readText())
-        assertFalse(Backup(data).finishRestore(), "Only once")
+        assertNull(Backup(data).finishRestore(), "Only once")
         assertTrue(data.listDirectoryEntries("restor*").isEmpty())
     }
 
@@ -66,7 +67,7 @@ class BackupTest {
         // The same again, as if the app had stopped after the first file.
         Files.copy(file, data.resolve("restoring-v1.json"))
         data.resolve("settings-v1.txt").deleteIfExists()
-        assertTrue(Backup(data).finishRestore())
+        assertEquals(true, Backup(data).finishRestore())
         assertEquals(40, DesktopSettingsStore(data.resolve("settings-v1.txt")).load().volume)
         assertTrue("volume=90" in backup.previous.readText())
     }
@@ -80,7 +81,7 @@ class BackupTest {
         file.writeText("{\"format\":\"thysttv-desktop-backup/1\",\"files\":{\"library-v1.txt\":\"a\",\"../evil.txt\":\"b\"," +
             "\"chat-layouts/channel-../../evil.txt\":\"c\",\"twitch-session-v1.bin\":\"d\"}}")
         assertTrue(backup.restoreLater(file))
-        assertTrue(backup.finishRestore())
+        assertEquals(true, backup.finishRestore())
         assertEquals(setOf("library-v1.txt", "chat-layouts", "before-restore.json"), data.listDirectoryEntries().map { it.name }.toSet())
         assertFalse(data.resolveSibling("evil.txt").exists())
     }

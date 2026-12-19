@@ -16,19 +16,20 @@ internal data class TwitchQuality(
 }
 
 internal const val AUDIO_QUALITY = "Audio only"
+private const val PROXY_FAILED = "Couldn’t reach Twitch through your HTTP proxy. Check Playlist proxy in Settings."
 
 internal fun qualityLabel(height: Int?, fps: Int?): String? =
     height?.let { if (fps != null && fps > 30) "${it}p$fps" else "${it}p" }
 
 private val attribute = Regex("([A-Z0-9-]+)=(\"[^\"]*\"|[^,]*)")
 
-/** Read a multivariant playlist. Unknown tags are ignored; only HTTPS variants are kept. */
-internal fun parseQualities(playlist: String): List<TwitchQuality> {
+/** Read a multivariant playlist. Unknown tags are ignored; only HTTPS variants are kept. [from] completes short addresses in it. */
+internal fun parseQualities(playlist: String, from: URI? = null): List<TwitchQuality> {
     if (!playlist.trimStart('\uFEFF', ' ', '\n', '\r').startsWith("#EXTM3U")) return emptyList()
     val found = mutableListOf<TwitchQuality>()
     var pending: Map<String, String>? = null
     for (raw in playlist.lineSequence()) {
-        val line = raw.trim()
+        val line = raw.trim().let { if (from == null || it.isEmpty() || it.startsWith("#")) it else runCatching { from.resolve(it).toString() }.getOrDefault("") }
         if (line.startsWith("#EXT-X-STREAM-INF:")) {
             pending = attribute.findAll(line.substringAfter(':')).associate { it.groupValues[1] to it.groupValues[2].trim('"') }
         } else if (line.isNotEmpty() && !line.startsWith("#")) {
@@ -65,11 +66,27 @@ internal fun pickQuality(qualities: List<TwitchQuality>, preferred: String?): Tw
 /** Resolves Twitch media to playlists for the native player, as the Android app does. Signed out. */
 internal class TwitchStreams(
     private val gql: TwitchGql = TwitchGql(),
+    private val proxy: suspend () -> PlaylistProxy = { PlaylistProxies.current() },
+    private val proxiedGql: (ProxyRoute) -> TwitchGql = ::gqlThrough,
+    private val proxiedGet: suspend (URI, ProxyRoute) -> HelixReply = { uri, route -> webRequest(uri, through = route) },
     private val get: suspend (URI) -> HelixReply = { webRequest(it) },
 ) {
-    suspend fun live(login: String): List<TwitchQuality> {
-        val token = gql.liveToken(login)
-        return playlist("api/v2/channel/hls/${login.lowercase()}", token, "fast_bread=true", live = true)
+    /** [onProxyFailed] is told when the viewer's own address gave no playlist and Twitch was asked instead. */
+    suspend fun live(login: String, onProxyFailed: () -> Unit = {}): List<TwitchQuality> {
+        val settings = proxy()
+        if (settings.useAddress) {
+            val address = settings.addressFor(login.lowercase())
+            val found = try {
+                address?.let { uri -> get(uri).takeIf { it.status == 200 }?.let { parseQualities(it.body, uri) } }
+            } catch (_: java.io.IOException) { null } catch (_: HelixException) { null }
+            if (!found.isNullOrEmpty()) return found
+            onProxyFailed()
+        }
+        val route = settings.route
+        val token = if (settings.proxyToken && route != null) {
+            try { proxiedGql(route).liveToken(login) } catch (_: HelixException) { throw PlaybackUnavailable(PROXY_FAILED) }
+        } else gql.liveToken(login)
+        return playlist("api/v2/channel/hls/${login.lowercase()}", token, "fast_bread=true", live = true, route.takeIf { settings.proxyPlaylist })
     }
 
     suspend fun video(videoId: String): List<TwitchQuality> =
@@ -77,12 +94,13 @@ internal class TwitchStreams(
 
     suspend fun clip(slug: String): List<TwitchQuality> = gql.clipQualities(slug)
 
-    private suspend fun playlist(path: String, token: PlaybackToken, extra: String, live: Boolean): List<TwitchQuality> {
+    private suspend fun playlist(path: String, token: PlaybackToken, extra: String, live: Boolean, through: ProxyRoute? = null): List<TwitchQuality> {
         val reply = try {
-            get(URI("https://usher.ttvnw.net/$path.m3u8?allow_source=true&allow_audio_only=true&$extra" +
-                "&p=${Random.nextInt(9_999_999)}&supported_codecs=h264&sig=${encode(token.signature)}&token=${encode(token.value)}"))
+            val uri = URI("https://usher.ttvnw.net/$path.m3u8?allow_source=true&allow_audio_only=true&$extra" +
+                "&p=${Random.nextInt(9_999_999)}&supported_codecs=h264&sig=${encode(token.signature)}&token=${encode(token.value)}")
+            if (through == null) get(uri) else proxiedGet(uri, through)
         } catch (e: java.io.IOException) {
-            throw PlaybackUnavailable("Couldn’t reach Twitch. Check your connection and retry.")
+            throw PlaybackUnavailable(if (through == null) "Couldn’t reach Twitch. Check your connection and retry." else PROXY_FAILED)
         }
         if (reply.status != 200) throw refusal(reply, live)
         return parseQualities(reply.body).ifEmpty { throw PlaybackUnavailable("Twitch returned no playable quality.") }

@@ -85,6 +85,7 @@ internal fun sevenTvUpdates(
     var failures = 0
     var missed = false
     while (true) {
+        val since = System.nanoTime()
         try {
             connect().use { socket ->
                 // The server names its heartbeat interval when the connection opens. Three missed ones mean it is gone.
@@ -99,12 +100,10 @@ internal fun sevenTvUpdates(
                     val data = message.at("d")
                     when ((message.at("op") as? JsonPrimitive)?.intOrNull) {
                         HELLO -> {
-                            failures = 0
                             (data.at("heartbeat_interval") as? JsonPrimitive)?.longOrNull?.let { silence = it.coerceIn(5_000, 120_000) * 3 }
                             if (missed) {
                                 // Something may have changed while the connection was down.
-                                sevenTvChannel(channelId, get)?.let { if (it != set) { set = it; emit(set) } }
-                                missed = false
+                                sevenTvChannel(channelId, get)?.let { missed = false; if (it != set) { set = it; emit(set) } }
                             }
                             subscribe("emote_set.update", set.id)
                             set.owner?.let { subscribe("user.update", it) }
@@ -128,6 +127,8 @@ internal fun sevenTvUpdates(
         } catch (_: Exception) {
             currentCoroutineContext().ensureActive()
             missed = true
+            // Only a connection that lasted counts as working, so a server that hangs up after its greeting isn't asked all the time.
+            if (System.nanoTime() - since > 60_000_000_000) failures = 0
             delay(retryMillis * (1L shl failures.coerceAtMost(6)))
             failures++
         }
@@ -188,7 +189,7 @@ internal fun namePaint(root: JsonElement?): NamePaint? {
 
 /**
  * Name paints, badges and personal emotes of the people in chat. 7TV is asked once for each person, many at a time.
- * It gets the Twitch user numbers of people whose messages are shown, and nothing about the account of the viewer.
+ * It gets the Twitch user numbers of people whose messages are shown, and the viewer’s own when they can write in that chat.
  */
 internal class SevenTvPeople(
     private val scope: CoroutineScope,
@@ -209,6 +210,7 @@ internal class SevenTvPeople(
 
     fun seen(userIds: Collection<String>) = synchronized(waiting) {
         for (id in userIds) if (twitchId.matches(id) && (askAgain[id] ?: Long.MIN_VALUE) <= clock()) {
+            askAgain.remove(id) // Back in at the end, so the people seen longest ago are forgotten first.
             askAgain[id] = clock() + FRESH
             waiting += id
         }
@@ -221,7 +223,7 @@ internal class SevenTvPeople(
         while (true) {
             val batch = synchronized(waiting) {
                 // In a very busy chat the newest people are the ones still on screen.
-                while (waiting.size > MAX_WAITING) waiting.remove(waiting.first())
+                while (waiting.size > MAX_WAITING) waiting.first().let { waiting.remove(it); askAgain.remove(it) }
                 waiting.take(BATCH).also { waiting.removeAll(it.toSet()); if (it.isEmpty()) working = false }
             }
             if (batch.isEmpty()) return
@@ -231,13 +233,15 @@ internal class SevenTvPeople(
                 delay(gapMillis)
                 ask(paints(ids), "paints")?.let { answer -> for (id in ids) paints[id] = namePaint(answer["p$id"]) }
             }
+            if (paints.size > MAX_KNOWN) paints.clear()
+            val forgotten = mutableListOf<String>()
             synchronized(waiting) {
                 for (id in batch) if (found == null || found["u$id"].at("style").at("activePaintId").id().let { it != null && it !in paints }) askAgain[id] = clock() + AFTER_FAILURE
-                while (askAgain.size > MAX_KNOWN) askAgain.remove(askAgain.keys.first())
+                while (askAgain.size > MAX_KNOWN) forgotten += askAgain.keys.first().also(askAgain::remove)
             }
             if (found != null) Snapshot.withMutableSnapshot {
                 for (id in batch) style(found["u$id"])?.let { styles[id] = it } ?: styles.remove(id)
-                if (styles.size > MAX_KNOWN) styles.keys.take(styles.size - MAX_KNOWN).forEach(styles::remove)
+                forgotten.forEach(styles::remove)
             }
             delay(gapMillis)
         }

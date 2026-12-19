@@ -72,7 +72,9 @@ internal object FileWindows {
                     try { Path.of(path.getWideString(0)) } finally { Ole32.INSTANCE.CoTaskMemFree(path) }
                 }
             }
-        } catch (_: IOException) {
+        } catch (_: Exception) {
+            null
+        } catch (_: LinkageError) {
             null
         } finally {
             if (ready >= 0) Ole32.INSTANCE.CoUninitialize()

@@ -1,12 +1,14 @@
 @echo off
 rem ThystTV runs a copy of this from its "update" folder after it has closed. It moves the running version to
 rem update\old and the new one from update\new into its place. If that fails, it puts the old version back.
-setlocal
+rem Every step can be repeated: Start-ThystTV.cmd runs this again when it was cut off, for example by a shutdown.
+setlocal DisableDelayedExpansion
 cd /d "%~dp0.." 2>nul || exit /b 1
 if not exist "update\new\Start-ThystTV.cmd" exit /b 1
 if not exist "update\old" md "update\old"
+echo installing> "update\installing"
 
-for %%F in ("update\new\*.*") do if exist "%%~nxF" copy /y "%%~nxF" "update\old\" >nul
+for %%F in ("update\new\*.*") do if exist "%%~nxF" if not exist "update\old\%%~nxF" copy /y "%%~nxF" "update\old\" >nul
 call :all "" "update\old\" || goto undo
 call :all "update\new\" "" || goto undo
 if not exist "runtime\bin\javaw.exe" goto undo
@@ -22,20 +24,21 @@ for %%D in (app runtime player-host) do if exist "update\old\%%D" (
 copy /y "update\old\*.*" . >nul 2>nul
 
 :start
-.\Start-ThystTV.cmd
+del "update\installing" 2>nul
+.\Start-ThystTV.cmd installed
 exit /b
 
 rem The folder with Java goes first: it is in use until the app has closed completely.
 :all
-for %%D in (runtime player-host app) do call :one "%~1%%D" "%~2%%D" || exit /b 1
+for %%D in (runtime player-host app) do if not exist "%~2%%D" call :one "%~1%%D" "%~2%%D" || exit /b 1
 exit /b 0
 
 rem Windows refuses to move a folder while a file in it is in use, so this waits up to half a minute.
 :one
-if not exist "%~1" exit /b 0
 set /a TRIES=0
 :again
-move "%~1" "%~2" >nul 2>nul && exit /b 0
+if not exist "%~1" exit /b 0
+if not exist "%~2" move "%~1" "%~2" >nul 2>nul && exit /b 0
 set /a TRIES+=1
 if %TRIES% geq 30 exit /b 1
 ping -n 2 127.0.0.1 >nul

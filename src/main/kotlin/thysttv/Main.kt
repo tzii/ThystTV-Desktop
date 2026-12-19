@@ -93,8 +93,9 @@ private fun miniBounds(window: java.awt.Window, video: Pair<Int, Int>?): java.aw
 fun main() {
     DesktopPerformance.start()
     val folder = claimDataFolder() ?: return sayAlreadyOpen()
-    Backup().finishRestore()
+    if (Backup().finishRestore() == false) say("The backup couldn’t be put back completely. Restore it again in Settings.")
     StartupArchive.later()
+    ProxyRoute.allowPasswords()
     var afterClose: () -> Unit = {}
     val fixture = SampleFixture()
     try {
@@ -102,6 +103,7 @@ fun main() {
             val windowState = rememberWindowState(width = 1160.dp, height = 750.dp)
             val twitchAccount = rememberTwitchAccount()
             val playerScope = rememberCoroutineScope()
+            remember { PlaylistProxies.start(playerScope) }
             val localResume = remember { LocalResumeStore() }
             var pickingFile by remember { mutableStateOf(false) }
             var pickingChat by remember { mutableStateOf(false) }
@@ -182,6 +184,7 @@ fun main() {
             val twitchLogStore = remember { TwitchWatchLogStore() }
             var twitchLog by remember { mutableStateOf(twitchLogStore.load()) }
             var activeDialog by remember { mutableStateOf<LibraryDialog?>(null) }
+            var settingProxy by remember { mutableStateOf(false) }
             var playbackMode by remember { mutableStateOf("Video") }
             var modeNotice by remember { mutableStateOf<String?>(null) }
             var resumeAfterChat by remember { mutableStateOf(false) }
@@ -619,6 +622,7 @@ fun main() {
                         }
                         player.playUri(source, startPositionMillis = current.startMillis)
                         loadedRequestId = current.requestId
+                        twitch?.notice?.let { modeNotice = it }
                     }
                 } catch (e: CancellationException) {
                     throw e
@@ -1086,6 +1090,7 @@ fun main() {
                         when (activeDialog) {
                             LibraryDialog.Settings -> DesktopSettingsDialog(settings, { saveSettings(it) }, { activeDialog = null; backupResult = null }) {
                                 BackupSection(backupResult, onSave = { savingBackup = true }, onRestore = { pickingBackup = true })
+                                ProxySection { settingProxy = true }
                                 UpdateSection(updates)
                             }
                             LibraryDialog.Stats -> WatchStatsDialog(stats, twitchLog, onClear = {
@@ -1096,6 +1101,11 @@ fun main() {
                             }) { activeDialog = null }
                             LibraryDialog.Twitch -> TwitchLinksDialog { activeDialog = null }
                             null -> Unit
+                        }
+                        // On top of the settings, so what was changed there isn’t lost.
+                        if (settingProxy) {
+                            val saved by produceState<PlaylistProxy?>(null) { value = PlaylistProxies.current() }
+                            saved?.let { ProxyDialog(it, PlaylistProxies::save) { settingProxy = false } }
                         }
                     }
                 }
@@ -1113,5 +1123,5 @@ fun main() {
             folder.close()
         }
     }
-    afterClose()
+    try { afterClose() } catch (_: java.io.IOException) { say("ThystTV couldn’t start again. Open it yourself.") }
 }

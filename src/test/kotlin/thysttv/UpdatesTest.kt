@@ -13,6 +13,7 @@ import java.util.zip.ZipEntry
 import java.util.zip.ZipOutputStream
 import kotlin.io.path.createDirectories
 import kotlin.io.path.createParentDirectories
+import kotlin.io.path.deleteIfExists
 import kotlin.io.path.exists
 import kotlin.io.path.readText
 import kotlin.io.path.writeBytes
@@ -73,6 +74,17 @@ class UpdatesTest {
         folder.unpack()
     }
 
+    /** The script can still be ending when the app has started. The app waits a minute for that. */
+    private fun clear(folder: UpdateFolder) {
+        val until = System.nanoTime() + TimeUnit.SECONDS.toNanos(20)
+        while (true) {
+            folder.clear()
+            if (!app.resolve("update").exists()) return
+            check(System.nanoTime() < until) { "Not removed" }
+            Thread.sleep(50)
+        }
+    }
+
     private fun waitForStart(): String {
         val started = app.resolve("started.txt")
         val until = System.nanoTime() + TimeUnit.SECONDS.toNanos(20)
@@ -125,8 +137,7 @@ class UpdatesTest {
         val folder = UpdateFolder(app).apply { start(); zip.writeBytes(evil) }
         assertFailsWith<UpdateProblem> { folder.unpack() }
         assertFalse(app.resolveSibling("evil.txt").exists())
-        folder.clear()
-        assertFalse(app.resolve("update").exists())
+        clear(folder)
     }
 
     @Test fun replacesTheFilesOnceTheAppHasClosed() {
@@ -144,8 +155,7 @@ class UpdatesTest {
             listOf("runtime/bin/javaw.exe", "app/app.jar", "player-host/host.exe", "README.md", "my notes.txt").map { app.resolve(it).readText() })
         assertFalse(folder.failed())
         app.resolve("update/old/runtime/bin/javaw.exe").toFile().setReadOnly()
-        folder.clear()
-        assertFalse(app.resolve("update").exists())
+        clear(folder)
     }
 
     @Test fun putsTheOldVersionBackWhenSomethingIsMissing() {
@@ -159,6 +169,40 @@ class UpdatesTest {
             listOf("runtime/bin/javaw.exe", "app/app.jar", "player-host/host.exe", "README.md").map { app.resolve(it).readText() })
         assertTrue(folder.failed())
         assertFalse(folder.failed(), "Says so once")
+    }
+
+    @Test fun finishesAnUpdateThatWasCutOff() {
+        if (!System.getProperty("os.name").startsWith("Windows")) return
+        // As left behind after the first and after the second folder had been moved, and with only one new one in place.
+        for ((saved, placed) in listOf(1 to 0, 2 to 0, 3 to 1)) {
+            installed("0.5.0")
+            Files.copy(Path.of("packaging/Start-ThystTV.cmd"), app.resolve("Start-ThystTV.cmd"), java.nio.file.StandardCopyOption.REPLACE_EXISTING)
+            app.resolve("started.txt").deleteIfExists()
+            val folder = prepare("0.6.0")
+            val parts = listOf("runtime", "player-host", "app")
+            app.resolve("update/old").createDirectories()
+            for (part in parts.take(saved)) Files.move(app.resolve(part), app.resolve("update/old/$part"))
+            for (part in parts.take(placed)) Files.move(app.resolve("update/new/$part"), app.resolve(part))
+            app.resolve("update/installing").writeText("installing")
+            runScript(app, "Start-ThystTV.cmd")
+            assertEquals("started 0.6.0", waitForStart())
+            assertEquals(listOf("java 0.6.0", "jar 0.6.0", "host 0.6.0", "old 0.5.0", "old 0.5.0"),
+                listOf("runtime/bin/javaw.exe", "app/app.jar", "player-host/host.exe", "update/old/runtime/bin/javaw.exe", "update/old/app/app.jar").map { app.resolve(it).readText() })
+            assertFalse(folder.interrupted() || folder.failed())
+            clear(folder)
+        }
+    }
+
+    @Test fun saysThatAnUpdateWasCutOffAndRemovesNothingYet() = runBlocking {
+        installed("0.5.0")
+        prepare("0.6.0")
+        app.resolve("update/installing").writeText("installing")
+        val updates = AppUpdates(this, client, UpdateFolder(app), "0.5.0", app.resolve("checked.txt"))
+        updates.afterStart(settleMillis = 0)
+        assertTrue("cut off" in assertIs<UpdateState.Failed>(updates.state).message && updates.showing)
+        assertTrue(app.resolve("update/new/app/app.jar").exists())
+        AppUpdates(this, client, UpdateFolder(app), "0.5.0", app.resolve("checked.txt")).run { afterStart(settleMillis = 0); assertFalse(showing) }
+        assertFalse(app.resolve("update").exists())
     }
 
     @Test fun offersDownloadsAndKeepsTheNewVersionReady() = runBlocking {

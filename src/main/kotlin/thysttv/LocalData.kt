@@ -36,12 +36,17 @@ internal fun claimDataFolder(file: Path = LocalData.path("app.lock"), waitMillis
 }
 
 internal fun sayAlreadyOpen() {
+    say("ThystTV is already open.")
+    exitProcess(0)
+}
+
+/** For when ThystTV's own window isn't there. */
+internal fun say(text: String) {
     runCatching { UIManager.setLookAndFeel(UIManager.getSystemLookAndFeelClassName()) }
-    val message = JOptionPane("ThystTV is already open.", JOptionPane.INFORMATION_MESSAGE).createDialog("ThystTV Desktop")
+    val message = JOptionPane(text, JOptionPane.INFORMATION_MESSAGE).createDialog("ThystTV Desktop")
     // It has no taskbar button, so it must not open behind another window.
     message.isAlwaysOnTop = true
     message.isVisible = true
-    exitProcess(0)
 }
 
 /** Small files in the app's own data folder. A damaged or oversized one counts as missing. */

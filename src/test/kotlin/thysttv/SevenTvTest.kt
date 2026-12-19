@@ -61,6 +61,28 @@ class SevenTvTest {
         }
     }
 
+    @Test fun catchesUpLaterWhenThatDidNotWorkAtFirst() = runBlocking {
+        withTimeout(10_000) {
+            val sockets = ArrayDeque(listOf(Socket(hello, """{"op":4,"d":{}}"""), Socket(hello, """{"op":4,"d":{}}"""), Socket(hello)))
+            val replies = ArrayDeque(listOf(null, """{"user":{"id":"OWNER"},"emote_set":{"id":"SET1","emotes":[${emote("Late")}]}}"""))
+            val step = sevenTvUpdates("5", SevenTvSet("SET1", "OWNER", emptyMap()), { sockets.removeFirst() }, { replies.removeFirst()?.let(Json::parseToJsonElement) }, retryMillis = 1).first()
+            assertEquals(setOf("Late"), step.emotes.keys)
+        }
+    }
+
+    @Test fun peopleWhoDidNotFitAreAskedForNextTime() = runBlocking {
+        withTimeout(10_000) {
+            val asked = mutableListOf<String>()
+            val people = SevenTvPeople(this, { body -> asked += body; Json.parseToJsonElement("""{"data":{"users":{}}}""") }, 1, { 0L })
+            people.seen((1..250).map { "$it" })
+            while (asked.none { "u250:" in it }) kotlinx.coroutines.delay(5)
+            assertTrue(asked.none { "u1:" in it }, "The newest people go first")
+            people.seen(listOf("1", "250"))
+            while (asked.none { "u1:" in it }) kotlinx.coroutines.delay(5)
+            assertEquals(1, asked.count { "u250:" in it })
+        }
+    }
+
     @Test fun aChannelEmoteGivesWayToAGlobalOneOfTheSameNameOnceRemoved() {
         val assets = ChatAssets(mapOf("Same" to ChatEmote("global"), "Other" to ChatEmote("other")))
         val with = assets.with(SevenTvSet("SET1", null, mapOf("Same" to ChatEmote("channel"))))

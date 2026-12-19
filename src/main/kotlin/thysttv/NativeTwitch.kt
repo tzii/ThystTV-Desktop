@@ -156,6 +156,9 @@ internal class TwitchMedia(
     private val timeline = LiveTimeline()
     /** Consecutive reconnects without healthy playback in between. */
     var failures by mutableIntStateOf(0)
+    /** Something the viewer should know about how this was opened. */
+    var notice by mutableStateOf<String?>(null)
+        private set
     private var resolvedAt = 0L
     private val openedAt = clock()
 
@@ -163,7 +166,7 @@ internal class TwitchMedia(
     suspend fun source(preferred: String): String {
         if (qualities.isEmpty() || clock() - resolvedAt > 10 * 60_000L) {
             qualities = when {
-                play.live -> streams.live(play.item.login)
+                play.live -> { notice = null; streams.live(play.item.login) { notice = "Your playlist address gave no stream, so this one is from Twitch." } }
                 play.clip -> streams.clip(play.item.id)
                 else -> streams.video(play.item.id)
             }

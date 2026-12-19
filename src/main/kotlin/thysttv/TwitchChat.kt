@@ -123,7 +123,7 @@ private object EventSubTransport : TwitchChatTransport {
 
 /** JDK WebSocket answers control pings itself. EventSub never sends frames; IRC sends its join and pongs. */
 internal class JdkChatSocket(client: HttpClient, uri: URI) : IrcSocket, WebSocket.Listener {
-    override val frames = Channel<String>(capacity = 256)
+    override val frames = Channel<String>(capacity = 1024)
     private val fragment = StringBuilder()
     @Volatile private var closed = false
     @Volatile private var socket: WebSocket? = null
@@ -326,13 +326,7 @@ internal fun twitchChat(
         return@flow
     }
     val buffer = TwitchChatBuffer(broadcasterId, session.userId)
-    // Earlier messages are optional: a slow or failing service must not hold up live chat.
-    try {
-        withTimeoutOrNull(3_000) { history() }?.forEach(buffer::add)
-    } catch (e: CancellationException) {
-        throw e
-    } catch (_: Exception) {
-    }
+    var loaded = false
     var failures = 0
     fun now() = System.nanoTime() / 1_000_000L
     while (currentCoroutineContext().isActive) {
@@ -394,6 +388,8 @@ internal fun twitchChat(
                             pending = null
                         } else {
                             subscribeRoom(transport, credential, broadcasterId, socketId)
+                            // New messages wait in the connection meanwhile, so none are missing in between.
+                            if (!loaded) { loaded = true; earlier(history)?.forEach(buffer::add) }
                             started = now()
                             // Notifications/keepalives may already be queued while
                             // the remaining moderation subscriptions were accepted.
