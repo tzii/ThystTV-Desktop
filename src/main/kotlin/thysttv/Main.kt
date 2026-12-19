@@ -106,6 +106,7 @@ private fun miniBounds(window: java.awt.Window, video: Pair<Int, Int>?): java.aw
 
 fun main() {
     DesktopPerformance.start()
+    val folder = claimDataFolder() ?: return sayAlreadyOpen()
     StartupArchive.later()
     val fixture = SampleFixture()
     try {
@@ -128,7 +129,7 @@ fun main() {
             var floatingBounds by remember { mutableStateOf<java.awt.Rectangle?>(null) }
             var mini by remember { mutableStateOf(false) }
             /** Where the window was before the mini player, and whether it was maximized. */
-            var beforeMini by remember { mutableStateOf<Pair<java.awt.Rectangle, Boolean>?>(null) }
+            var beforeMini by remember { mutableStateOf<Pair<java.awt.Rectangle?, Boolean>?>(null) }
             // Twitch browsing/video uses a separate backend. Instantiate just one native player
             // only after the user requests valid local/sample playback; retain it across visits.
             var wantLocalPlayer by remember { mutableStateOf(false) }
@@ -281,7 +282,7 @@ fun main() {
                 watchingTwitch = null
                 if (item != null && start != 0L) {
                     val elapsed = (System.nanoTime() - start).coerceAtLeast(0L) / 1_000_000L
-                    val logged = channel?.let { twitchLog.add(it, elapsed, java.time.LocalDate.now()) } ?: twitchLog
+                    val logged = channel?.let { twitchLog.add(it, elapsed, java.time.LocalDateTime.now()) } ?: twitchLog
                     if (logged != twitchLog) {
                         twitchLog = logged
                         if (!twitchLogStore.save(logged)) System.err.println("[thysttv] Could not save Twitch watch time")
@@ -725,13 +726,15 @@ fun main() {
                 LaunchedEffect(mini) {
                     if (mini) {
                         val maximized = windowState.placement == WindowPlacement.Maximized || (isFull && beforeFullscreen == WindowPlacement.Maximized)
+                        // Known at once, because the mini player can be left again during the delays below.
+                        beforeMini = null to maximized
                         if (windowState.placement == WindowPlacement.Fullscreen) { beforeFullscreen = WindowPlacement.Floating; windowState.placement = WindowPlacement.Floating; delay(250) }
                         if (windowState.placement == WindowPlacement.Maximized) { windowState.placement = WindowPlacement.Floating; delay(150) }
                         beforeMini = window.bounds to maximized
                         window.bounds = miniBounds(window, twitch?.let { player?.mediaProperties?.value }?.let { (it.videoWidth ?: 0) to (it.videoHeight ?: 0) })
                     } else beforeMini?.let { (bounds, maximized) ->
                         beforeMini = null
-                        window.bounds = bounds
+                        bounds?.let { window.bounds = it }
                         if (maximized) { delay(60); windowState.placement = WindowPlacement.Maximized }
                     }
                 }
@@ -946,7 +949,7 @@ fun main() {
                                         onFromStart = if (media.play.live) ({
                                             playerScope.launch {
                                                 val found = try {
-                                                    twitchAccount.playRecording(media.play.item, null)
+                                                    twitchAccount.playRecording(media.play.item, null) { open?.twitch === media }
                                                 } catch (e: CancellationException) {
                                                     throw e
                                                 } catch (e: Exception) {
@@ -1066,6 +1069,8 @@ fun main() {
         } catch (e: InterruptedException) {
             Thread.currentThread().interrupt()
             System.err.println("[thysttv] Fixture cleanup interrupted")
+        } finally {
+            folder.close()
         }
     }
 }

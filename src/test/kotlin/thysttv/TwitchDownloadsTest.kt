@@ -2,7 +2,7 @@ package thysttv
 
 import kotlinx.coroutines.*
 import kotlinx.coroutines.flow.Flow
-import kotlinx.coroutines.flow.MutableStateFlow
+import kotlinx.coroutines.flow.flow
 import kotlinx.serialization.json.*
 import java.io.IOException
 import java.nio.file.Files
@@ -61,10 +61,12 @@ class TwitchDownloadsTest {
     private val files = ConcurrentHashMap<String, () -> ByteArray>()
     private val requests = ConcurrentHashMap<String, AtomicInteger>()
     private var offline = false
+    private val drops = AtomicInteger()
     private val master = "#EXTM3U\n#EXT-X-STREAM-INF:BANDWIDTH=8000000,RESOLUTION=1920x1080,FRAME-RATE=60\nhttps://cdn.example/hi/index.m3u8\n" +
         "#EXT-X-STREAM-INF:BANDWIDTH=1000000,RESOLUTION=852x480,FRAME-RATE=30\nhttps://cdn.example/lo/index.m3u8\n"
 
     private val gql = TwitchGql(post = { body ->
+        if (drops.getAndUpdate { maxOf(0, it - 1) } > 0) throw IOException("no network")
         HelixReply(200, when {
             "PlaybackAccessToken" in body -> """{"data":{"streamPlaybackAccessToken":{"signature":"s","value":"v"},"videoPlaybackAccessToken":{"signature":"s","value":"v"}}}"""
             "\"cursor\"" in body -> comments(null, 29 to "late", 41 to "after the end")
@@ -114,8 +116,16 @@ class TwitchDownloadsTest {
         }
     }
 
-    private val chat: Flow<TwitchChatState> = MutableStateFlow(TwitchChatState("Connected", listOf(
-        TwitchChatLine("a", "9", "Bob", "hi there", null, 0xFF8800, "MOD", badges = listOf("moderator/1"))), online = true))
+    private val chatSaved = CompletableDeferred<Unit>()
+    /** Says something once the first part is saved, which is what asking for the next one means. */
+    private val chat: Flow<TwitchChatState> = flow {
+        while (requests["https://cdn.example/live/2.ts"] == null) delay(1)
+        emit(TwitchChatState("Connected", listOf(
+            TwitchChatLine("a", "9", "Bob", "hi there", null, 0xFF8800, "MOD", badges = listOf("moderator/1"))), online = true))
+        chatSaved.complete(Unit)
+        awaitCancellation()
+    }
+    private fun afterChat(part: () -> ByteArray): () -> ByteArray = { runBlocking { chatSaved.await() }; part() }
 
     private suspend fun TwitchDownload.reaches(vararg wanted: DownloadStatus) { while (status !in wanted) delay(2) }
     private fun vod(count: Int, init: String? = null) {
@@ -201,6 +211,7 @@ class TwitchDownloadsTest {
     @Test fun recordsALiveStreamWithoutAdsOrRepeatedParts() = test { folder, create ->
         for (i in 0..9) files["https://cdn.example/live/$i.ts"] = { "[$i]".toByteArray() }
         files.remove("https://cdn.example/live/5.ts")
+        files["https://cdn.example/live/7.ts"] = afterChat { "[7]".toByteArray() }
         val polls = AtomicInteger()
         files["https://cdn.example/hi/index.m3u8"] = {
             when (val poll = polls.getAndIncrement()) {
@@ -216,6 +227,49 @@ class TwitchDownloadsTest {
         assertEquals(12_000, download.savedMillis)
         val replay = ImportedChatReplay.open(assertNotNull(download.chatFile))
         assertEquals("hi there", replay.visible(replay.window(12_000)).single().text)
+    }
+
+    @Test fun aRecordingOutlivesAShortNetworkOutage() = test { folder, create ->
+        for (i in 0..5) files["https://cdn.example/live/$i.ts"] = { "[$i]".toByteArray() }
+        val polls = AtomicInteger()
+        files["https://cdn.example/hi/index.m3u8"] = {
+            when (polls.getAndIncrement()) {
+                0 -> liveParts(0..2)
+                in 1..3 -> { drops.set(5); throw IOException("no network") }
+                else -> liveParts(1..5, ended = true)
+            }.toByteArray()
+        }
+        val download = create(null).start(DownloadRequest(stream, chat = false), folder)
+        download.reaches(DownloadStatus.Done, DownloadStatus.Failed)
+        assertEquals(0, drops.get(), "Asking Twitch for the stream failed as well")
+        assertEquals("[0][1][2][3][4][5]", Files.readString(download.file!!), download.message)
+    }
+
+    @Test fun aRecordingThatFailsKeepsWhatItHas() = test { folder, create ->
+        for (i in 0..1) files["https://cdn.example/live/$i.ts"] = { "[$i]".toByteArray() }
+        files["https://cdn.example/live/2.ts"] = afterChat { error("disk full") }
+        files["https://cdn.example/hi/index.m3u8"] = { liveParts(0..2).toByteArray() }
+        val download = create(null).start(DownloadRequest(stream), folder)
+        download.reaches(DownloadStatus.Done, DownloadStatus.Failed)
+        assertEquals(DownloadStatus.Done, download.status)
+        assertEquals("[0][1]", Files.readString(download.file!!))
+        assertNotNull(download.message)
+        assertNotNull(download.chatFile)
+        assertFalse(Files.exists(download.part))
+    }
+
+    @Test fun startsOverWhenTheSavedPartIsTooShort() = test { folder, create ->
+        vod(40)
+        files["https://cdn.example/lo/20.ts"] = { throw IOException("gone") }
+        val downloads = create(null)
+        val download = downloads.start(DownloadRequest(video, "480p", chat = false), folder)
+        download.reaches(DownloadStatus.Failed)
+        download.job!!.join()
+        Files.writeString(download.part, "[0]")
+        files["https://cdn.example/lo/20.ts"] = { "[20]".toByteArray() }
+        downloads.resume(download)
+        download.reaches(DownloadStatus.Done)
+        assertEquals((0 until 40).joinToString("") { "[$it]" }, Files.readString(download.file!!))
     }
 
     @Test fun stoppingARecordingKeepsIt() = test { folder, create ->
@@ -241,10 +295,18 @@ class TwitchDownloadsTest {
         val running = TwitchDownload("x", DownloadRequest(stream), folder.resolve("alpha - now")).apply { status = DownloadStatus.Running; mark = DownloadMark(0, 3, 2_000) }
         val empty = TwitchDownload("y", DownloadRequest(stream), folder.resolve("alpha - later")).apply { status = DownloadStatus.Running }
         Files.writeString(running.part, "abc")
+        ChatExport(running.chatPart, stream, "", 0).use { out ->
+            for (i in 0..2) out.add(TwitchChatLine("m$i", "9", "Bob", "say \",{\"id\":\" $i", null, null, null), i.toLong())
+        }
+        // Writing stopped in the middle of the last message.
+        Files.write(running.chatPart, Files.readAllBytes(running.chatPart).let { it.copyOf(it.size - 30) })
         assertTrue(store.save(listOf(running, empty)))
         val (kept, failed) = create(store).all
         assertEquals(DownloadStatus.Done, kept.status)
         assertEquals("abc", Files.readString(kept.file!!))
+        val replay = ImportedChatReplay.open(assertNotNull(kept.chatFile))
+        assertEquals(listOf("say \",{\"id\":\" 0", "say \",{\"id\":\" 1"), replay.visible(replay.window(5_000)).map { it.text })
+        assertFalse(Files.exists(kept.chatPart))
         assertEquals(DownloadStatus.Failed, failed.status)
         Files.writeString(folder.resolve("list.json"), """{"format":"thysttv-twitch-downloads/1","items":[7,{"id":"z"},{"id":"z","status":"Done","target":"relative","item":{}}]}""")
         assertEquals(emptyList(), store.load())

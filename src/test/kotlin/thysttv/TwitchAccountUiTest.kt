@@ -92,6 +92,26 @@ class TwitchAccountUiTest {
         } finally { dir.toFile().deleteRecursively() }
     }
 
+    @Test fun aLateFailureDoesNotDeleteANewSignIn() = runBlocking {
+        val dir = Files.createTempDirectory("thysttv-session")
+        try {
+            assertTrue(vault(dir).save(sampleSession()))
+            val asked = CompletableDeferred<Unit>()
+            val answer = CompletableDeferred<Unit>()
+            backend.verify = { asked.complete(Unit); answer.await(); throw TwitchAuthException("revoked") }
+            val account = TwitchAccountState(scope, backend, vault = vault(dir))
+            withTimeout(5_000) { asked.await() }
+            backend.verify = { it }
+            backend.connect = { sampleSession(value = "new") }
+            account.signInWithCode()
+            answer.complete(Unit)
+            withTimeout(5_000) { while (account.restoring) delay(5) }
+            assertEquals("new", account.session?.accessToken)
+            assertNull(account.accountError)
+            assertEquals("new", vault(dir).load()?.accessToken)
+        } finally { dir.toFile().deleteRecursively() }
+    }
+
     @Test fun rejectedOrDamagedSavedSignInIsDeleted() = runBlocking {
         val dir = Files.createTempDirectory("thysttv-session")
         try {

@@ -28,6 +28,14 @@ class TwitchWatchLogTest {
         for (bad in listOf(0L, -1L, Long.MAX_VALUE)) assertSame(log, log.add(video, bad, today))
     }
 
+    @Test fun timeAcrossMidnightCountsForBothDays() {
+        val log = TwitchWatchLog().add(stream("1", "Alpha"), 5 * 60_000, today.atTime(0, 2))
+        assertEquals(mapOf(today.minusDays(1) to 180_000L, today to 120_000L), log.days.mapValues { it.value.single().millis })
+        val noon = TwitchWatchLog().add(stream("1", "Alpha"), 5 * 60_000, today.atTime(12, 0))
+        assertEquals(setOf(today), noon.days.keys)
+        for (bad in listOf(0L, -1L, Long.MAX_VALUE)) assertTrue(TwitchWatchLog().add(stream("1", "Alpha"), bad, today.atTime(0, 2)).days.isEmpty())
+    }
+
     @Test fun keepsOneYearAndSurvivesARestart() {
         var log = TwitchWatchLog()
         for (day in 0L..370L) log = log.add(stream("1", "Alpha"), 1_000, today.minusDays(370 - day))

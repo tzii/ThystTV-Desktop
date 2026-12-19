@@ -16,6 +16,7 @@ import java.nio.file.Files
 import java.nio.file.Path
 import java.nio.file.StandardCopyOption.REPLACE_EXISTING
 import java.nio.file.StandardOpenOption.CREATE
+import java.nio.file.StandardOpenOption.READ
 import java.nio.file.StandardOpenOption.WRITE
 import java.time.LocalDateTime
 import java.time.format.DateTimeFormatter
@@ -127,8 +128,28 @@ internal class TwitchDownloads(
     private fun recover(download: TwitchDownload) {
         if (!download.active) return
         if (!download.live) download.status = DownloadStatus.Paused
-        else if (download.bytes > 0 && finish(download)) download.message = "The recording stopped when the app closed."
+        else if (download.bytes > 0 && finish(download)) { endChat(download); download.message = "The recording stopped when the app closed." }
         else { download.status = DownloadStatus.Failed; download.message = "The app closed before anything was recorded." }
+    }
+
+    /** Closes the chat file of a recording that was cut off. Its last message may be incomplete, so that one is dropped. */
+    private fun endChat(download: TwitchDownload) {
+        if (!Files.exists(download.chatPart)) return
+        try {
+            val kept = FileChannel.open(download.chatPart, READ, WRITE).use { file ->
+                val from = (file.size() - CHAT_TAIL).coerceAtLeast(0)
+                val tail = ByteBuffer.allocate((file.size() - from).toInt())
+                while (tail.hasRemaining() && file.read(tail, from + tail.position()) >= 0) Unit
+                // Quotes inside a message are escaped, so this only matches between two messages.
+                val cut = String(tail.array(), Charsets.ISO_8859_1).lastIndexOf(",{\"id\":\"")
+                if (cut >= 0) {
+                    file.truncate(from + cut)
+                    file.write(ByteBuffer.wrap(CHAT_END.toByteArray()), from + cut)
+                }
+                cut >= 0
+            }
+            keepChat(download, if (kept) 1 else 0)
+        } catch (_: IOException) {}
     }
 
     suspend fun qualities(item: HelixItem): List<TwitchQuality> = when (item.kind) {
@@ -215,7 +236,8 @@ internal class TwitchDownloads(
                 ensureActive()
                 download.message = (e as? PlaybackUnavailable)?.message ?: (e as? HelixException)?.message
                     ?: "Couldn’t write to the download folder. Check that it exists and has free space."
-                download.status = DownloadStatus.Failed
+                // A recording can't continue later, so what it has is finished instead.
+                if (!(download.live && download.savedMillis > 0 && finish(download))) download.status = DownloadStatus.Failed
             } finally {
                 persist()
             }
@@ -230,6 +252,9 @@ internal class TwitchDownloads(
         true
     } catch (_: IOException) { false }
 
+    /** After a power cut the file can be shorter than the list says, or gone. */
+    private fun sizeOf(file: Path): Long = try { Files.size(file) } catch (_: IOException) { -1 }
+
     private suspend fun saveVideo(download: TwitchDownload, range: CompletableDeferred<LongRange>) {
         val options = streams.video(download.item.id)
         val chosen = pickQuality(options, download.quality.ifBlank { null }) ?: throw PlaybackUnavailable("Twitch returned no playable quality.")
@@ -238,7 +263,7 @@ internal class TwitchDownloads(
         val end = download.to ?: playlist.millis.also { download.to = it }
         val selected = selectSegments(playlist.segments, download.request.from, end) ?: throw PlaybackUnavailable("That part of the video isn’t available.")
         val segments = playlist.segments.subList(selected.first, selected.first + selected.count)
-        if (chosen.name != download.quality || download.mark.parts > segments.size || !Files.exists(download.part)) download.mark = DownloadMark()
+        if (chosen.name != download.quality || download.mark.parts > segments.size || sizeOf(download.part) < download.mark.bytes) download.mark = DownloadMark()
         download.quality = chosen.name
         download.totalMillis = selected.millis
         val init = segments.first().init
@@ -334,7 +359,9 @@ internal class TwitchDownloads(
                     }
                     failures = 0
                     if (playlist.ended) break
-                } catch (e: PlaybackUnavailable) {
+                } catch (e: Exception) {
+                    // Without a network, asking Twitch for the stream again fails too.
+                    if (e !is PlaybackUnavailable && e !is HelixException) throw e
                     url = null
                     failures++
                     // Twitch also reports a stream as offline for a moment while the broadcaster reconnects.
@@ -455,6 +482,8 @@ internal class TwitchDownloads(
         const val CLIP_LIMIT = 1024L * 1024 * 1024
         /** As many as a chat replay accepts. */
         const val CHAT_LIMIT = 500_000
+        /** Longer than any single message in a chat file. */
+        const val CHAT_TAIL = 64L * 1024
     }
 }
 
@@ -471,6 +500,8 @@ internal fun downloadName(request: DownloadRequest, hideTitle: Boolean, now: Loc
     val id = if (item.kind == HelixKind.VIDEO) "[v${item.id}$range]" else "[${item.id.take(40)}]"
     return listOf(item.login, "-", title, id).filter { it.isNotEmpty() }.joinToString(" ")
 }
+
+private const val CHAT_END = "]}"
 
 /** The chat format the Android app exports and both apps can replay. */
 internal class ChatExport(file: Path, item: HelixItem, video: String, startSeconds: Long) : AutoCloseable {
@@ -521,7 +552,7 @@ internal class ChatExport(file: Path, item: HelixItem, video: String, startSecon
         }.toString())
     }
 
-    override fun close() { out.use { it.write("]}") } }
+    override fun close() { out.use { it.write(CHAT_END) } }
 }
 
 internal class TwitchDownloadStore(private val file: Path = LocalData.path("twitch-downloads-v1.json")) {

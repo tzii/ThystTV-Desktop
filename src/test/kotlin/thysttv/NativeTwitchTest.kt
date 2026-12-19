@@ -151,6 +151,8 @@ class NativeTwitchTest {
             assertEquals("99", rewound.item.id)
             assertEquals(420_000L, rewound.startMillis)
             assertEquals(stream, rewound.returnLive)
+            assertTrue(state.playRecording(stream, null) { false })
+            assertSame(rewound, state.nativePlay, "The viewer moved on before Twitch answered")
         } finally { scope.cancel() }
     }
 }

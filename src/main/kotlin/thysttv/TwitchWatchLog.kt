@@ -14,6 +14,7 @@ import kotlinx.serialization.json.*
 import java.nio.file.Path
 import java.time.DateTimeException
 import java.time.LocalDate
+import java.time.LocalDateTime
 
 /** Playing time of one Twitch channel in one category on one day. */
 internal data class TwitchWatchEntry(
@@ -33,6 +34,13 @@ internal class TwitchWatchLog(val days: Map<LocalDate, List<TwitchWatchEntry>> =
             else entries + TwitchWatchEntry(item.broadcasterId, name.take(120), item.gameId, item.gameName.take(120), millis)
         val next = days + (day to updated)
         return TwitchWatchLog(if (next.size <= DAYS) next else next - next.keys.min())
+    }
+
+    /** Time watched up to [end]. The part before midnight counts for the day before. */
+    fun add(item: HelixItem, millis: Long, end: LocalDateTime): TwitchWatchLog {
+        if (millis > DAY_LIMIT) return this
+        val before = (millis - end.toLocalTime().toNanoOfDay() / 1_000_000).coerceAtLeast(0)
+        return add(item, before, end.toLocalDate().minusDays(1)).add(item, millis - before, end.toLocalDate())
     }
 
     /** Longest watched first. Names can change, so channels and categories are matched by their ID. */

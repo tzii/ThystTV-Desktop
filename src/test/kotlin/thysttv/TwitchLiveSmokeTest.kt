@@ -11,6 +11,7 @@ import kotlinx.coroutines.launch
 import kotlinx.coroutines.runBlocking
 import kotlinx.coroutines.withContext
 import kotlinx.coroutines.withTimeout
+import kotlinx.coroutines.withTimeoutOrNull
 import org.junit.Assume.assumeTrue
 import org.openani.mediamp.mpv.MPVHandle
 import org.openani.mediamp.mpv.MpvMediampPlayer
@@ -235,8 +236,13 @@ class TwitchLiveDownloadTest : TwitchPlayback() {
             }
             val live = popular.take(3).map { downloads.start(DownloadRequest(it, "360p"), folder) }
             withTimeout(60_000) { while (live.none { it.savedMillis > 30_000 } || part.none { it.status == DownloadStatus.Done }) delay(200) }
+            // One finished video is enough; a busy chat can keep the others going for a while.
+            part.forEach(downloads::stop)
             live.forEach(downloads::stop)
-            withTimeout(10_000) { while (downloads.active > 0) delay(100) }
+            val stopping = System.nanoTime()
+            withTimeoutOrNull(10_000) { while (downloads.active > 0) delay(100) }
+            println("[smoke] recordings stopped after ${(System.nanoTime() - stopping) / 1_000_000} ms")
+            assertEquals(emptyList(), live.filter { it.active }.map { "${it.status} after ${it.savedMillis} ms" }, "Recordings end soon after being stopped")
             val saved = part.first { it.status == DownloadStatus.Done }
             for (download in listOf(saved, live.filter { it.status == DownloadStatus.Done }.maxBy { it.savedMillis })) {
                 val file = LocalVideo.open(assertNotNull(download.file))

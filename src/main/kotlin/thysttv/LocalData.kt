@@ -3,11 +3,43 @@ package thysttv
 import kotlinx.serialization.json.Json
 import kotlinx.serialization.json.JsonObject
 import java.io.IOException
+import java.nio.channels.FileChannel
+import java.nio.channels.OverlappingFileLockException
 import java.nio.file.AtomicMoveNotSupportedException
 import java.nio.file.Files
 import java.nio.file.Path
 import java.nio.file.StandardCopyOption.ATOMIC_MOVE
 import java.nio.file.StandardCopyOption.REPLACE_EXISTING
+import java.nio.file.StandardOpenOption.CREATE
+import java.nio.file.StandardOpenOption.WRITE
+import javax.swing.JOptionPane
+import javax.swing.UIManager
+import kotlin.system.exitProcess
+
+/**
+ * Two copies of the app would overwrite each other's saved files, so only one can use the data folder at a time.
+ * Returns null while another copy does. Windows releases the lock when a copy ends, however it ends.
+ */
+internal fun claimDataFolder(file: Path = LocalData.path("app.lock"), waitMillis: Long = 3_000): AutoCloseable? {
+    val channel = try {
+        Files.createDirectories(file.toAbsolutePath().parent)
+        FileChannel.open(file, CREATE, WRITE)
+    } catch (_: IOException) { return AutoCloseable {} } // Nothing can be saved there anyway.
+    val until = System.nanoTime() + waitMillis * 1_000_000
+    while (true) {
+        val lock = try { channel.tryLock() } catch (_: OverlappingFileLockException) { null } catch (_: IOException) { return channel }
+        if (lock != null) return channel
+        // A copy that was just closed may still be saving.
+        if (System.nanoTime() >= until) { channel.close(); return null }
+        Thread.sleep(100)
+    }
+}
+
+internal fun sayAlreadyOpen() {
+    runCatching { UIManager.setLookAndFeel(UIManager.getSystemLookAndFeelClassName()) }
+    JOptionPane.showMessageDialog(null, "ThystTV is already open.", "ThystTV Desktop", JOptionPane.INFORMATION_MESSAGE)
+    exitProcess(0)
+}
 
 /** Small files in the app's own data folder. A damaged or oversized one counts as missing. */
 internal object LocalData {

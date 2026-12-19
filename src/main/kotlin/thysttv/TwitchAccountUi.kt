@@ -157,9 +157,13 @@ internal class TwitchAccountState(
         return true
     }
 
-    /** Continue a live stream from its recording. Null [backMillis] starts at the beginning. */
-    suspend fun playRecording(live: HelixItem, backMillis: Long?): Boolean {
+    /**
+     * Continue a live stream from its recording. Null [backMillis] starts at the beginning. Nothing happens if it is no
+     * longer [wanted] when Twitch answers. Returns whether there is a recording.
+     */
+    suspend fun playRecording(live: HelixItem, backMillis: Long?, wanted: () -> Boolean = { true }): Boolean {
         val found = gateway.recording(live) ?: return false
+        if (!wanted()) return true
         val item = HelixItem(HelixKind.VIDEO, found.videoId, live.title, live.subtitle, live.broadcasterId, live.login,
             url = "https://www.twitch.tv/videos/${found.videoId}", vodDurationMillis = found.lengthMillis.takeIf { it > 0 },
             gameId = live.gameId, gameName = live.gameName)
@@ -326,8 +330,10 @@ internal class TwitchAccountState(
             } catch (e: CancellationException) {
                 throw e
             } catch (_: Exception) {
+                // After a new sign-in the file holds that one.
+                if (epoch != run) return@launch
                 vault.clear()
-                if (epoch == run) accountError = "Your saved sign-in is no longer valid. Please sign in again."
+                accountError = "Your saved sign-in is no longer valid. Please sign in again."
             } finally {
                 restoring = false
             }

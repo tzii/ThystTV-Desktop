@@ -199,7 +199,7 @@ internal fun TwitchChatComposer(
     val scope = rememberCoroutineScope()
     val message = draft.trim()
     val error = chatMessageError(message)
-    val canSend = connected && !sending && error == null && message != unconfirmed
+    val canSend = connected && !sending && error == null
     val completions = remember(field.selection, draft, emotes, lines) { if (field.selection.end == draft.length) chatCompletions(draft, emotes, lines) else emptyList() }
     fun complete(choice: String) {
         val text = draft.dropLast(draft.substringAfterLast(' ').length) + choice + " "
@@ -250,8 +250,9 @@ internal fun TwitchChatComposer(
                     // Guard the click path as well as Compose's enabled state:
                     // a queued second click can run before recomposition.
                     val captured = draft.trim()
-                    if (!connected || sending || chatMessageError(captured) != null || captured == unconfirmed) return@Button
+                    if (!connected || sending || chatMessageError(captured) != null) return@Button
                     sending = true
+                    unconfirmed = null
                     result = "Sending…"
                     scope.launch {
                         try {
@@ -265,7 +266,7 @@ internal fun TwitchChatComposer(
                         }
                     }
                 },
-            ) { Text("Send") }
+            ) { Text(if (message.isNotEmpty() && message == unconfirmed) "Send again" else "Send") }
         }
         val notice = result ?: when {
             unconfirmed != null && message == unconfirmed -> "Check chat before resending this message."

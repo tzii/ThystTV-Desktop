@@ -219,6 +219,30 @@ class NativeChatTest {
     }
 
     @OptIn(androidx.compose.ui.InternalComposeUiApi::class)
+    @Test fun anUnconfirmedMessageCanBeSentAgain() {
+        val sent = mutableListOf<String>()
+        val scene = ImageComposeScene(400, 240)
+        fun click(x: Float) {
+            for (type in listOf(PointerEventType.Press, PointerEventType.Release))
+                scene.sendPointerEvent(type, Offset(x, 65f), button = androidx.compose.ui.input.pointer.PointerButton.Primary)
+        }
+        try {
+            scene.setContent { TwitchChatComposer("viewer", true) {
+                sent += it
+                if (sent.size == 1) ChatSendResult.AwaitingConfirmation("Delivery not confirmed.") else ChatSendResult.Sent
+            } }
+            scene.render(0).close()
+            click(80f)
+            scene.render(16_000_000).close()
+            scene.sendKeyEvent(KeyEvent(Key.Unknown, KeyEventType.Unknown, 'x'.code, nativeEvent =
+                java.awt.event.KeyEvent(javax.swing.JPanel(), java.awt.event.KeyEvent.KEY_TYPED, 0, 0, java.awt.event.KeyEvent.VK_UNDEFINED, 'x')))
+            scene.render(32_000_000).close()
+            for (step in 3..5) { click(365f); scene.render(step * 16_000_000L).close() }
+            assertEquals(listOf("x", "x"), sent, "Sent again once, and the field is empty after that")
+        } finally { scene.close() }
+    }
+
+    @OptIn(androidx.compose.ui.InternalComposeUiApi::class)
     @Test fun writingAMessageDoesNotTriggerPlaybackShortcuts() {
         fun ImageComposeScene.press(key: Key, ctrl: Boolean = false) = sendKeyEvent(KeyEvent(key, KeyEventType.KeyDown, isCtrlPressed = ctrl))
         val scene = ImageComposeScene(320, 200)
