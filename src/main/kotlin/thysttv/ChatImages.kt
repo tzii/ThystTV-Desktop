@@ -14,7 +14,10 @@ import java.net.URI
 
 /** [overlay] emotes are drawn on top of the one before them, like a hat. */
 @Immutable
-internal data class ChatEmote(val url: String, val overlay: Boolean = false)
+internal data class ChatEmote(val url: String, val overlay: Boolean = false) {
+    /** Twitch has a still and a moving picture of each emote under different addresses. */
+    fun shownUrl(animated: Boolean) = if (animated) url.replace("/static/", "/default/") else url
+}
 
 /** Public emotes and badges for one channel. Names are matched against whole words in a message. */
 @Immutable
@@ -22,7 +25,10 @@ internal data class ChatAssets(
     val emotes: Map<String, ChatEmote> = emptyMap(), val badges: Map<String, String> = emptyMap(),
     /** The channel's own 7TV emotes, which can change while it is live. They are part of [emotes] and win there. */
     val sevenTv: SevenTvSet? = null, private val others: Map<String, ChatEmote> = emotes,
+    /** The channel's own emotes from the other services. */
+    private val channel: Map<String, ChatEmote> = emptyMap(),
 ) {
+    val channelEmotes: Map<String, ChatEmote> get() = channel + sevenTv?.emotes.orEmpty()
     fun with(set: SevenTvSet) = copy(emotes = others + set.emotes, sevenTv = set)
 }
 
@@ -66,6 +72,9 @@ internal fun frankerFaceZEmotes(root: JsonElement?): Map<String, ChatEmote> = bu
 internal suspend fun publicJson(url: String): JsonElement? =
     webRequest(URI(url), limit = 12 * 1024 * 1024).takeIf { it.status == 200 }?.let { Json.parseToJsonElement(it.body) }
 
+/** How many of the sources below are for every channel. They come first. */
+private const val GLOBAL_SETS = 3
+
 /** Load every source at once. One that fails or is slow only costs its own emotes. */
 internal suspend fun loadChatAssets(
     channelId: String,
@@ -93,7 +102,10 @@ internal suspend fun loadChatAssets(
     val sevenTv = if (thirdParty) source { sevenTvChannel(channelId, get) } else null
     val shown = source { badges(channelId) }
     // Channel sets come last, so they replace a global emote with the same name.
-    val others = ChatAssets(buildMap { sources.awaitAll().forEach { found -> if (found != null) putAll(found) } }, shown.await().orEmpty())
+    fun List<Map<String, ChatEmote>?>.merged() = buildMap { for (found in this@merged) if (found != null) putAll(found) }
+    val found = sources.awaitAll()
+    val everything = found.merged()
+    val others = ChatAssets(everything, shown.await().orEmpty(), others = everything, channel = found.drop(GLOBAL_SETS).merged())
     sevenTv?.await()?.let(others::with) ?: others
 }
 

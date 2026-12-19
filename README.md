@@ -13,7 +13,7 @@ ThystTV for Windows x64. Watch Twitch streams, recordings and clips in a native 
 
 - **Live streams:** quality picker, rewind into what has been loaded, or from the start of the stream's recording if the channel publishes one, and **Go live** to return. Viewer count, title and category stay current. Raids can be followed automatically.
 - **Recordings and clips:** resume where you stopped, chapters, speed, and the recorded chat in time with the video.
-- **Floating chat:** drag and resize it on the video; Clear, Shade or Solid background. Badges, animated emotes, 7TV, BTTV and FFZ, and 7TV name colors. Polls and predictions show above it, and you vote on Twitch.
+- **Floating chat:** drag and resize it on the video; Clear, Shade or Solid background. Badges, animated emotes, 7TV, BTTV and FFZ, and 7TV name colors. Signed in, you can write and pick emotes from a list. Polls and predictions show above it, and you vote on Twitch.
 - **Spoiler Shield:** hides titles, previews, chapters and video length, everywhere or per channel and category, with a time limit if you like.
 - **Downloads:** save a recording, part of one, or a clip, or record a live stream. Chat is saved next to it and plays back in the app.
 - **The rest:** audio-only and chat-only modes, mini player, channel switcher, sleep timer, saved items, history, watch stats, and notices when followed channels go live (off by default, only while the app is open).

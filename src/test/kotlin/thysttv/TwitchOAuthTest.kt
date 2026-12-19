@@ -142,7 +142,7 @@ class TwitchOAuthTest {
         assertTrue(assertFailsWith<TwitchAuthException> { denied.signIn("desktop", readChat = false) }.message!!.contains("declined"))
         val write = TwitchOAuth(browse = { uri ->
             val q = fields(uri.rawQuery)
-            assertEquals("user:read:follows user:read:chat user:write:chat clips:edit", q["scope"])
+            assertEquals("user:read:follows user:read:chat user:write:chat user:read:emotes clips:edit", q["scope"])
             throw IOException("privateCode")
         })
         val failure = assertFailsWith<TwitchAuthException> { write.signIn("desktop", writeChat = true) }

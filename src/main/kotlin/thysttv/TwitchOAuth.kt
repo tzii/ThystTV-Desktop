@@ -127,11 +127,12 @@ internal class TwitchDevicePrompt(val userCode: String) {
 /** ThystTV for Android's public Twitch app. A public app has no secret to keep. */
 internal const val THYSTTV_CLIENT_ID = "ilfexgv3nnljz3isbm257gzwrzr7bi"
 internal const val CLIP_SCOPE = "clips:edit"
+internal const val EMOTES_SCOPE = "user:read:emotes"
 
 internal fun signInScopes(readChat: Boolean, writeChat: Boolean): Set<String> = buildSet {
     add("user:read:follows")
     if (readChat || writeChat) add("user:read:chat")
-    if (writeChat) { add("user:write:chat"); add(CLIP_SCOPE) }
+    if (writeChat) { add("user:write:chat"); add(EMOTES_SCOPE); add(CLIP_SCOPE) }
 }
 
 /**

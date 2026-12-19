@@ -87,6 +87,10 @@ private suspend fun helixGet(uri: URI, clientId: String, accessToken: String): H
         }
     }
 
+internal class TwitchEmote(val name: String, val emote: ChatEmote, val ownerId: String)
+
+private const val MAX_EMOTE_PAGES = 40
+
 /**
  * Session-bound read-only Helix client. No on-disk cache or background requests.
  * Following fetches at most 3 × 100; discovery fetches at most 2 × 30.
@@ -150,6 +154,23 @@ internal class TwitchHelix(
         return archive.takeIf { after == null || isSelectedOwner(after) && after.id == streamId }
     }
 
+    /** Emotes this account can send in [channelId]. Without [own] only Twitch's emotes for everyone, which any sign-in may read. */
+    suspend fun emotes(channelId: String, own: Boolean): List<TwitchEmote> = withTimeoutOrNull(35_000) {
+        val query = if (own) mutableMapOf("user_id" to userId, "broadcaster_id" to checkedId(channelId)) else mutableMapOf()
+        val found = LinkedHashMap<String, TwitchEmote>()
+        for (page in 1..MAX_EMOTE_PAGES) {
+            val (rows, cursor) = page(if (own) "chat/emotes/user" else "chat/emotes/global", query)
+            for (row in rows) {
+                val emote = row as? JsonObject ?: continue
+                // The old smileys have search patterns for names, and nobody looks those up.
+                val (name, picture) = chatEmote(emote.str("name")?.takeIf { '\\' !in it }, emote.str("id")?.let(::chatEmoteUrl)) ?: continue
+                found.putIfAbsent(name, TwitchEmote(name, picture, emote.id("owner_id").orEmpty()))
+            }
+            query["after"] = cursor?.takeIf { it != query["after"] } ?: break
+        }
+        found.values.toList()
+    } ?: throw HelixException("Twitch took too long to respond. Try again.")
+
     suspend fun clips(broadcasterId: String) = pages(
         "clips", mapOf("broadcaster_id" to checkedId(broadcasterId)), parse = ::clip
     )
@@ -166,6 +187,35 @@ internal class TwitchHelix(
         return value
     }
 
+    /** One answer: its rows and where the next page starts. */
+    private suspend fun page(path: String, query: Map<String, String>): Pair<JsonArray, String?> {
+        currentCoroutineContext().ensureActive()
+        val encoded = query.entries.joinToString("&") { (k, v) ->
+            "$k=" + URLEncoder.encode(v, UTF_8).replace("+", "%20")
+        }
+        val uri = URI.create("https://api.twitch.tv/helix/$path" + if (encoded.isEmpty()) "" else "?$encoded")
+        val response = try {
+            transport(uri, clientId, accessToken)
+        } catch (e: CancellationException) {
+            throw e
+        } catch (e: HelixException) {
+            throw e
+        } catch (_: Exception) {
+            currentCoroutineContext().ensureActive()
+            throw HelixException("Couldn’t reach Twitch. Check your connection and retry.")
+        }
+        currentCoroutineContext().ensureActive()
+        if (response.status != 200) throw httpError(response.status)
+        if (response.body.length > HELIX_MAX_PAGE_BYTES) invalidHelix()
+        val root = try {
+            Json.parseToJsonElement(response.body) as? JsonObject ?: invalidHelix()
+        } catch (_: IllegalArgumentException) {
+            invalidHelix()
+        }
+        return (root["data"] as? JsonArray ?: invalidHelix()) to
+            (root["pagination"] as? JsonObject)?.str("cursor")?.takeIf { it.isNotBlank() && it.length <= 2048 }
+    }
+
     private suspend fun pages(
         path: String,
         params: Map<String, String> = emptyMap(),
@@ -180,38 +230,14 @@ internal class TwitchHelix(
         val seen = mutableSetOf<String>()
         val query = params.toMutableMap().apply { put("first", pageSize.toString()) }
         for (page in 1..pageCount) {
-            currentCoroutineContext().ensureActive()
-            val encoded = query.entries.joinToString("&") { (k, v) ->
-                "$k=" + URLEncoder.encode(v, UTF_8).replace("+", "%20")
-            }
-            val uri = URI.create("https://api.twitch.tv/helix/$path?$encoded")
-            val response = try {
-                transport(uri, clientId, accessToken)
-            } catch (e: CancellationException) {
-                throw e
-            } catch (e: HelixException) {
-                throw e
-            } catch (_: Exception) {
-                currentCoroutineContext().ensureActive()
-                throw HelixException("Couldn’t reach Twitch. Check your connection and retry.")
-            }
-            currentCoroutineContext().ensureActive()
-            if (response.status != 200) throw httpError(response.status)
-            if (response.body.length > HELIX_MAX_PAGE_BYTES) invalidHelix()
-            val root = try {
-                Json.parseToJsonElement(response.body) as? JsonObject ?: invalidHelix()
-            } catch (_: IllegalArgumentException) {
-                invalidHelix()
-            }
-            val rows = root["data"] as? JsonArray ?: invalidHelix()
+            val (rows, cursor) = page(path, query)
             if (rows.size > pageSize) invalidHelix()
             for (row in rows) {
                 val item = parse(row as? JsonObject ?: continue) ?: continue
                 // Lists can shift underneath pagination (especially livestreams).
                 items.putIfAbsent(item.id, item)
             }
-            val cursor = (root["pagination"] as? JsonObject)?.str("cursor")
-            if (cursor.isNullOrBlank() || cursor.length > 2048 || !seen.add(cursor)) break
+            if (cursor == null || !seen.add(cursor)) break
             query["after"] = cursor
         }
         items.values.toList()

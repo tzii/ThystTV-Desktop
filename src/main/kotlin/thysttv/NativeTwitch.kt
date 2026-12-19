@@ -310,8 +310,7 @@ internal fun NativeTwitchChat(
             // Recorded timestamps would show how far the video goes.
             settings.copy(timestamps = settings.timestamps && (play.live || !settings.spoilerShield)), compact = true,
             composer = writer?.let { account -> {
-                LaunchedEffect(people, account.userId) { people?.seen(listOf(account.userId)) }
-                TwitchChatComposer(account.login, state.online, assets.emotes.keys + people?.get(account.userId)?.emotes?.keys.orEmpty(), state.lines) { sendTwitchChatMessage(account, item.broadcasterId, it) }
+                OwnChatComposer(account, item.broadcasterId, state, assets, people, settings)
             } },
             assets = assets, people = people,
         )

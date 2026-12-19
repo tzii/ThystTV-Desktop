@@ -23,6 +23,8 @@ import androidx.compose.runtime.*
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.draw.clip
+import androidx.compose.ui.focus.FocusRequester
+import androidx.compose.ui.focus.focusRequester
 import androidx.compose.ui.graphics.Color
 import androidx.compose.ui.graphics.FilterQuality
 import androidx.compose.ui.graphics.Shadow
@@ -95,10 +97,7 @@ internal fun TwitchChatPanel(
             attempt++
         }, modifier, settings, compact,
             composer = if (canWrite) ({
-                TwitchChatComposer(
-                    login = session.login, connected = state.online, emotes = assets.emotes.keys, lines = state.lines,
-                    post = { sendTwitchChatMessage(session, broadcasterId, it) },
-                )
+                OwnChatComposer(session, broadcasterId, state, assets, people, settings)
             }) else null, assets = assets, people = people)
     }
 }
@@ -132,14 +131,7 @@ internal fun TwitchChatContent(
 ) {
     if (people != null) LaunchedEffect(people, state.lines) { people.seen(state.lines.mapTo(LinkedHashSet()) { it.userId }) }
     val list = rememberLazyListState()
-    val ticker = remember { ChatTicker() }
-    // One clock drives every animated emote, and it only runs while one is on screen.
-    LaunchedEffect(ticker.visible > 0) {
-        while (ticker.visible > 0) {
-            ticker.millis = System.nanoTime() / 1_000_000L
-            delay(33)
-        }
-    }
+    val ticker = rememberChatTicker()
     val scope = rememberCoroutineScope()
     // The list keeps its place by message, so without this a new message would leave it one line behind.
     var following by remember { mutableStateOf(true) }
@@ -158,7 +150,7 @@ internal fun TwitchChatContent(
                     Text(channelName, color = chatPaper, fontSize = 17.sp, fontWeight = FontWeight.SemiBold,
                         maxLines = 1, overflow = TextOverflow.Ellipsis)
                 }
-                ChatAction("Close", onClose)
+                ChatAction("Close", onClick = onClose)
             }
         }
         if (!compact || !state.online) {
@@ -167,7 +159,7 @@ internal fun TwitchChatContent(
                 Box(Modifier.size(6.dp).background(if (state.online) chatMint else chatLilac, CircleShape))
                 Text(state.status, Modifier.weight(1f), color = if (state.online) chatMint else chatPaper,
                     fontSize = 12.sp, lineHeight = 16.sp)
-                if (state.stopped) ChatAction("Retry", retry)
+                if (state.stopped) ChatAction("Retry", onClick = retry)
             }
         }
         if (!compact) Box(Modifier.height(1.dp).fillMaxWidth().background(LocalLook.current.line))
@@ -207,14 +199,30 @@ internal fun chatCompletions(draft: String, emotes: Collection<String>, lines: L
     }
 }
 
+/** The message field with everything this account can send in the channel. */
+@Composable
+internal fun OwnChatComposer(session: TwitchSession, broadcasterId: String, state: TwitchChatState, assets: ChatAssets, people: SevenTvPeople?, settings: DesktopSettings) {
+    LaunchedEffect(people, session.userId) { people?.seen(listOf(session.userId)) }
+    LaunchedEffect(Unit) { RecentEmotes.shared.load() }
+    TwitchChatComposer(
+        session.login, state.online, rememberEmoteGroups(session, broadcasterId, assets, people?.get(session.userId)?.emotes.orEmpty()), state.lines,
+        RecentEmotes.shared, settings.animatedEmotes,
+    ) { sendTwitchChatMessage(session, broadcasterId, it) }
+}
+
 @Composable
 internal fun TwitchChatComposer(
     login: String,
     connected: Boolean,
-    emotes: Collection<String> = emptyList(),
+    emotes: List<EmoteGroup> = emptyList(),
     lines: List<TwitchChatLine> = emptyList(),
+    recent: RecentEmotes? = null,
+    animate: Boolean = true,
     post: suspend (String) -> ChatSendResult,
 ) {
+    val known = remember(emotes) { buildMap { for (group in emotes.asReversed()) putAll(group.emotes) } }
+    var picking by remember { mutableStateOf(false) }
+    val typing = remember { FocusRequester() }
     var field by remember { mutableStateOf(TextFieldValue("")) }
     val draft = field.text
     var sending by remember { mutableStateOf(false) }
@@ -224,10 +232,16 @@ internal fun TwitchChatComposer(
     val message = draft.trim()
     val error = chatMessageError(message)
     val canSend = connected && !sending && error == null
-    val completions = remember(field.selection, draft, emotes, lines) { if (field.selection.end == draft.length) chatCompletions(draft, emotes, lines) else emptyList() }
+    val completions = remember(field.selection, draft, known, lines) { if (field.selection.end == draft.length) chatCompletions(draft, known.keys, lines) else emptyList() }
     fun complete(choice: String) {
         val text = draft.dropLast(draft.substringAfterLast(' ').length) + choice + " "
         if (text.length <= CHAT_DRAFT_LIMIT) field = TextFieldValue(text, TextRange(text.length))
+    }
+    fun add(emote: String) {
+        val start = field.selection.min
+        val before = draft.take(start).let { if (it.isEmpty() || it.endsWith(' ')) it else "$it " } + emote + " "
+        val text = before + draft.drop(field.selection.max).trimStart()
+        if (text.length <= CHAT_DRAFT_LIMIT) field = TextFieldValue(text, TextRange(before.length))
     }
     fun submit() {
         // Guard here as well as in the button's enabled state: a queued second click can run before recomposition.
@@ -239,7 +253,7 @@ internal fun TwitchChatComposer(
         scope.launch {
             try {
                 when (val sent = post(captured)) {
-                    ChatSendResult.Sent -> { field = TextFieldValue(""); result = "Sent." }
+                    ChatSendResult.Sent -> { field = TextFieldValue(""); result = "Sent."; recent?.sent(captured) { it in known } }
                     is ChatSendResult.Rejected -> result = sent.text
                     is ChatSendResult.AwaitingConfirmation -> { unconfirmed = captured; result = sent.text }
                 }
@@ -253,7 +267,8 @@ internal fun TwitchChatComposer(
         Text("Posting as @$login. Shared Chat can include other rooms.",
             color = chatQuiet, fontSize = 11.sp, lineHeight = 14.sp)
         if (completions.isNotEmpty()) Row(Modifier.fillMaxWidth().horizontalScroll(rememberScrollState()), horizontalArrangement = Arrangement.spacedBy(4.dp)) {
-            for (choice in completions) ChatAction(choice) { complete(choice) }
+            val ticker = rememberChatTicker()
+            for (choice in completions) ChatAction(choice, known[choice]?.let { emote -> { EmotePicture(emote, animate, ticker, Modifier.height(18.dp).width(22.dp)) } }) { complete(choice) }
         }
         Row(Modifier.fillMaxWidth(), verticalAlignment = Alignment.CenterVertically,
             horizontalArrangement = Arrangement.spacedBy(8.dp)) {
@@ -272,7 +287,7 @@ internal fun TwitchChatComposer(
                             else "Chat messages must fit on one line."
                     }
                 },
-                modifier = Modifier.weight(1f).onPreviewKeyEvent { event ->
+                modifier = Modifier.weight(1f).focusRequester(typing).onPreviewKeyEvent { event ->
                     val pressed = event.type == KeyEventType.KeyDown
                     when (event.key) {
                         // Tab takes the first suggestion instead of leaving the field.
@@ -285,6 +300,12 @@ internal fun TwitchChatComposer(
                 singleLine = true,
                 readOnly = sending,
                 placeholder = { Text("Message", color = chatQuiet, fontSize = 13.sp) },
+                trailingIcon = if (emotes.isEmpty()) null else { {
+                    Box {
+                        EmoteButton(chatQuiet) { picking = true }
+                        if (picking) EmotePicker(emotes, recent?.names.orEmpty(), animate, { add(it) }) { picking = false; typing.requestFocus() }
+                    }
+                } },
                 textStyle = androidx.compose.ui.text.TextStyle(fontSize = 13.sp),
                 colors = OutlinedTextFieldDefaults.colors(
                     focusedTextColor = chatPaper, unfocusedTextColor = chatPaper,
@@ -295,7 +316,7 @@ internal fun TwitchChatComposer(
             Button(
                 enabled = canSend,
                 colors = ButtonDefaults.buttonColors(containerColor = chatLilac, contentColor = LocalLook.current.onAccent),
-                onClick = ::submit,
+                onClick = { submit() },
             ) { Text(if (message.isNotEmpty() && message == unconfirmed) "Send again" else "Send") }
         }
         val notice = result ?: when {
@@ -388,11 +409,13 @@ private fun ChatLineText(row: TwitchChatLine, settings: DesktopSettings, compact
 }
 
 @Composable
-private fun ChatAction(label: String, onClick: () -> Unit) {
-    Text(label, modifier = Modifier.clip(RoundedCornerShape(18.dp)).background(LocalLook.current.let { if (it.light) it.control else it.controlHover })
+private fun ChatAction(label: String, picture: (@Composable () -> Unit)? = null, onClick: () -> Unit) {
+    Row(Modifier.clip(RoundedCornerShape(18.dp)).background(LocalLook.current.let { if (it.light) it.control else it.controlHover })
         .pointerHoverIcon(PointerIcon.Hand).clickable(role = Role.Button, onClick = onClick)
-        .padding(horizontal = 12.dp, vertical = 9.dp), color = chatPaper, fontSize = 12.sp,
-        maxLines = 1, fontWeight = FontWeight.SemiBold)
+        .padding(horizontal = 12.dp, vertical = 9.dp), verticalAlignment = Alignment.CenterVertically, horizontalArrangement = Arrangement.spacedBy(6.dp)) {
+        picture?.invoke()
+        Text(label, color = chatPaper, fontSize = 12.sp, maxLines = 1, fontWeight = FontWeight.SemiBold)
+    }
 }
 
 private const val NAME = "name"
@@ -418,6 +441,19 @@ internal class ChatTicker {
     var visible by mutableIntStateOf(0)
 }
 
+/** One clock drives every animated emote, and it only runs while one is on screen. */
+@Composable
+internal fun rememberChatTicker(): ChatTicker {
+    val ticker = remember { ChatTicker() }
+    LaunchedEffect(ticker.visible > 0) {
+        while (ticker.visible > 0) {
+            ticker.millis = System.nanoTime() / 1_000_000L
+            delay(33)
+        }
+    }
+    return ticker
+}
+
 @Composable
 internal fun KeepTicking(ticker: ChatTicker) = DisposableEffect(ticker) {
     ticker.visible++
@@ -425,10 +461,10 @@ internal fun KeepTicking(ticker: ChatTicker) = DisposableEffect(ticker) {
 }
 
 @Composable
-private fun ChatPicture(images: List<ChatImage>, description: String, animate: Boolean, ticker: ChatTicker) {
+internal fun ChatPicture(images: List<ChatImage>, description: String?, animate: Boolean, ticker: ChatTicker) {
     if (animate && images.any { it.animated }) KeepTicking(ticker)
     // The clock is read while drawing, so a new frame repaints the emote without recomposing the line.
-    Canvas(Modifier.fillMaxSize().semantics { contentDescription = description }) {
+    Canvas(Modifier.fillMaxSize().semantics { if (description != null) contentDescription = description }) {
         for (image in images) {
             val width = (size.height * image.ratio.coerceIn(.25f, 6f)).coerceAtMost(size.width)
             drawImage(image.frameAt(if (animate && image.animated) ticker.millis else 0L), dstOffset = IntOffset(((size.width - width) / 2).roundToInt(), 0),

@@ -892,7 +892,7 @@ fun main() {
                                     settings = settings,
                                     onOpenFile = { pickingFile = true },
                                     onOpenFeed = { pickingFeed = true },
-                                    onChangeSettings = ::saveSettings,
+                                    onChangeSettings = { saveSettings(it) },
                                 )
                             }
                         } else {
@@ -945,11 +945,13 @@ fun main() {
                             CompositionLocalProvider(LocalLook provides LocalLook.current.forVideo) { SpikeUi(
                                 status = status, playing = active && playerState?.playWhenReady == true,
                                 muted = settings.muted, fullscreen = isFull,
-                                onPlayPause = ::togglePlayback,
-                                onMute = ::toggleMute, onFullscreen = ::toggleFullscreen, onRestart = ::restart,
-                                onBack = ::goBack,
+                                // Not function references: those count as unchanged even when what they capture has changed,
+                                // so a button that isn’t drawn again would act on the previous video.
+                                onPlayPause = { togglePlayback() },
+                                onMute = { toggleMute() }, onFullscreen = { toggleFullscreen() }, onRestart = { restart() },
+                                onBack = { goBack() },
                                 positionMillis = position, durationMillis = duration,
-                                onSeek = if (vod && active && playbackMode != "Chat only") ::seekVideo else null,
+                                onSeek = if (vod && active && playbackMode != "Chat only") ({ seekVideo(it) }) else null,
                                 spoilerShield = shielded,
                                 onToggleSpoilers = if (vod) ({
                                     // A covered Twitch video is revealed by itself; anything else switches the shield for everything.
@@ -966,7 +968,7 @@ fun main() {
                                 extraControls = twitch?.let { media -> {
                                     TwitchControls(media,
                                         onQuality = { saveSettings(settings.copy(quality = it)); reloadTwitch(fresh = false) },
-                                        onLiveSeek = ::seekTwitchLive,
+                                        onLiveSeek = { seekTwitchLive(it) },
                                         onFromStart = if (media.play.live) ({
                                             playerScope.launch {
                                                 val found = try {
@@ -994,13 +996,13 @@ fun main() {
                                             if (offer?.usable(player?.currentPositionMillis?.value ?: 0, duration) == true) seekVideo(offer.position)
                                         },
                                         chapters = if (shielded) emptyList() else media.chapters,
-                                        onChapter = ::seekVideo,
+                                        onChapter = { seekVideo(it) },
                                         channel = { ChannelControls(twitchAccount, media.play, settings) })
                                 } },
                                 onDvrRewind = if (activeDvr != null && current.replay == null && !rewinding && active)
-                                    ::rewindLocalFeed else null,
+                                    ({ rewindLocalFeed() }) else null,
                                 onDvrLive = if (activeDvr != null && current.replay != null)
-                                    ::returnToLocalLive else null,
+                                    ({ returnToLocalLive() }) else null,
                                 liveChatTitle = if (twitch != null) (if (twitch.play.live) "Live chat" else "Chat replay")
                                     else if (importedChat != null) "Chat replay"
                                     else selectedRoom?.let { "Live · ${it.login}" },
@@ -1021,14 +1023,14 @@ fun main() {
                                 initialChatMode = settings.chatMode.name,
                                 chatFontScale = settings.chatFontSize.spSize / 13f, chatTimestamps = settings.timestamps,
                                 mini = mini, onMini = { mini = !mini },
-                                playbackMode = playbackMode, onPlaybackMode = if (active) ::changeMode else null,
+                                playbackMode = playbackMode, onPlaybackMode = if (active) ({ changeMode(it) }) else null,
                                 chatLayoutKey = current.item.channel,
                                 chatLayout = savedChatLayout,
                                 onChatLayout = {
                                     savedChatLayout = it
                                     if (!chatLayoutStore.save(current.item.channel, it)) System.err.println("[thysttv] Could not save chat layout")
                                 },
-                                showSleepTimer = active, onSleepTimer = ::toggleSleepTimer, sleepLabel = sleepLabel,
+                                showSleepTimer = active, onSleepTimer = { toggleSleepTimer() }, sleepLabel = sleepLabel,
                                 video = { modifier ->
                                     // Keep the same native surface attached when changing tracks.
                                     Box(modifier.fillMaxSize().background(Color.Black), contentAlignment = Alignment.Center) {
@@ -1082,7 +1084,7 @@ fun main() {
                         }
                         if (updates.showing) UpdateDialog(updates, twitchAccount.downloads.recording) { afterClose = updates::install; closeApp() }
                         when (activeDialog) {
-                            LibraryDialog.Settings -> DesktopSettingsDialog(settings, ::saveSettings, { activeDialog = null; backupResult = null }) {
+                            LibraryDialog.Settings -> DesktopSettingsDialog(settings, { saveSettings(it) }, { activeDialog = null; backupResult = null }) {
                                 BackupSection(backupResult, onSave = { savingBackup = true }, onRestore = { pickingBackup = true })
                                 UpdateSection(updates)
                             }

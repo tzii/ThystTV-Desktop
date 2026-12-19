@@ -16,7 +16,8 @@ Compared with ThystTV for Android 1.8.0. "Seen" means it was used in the running
 | Badges, animated emotes, 7TV, BTTV, FFZ, earlier messages | Global and channel emotes, and overlay emotes on top of the one before | Seen, tested |
 | 7TV name paints, badges and personal emotes | | Seen, tested |
 | 7TV emotes added or removed during a stream | | Tested with sample messages; the connection itself with 7TV |
-| Sending chat, with `:emote` and `@name` suggestions | Needs a sign-in. Suggestions cover 7TV, BTTV and FFZ, not Twitch's own emotes | Sending seen, tested |
+| Sending chat, with `:emote` and `@name` suggestions | Needs a sign-in | Sending seen, tested |
+| Emote picker with recent, channel, Twitch and other emotes | Subscriber emotes need a sign-in made with this version or later | Seen with emotes for everyone, tested; subscriber emotes only tested with sample answers |
 | Polls, predictions and raids | Shown above chat. Voting opens Twitch | Predictions seen; the rest tested with sample messages |
 | Follows on this device, saved items, history, search, links | | Seen, tested |
 | Spoiler Shield with channel, category and timed rules | | Seen, tested |

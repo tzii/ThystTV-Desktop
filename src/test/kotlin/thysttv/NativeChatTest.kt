@@ -202,7 +202,7 @@ class NativeChatTest {
         val sent = mutableListOf<String>()
         val scene = ImageComposeScene(400, 240)
         try {
-            scene.setContent { TwitchChatComposer("viewer", true, listOf("catJAM")) { sent += it; ChatSendResult.Sent } }
+            scene.setContent { TwitchChatComposer("viewer", true, listOf(EmoteGroup("Others", mapOf("catJAM" to ChatEmote("offline"))))) { sent += it; ChatSendResult.Sent } }
             scene.render(0).close()
             scene.click(80f, 65f)
             scene.render(16_000_000).close()
