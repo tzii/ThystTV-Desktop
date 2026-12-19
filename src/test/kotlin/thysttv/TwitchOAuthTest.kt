@@ -196,6 +196,41 @@ class TwitchOAuthTest {
         assertFalse(fails(TwitchAuthReply(200, code.replace("ABCD-1234", "<b>"))).contains("<b>"))
     }
 
+    @Test fun signsInWithTheAddressTheBrowserEndsOn() = runBlocking {
+        suspend fun attempt(use: (TwitchAddressPrompt, String) -> Unit): TwitchSession {
+            val opened = mutableListOf<URI>()
+            lateinit var prompt: TwitchAddressPrompt
+            val auth = TwitchOAuth(send = { endpoint, access, _ ->
+                assertEquals("validate" to "newPrivateAccess", endpoint to access)
+                valid()
+            }, browse = {
+                opened += it
+                use(prompt, fields(it.rawQuery).getValue("state"))
+            })
+            val result = auth.addressSignIn("desktop", sessionScopes) { prompt = it }
+            val asked = fields(opened.single().rawQuery)
+            assertEquals(listOf("desktop", "https://localhost", "token", sessionScopes.joinToString(" ")),
+                listOf("client_id", "redirect_uri", "response_type", "scope").map(asked::get))
+            return result
+        }
+        val session = attempt { prompt, state ->
+            listOf("", "https://localhost/", "https://localhost/#access_token=newPrivateAccess&state=other",
+                "https://localhost/#access_token=newPrivateAccess", "https://localhost/#access_token=a%20b&state=$state",
+                "https://example.com/#access_token=newPrivateAccess&state=$state", "x".repeat(9000)).forEach {
+                assertFalse(prompt.paste(it), it.take(80))
+            }
+            assertTrue(prompt.paste("  https://localhost/#access_token=newPrivateAccess&scope=user%3Aread%3Afollows&state=$state&token_type=bearer\n"))
+        }
+        assertEquals("newPrivateAccess", session.accessToken)
+        assertNull(session.refreshToken)
+        // Some browsers leave the scheme out when copying.
+        assertEquals("23", attempt { prompt, state -> assertTrue(prompt.paste("localhost/#access_token=newPrivateAccess&state=$state")) }.userId)
+        val declined = assertFailsWith<TwitchAuthException> {
+            attempt { prompt, state -> assertTrue(prompt.paste("https://localhost/?error=access_denied&state=$state")) }
+        }
+        assertTrue(declined.message!!.contains("declined"))
+    }
+
     @Test fun validatesIdentityScopeAndServerErrorsWithoutLeakingBody() = runBlocking {
         val invalid = listOf(valid(id = "24"), valid(clientId = "other"), valid(includeChat = false),
             TwitchAuthReply(200, "{}"), TwitchAuthReply(200, "privateAccess"), TwitchAuthReply(400, "privateAccess"),
@@ -257,7 +292,10 @@ class TwitchOAuthTest {
             }
         })
         val s = session()
+        val kept = mutableListOf<String?>()
+        s.grant.onRenewed = { kept += it.refreshToken }
         assertTrue(assertFailsWith<TwitchAuthException> { auth.validate(s) }.retryable)
+        assertEquals(listOf<String?>("rotatedToken"), kept, "Saved before the check that failed")
         assertEquals("rotatedToken", auth.validate(s).refreshToken)
         assertEquals(listOf("validate", "token", "validate", "validate"), calls)
     }

@@ -46,6 +46,9 @@ internal class TwitchSession(
         var latest: TwitchSession? = null
         // A refresh may rotate tokens before /validate times out. Don't retry a spent refresh token.
         var pending: TwitchSession? = null
+            set(value) { field = value; if (value != null) onRenewed(value) }
+        // The spent token is worthless, so a saved sign-in must follow at once: the app can close before the check.
+        var onRenewed: (TwitchSession) -> Unit = {}
         var signedOut = false
     }
     internal var grant = Grant()
@@ -80,7 +83,7 @@ internal class TwitchPkce {
     companion object {
         private val rng = SecureRandom()
         private val base64 = Base64.getUrlEncoder().withoutPadding()
-        private fun nonce() = base64.encodeToString(ByteArray(32).also(rng::nextBytes))
+        fun nonce() = base64.encodeToString(ByteArray(32).also(rng::nextBytes))
         fun challenge(verifier: String): String =
             base64.encodeToString(MessageDigest.getInstance("SHA-256").digest(verifier.toByteArray(Charsets.US_ASCII)))
     }
@@ -124,7 +127,35 @@ internal class TwitchDevicePrompt(val userCode: String) {
     val url: URI = URI.create("https://www.twitch.tv/activate?public=true&device-code=$userCode")
 }
 
-/** ThystTV for Android's public Twitch app. A public app has no secret to keep. */
+/**
+ * A sign-in made in the browser that ends on an address nothing answers, as ThystTV for Android offers too.
+ * The address bar then holds the sign-in, and the viewer copies it into the app.
+ */
+internal class TwitchAddressPrompt(clientId: String, scopes: Set<String>) {
+    private val state = TwitchPkce.nonce()
+    internal val access = CompletableDeferred<String>()
+    val url: URI = URI.create(OAUTH_HOST + "authorize?" + encodeForm("client_id" to clientId, "redirect_uri" to ADDRESS,
+        "response_type" to "token", "scope" to scopes.joinToString(" "), "state" to state, "force_verify" to "true"))
+
+    /** False when [text] is not the address this sign-in ended on. */
+    fun paste(text: String): Boolean {
+        val address = text.trim().takeIf { it.length <= 8192 } ?: return false
+        if (!address.removePrefix("https://").startsWith("localhost")) return false
+        val fields = address.substringAfter('#', address.substringAfter('?', "")).split('&')
+            .associate { it.substringBefore('=') to it.substringAfter('=', "") }
+        if (!MessageDigest.isEqual(state.toByteArray(), fields["state"].orEmpty().toByteArray())) return false
+        if ("error" in fields) return access.completeExceptionally(TwitchAuthException("Twitch sign-in was declined."))
+        val token = fields["access_token"]?.takeIf { it.length in 1..2048 && it.all { c -> c.isLetterOrDigit() && c.code < 128 } }
+        return token != null && access.complete(token)
+    }
+
+    private companion object { const val ADDRESS = "https://localhost" }
+}
+
+/**
+ * The Twitch app ThystTV for Android uses. Twitch renews its sign-ins only with a secret that can't ship in an app,
+ * so a sign-in by code ends after about four hours. One made in the browser lasts much longer.
+ */
 internal const val THYSTTV_CLIENT_ID = "ilfexgv3nnljz3isbm257gzwrzr7bi"
 internal const val CLIP_SCOPE = "clips:edit"
 internal const val EMOTES_SCOPE = "user:read:emotes"
@@ -202,6 +233,17 @@ internal class TwitchOAuth(
             }
         }
         throw TwitchAuthException("The sign-in code expired. Please try again.")
+    }
+
+    /** Sign in through the browser, with the address it ends on pasted into [TwitchAddressPrompt.paste]. */
+    suspend fun addressSignIn(clientId: String, scopes: Set<String>, show: (TwitchAddressPrompt) -> Unit): TwitchSession {
+        if (!clientIdPattern.matches(clientId)) throw TwitchAuthException("Enter a public Twitch client ID.")
+        val prompt = TwitchAddressPrompt(clientId, scopes)
+        show(prompt)
+        try { runInterruptible(Dispatchers.IO) { browse(prompt.url) } }
+        catch (e: CancellationException) { throw e } catch (_: Exception) {}
+        val access = prompt.access.await()
+        return verified(request("validate", access), clientId, scopes, null, access, null)
     }
 
     private suspend fun browserCode(attempt: TwitchPkce, clientId: String, scopes: Set<String>) = withContext(Dispatchers.IO) {

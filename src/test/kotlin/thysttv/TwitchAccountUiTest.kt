@@ -92,6 +92,25 @@ class TwitchAccountUiTest {
         } finally { dir.toFile().deleteRecursively() }
     }
 
+    @Test fun aRenewedSignInIsSavedEvenWhenTheCheckAfterItFails() = runBlocking {
+        val dir = Files.createTempDirectory("thysttv-session")
+        try {
+            assertTrue(vault(dir).save(sampleSession()))
+            lateinit var saved: TwitchSession
+            backend.verify = {
+                saved = it
+                it.grant.pending = sampleSession(value = "renewed")
+                throw TwitchAuthException("offline", retryable = true)
+            }
+            val account = TwitchAccountState(scope, backend, vault = vault(dir))
+            withTimeout(5_000) { while (account.restoring) delay(5) }
+            assertEquals("renewed", vault(dir).load()?.accessToken)
+            account.disconnect()
+            saved.grant.pending = sampleSession(value = "late")
+            assertFalse(vault(dir).exists(), "A renewal that arrives after signing out must not bring the sign-in back")
+        } finally { dir.toFile().deleteRecursively() }
+    }
+
     @Test fun aLateFailureDoesNotDeleteANewSignIn() = runBlocking {
         val dir = Files.createTempDirectory("thysttv-session")
         try {
