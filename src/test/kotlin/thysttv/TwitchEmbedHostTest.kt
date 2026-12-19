@@ -52,7 +52,7 @@ class TwitchEmbedHostTest {
             assertEquals(path, exe)
             assertEquals("0", parent)
             child
-        }, startupTimeoutMs = timeout,
+        }, startupTimeoutMs = timeout, busyTimeoutMs = 300,
     )
 
     @Test fun targetNeverTrustsRemoteUrlAndEncodesOnlyIds() {

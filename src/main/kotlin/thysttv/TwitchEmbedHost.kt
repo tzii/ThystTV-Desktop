@@ -89,6 +89,8 @@ internal sealed interface TwitchEmbedEvent {
 internal const val TWITCH_MAX_RESUME_MS = 604_800_000L // seven days
 private const val HOST_FRAME_LIMIT = 4096
 private const val HOST_WAIT_MS = 450L
+/** Usually well under a second. The helper also deletes its browser profile, which can take it up to 3 s. */
+private const val HOST_CLOSE_MS = 4_000L
 
 private fun hostFailure(code: String): TwitchEmbedEvent.Failure {
     val safeCode = when (code) {
@@ -185,7 +187,7 @@ internal class ProcessEmbed(private val child: Process) : EmbedProcess {
         }
         ignoreCloseFailure { input.close() }
         try {
-            if (!child.waitFor(HOST_WAIT_MS, TimeUnit.MILLISECONDS)) {
+            if (!child.waitFor(HOST_CLOSE_MS, TimeUnit.MILLISECONDS)) {
                 child.destroy()
                 if (!child.waitFor(HOST_WAIT_MS, TimeUnit.MILLISECONDS)) {
                     child.destroyForcibly()
@@ -246,6 +248,7 @@ internal class TwitchEmbedHost(
     private val parentHandle: (Component) -> String? = ::nativeParent,
     private val browser: (URI) -> Unit = { Desktop.getDesktop().browse(it) },
     private val startupTimeoutMs: Long = 30_000L,
+    private val busyTimeoutMs: Long = HOST_CLOSE_MS + 1_000L,
 ) {
     private val active = Mutex()
 
@@ -290,7 +293,7 @@ internal class TwitchEmbedHost(
         try {
             // A retry can start while the previous flow tears down. Wait briefly
             // rather than spawning a second helper or failing an ordinary retry.
-            if (withTimeoutOrNull(1_600L) {
+            if (withTimeoutOrNull(busyTimeoutMs) {
                 active.lock()
                 locked = true
             } == null) {

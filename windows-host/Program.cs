@@ -25,7 +25,7 @@ internal static class Program
             using var command = JsonDocument.Parse(Protocol.ReadLine(input, timeout.Token).GetAwaiter().GetResult() ?? "null");
             selection = Selection.Parse(command.RootElement);
         }
-        catch (Exception e) when (e is IOException or JsonException or OperationCanceledException or DecoderFallbackException)
+        catch (Exception e) when (e is IOException or InvalidDataException or JsonException or OperationCanceledException or DecoderFallbackException)
         {
             selection = null;
         }
@@ -44,6 +44,8 @@ internal static class Program
             using var player = server is not null ? new PlayerWindow(parent, selection.Kind, server.Url, profile) : null;
             using var page = selection.FullVodPage ? new TwitchVodPageWindow(selection, profile) : null;
             Form window = (Form?)player ?? page!;
+            // The app's window around an embedded player can already be gone, so closing must not depend on its handle.
+            var ui = SynchronizationContext.Current!;
             Action closeFromLauncher = page is not null ? page.Close : player!.CloseFromLauncher;
             window.Shown += (_, _) => _ = Task.Run(async () =>
             {
@@ -56,13 +58,9 @@ internal static class Program
                         if (Protocol.String(request.RootElement, "command") != "close") Protocol.Error("invalid-request");
                     }
                 }
-                catch (Exception ex) when (ex is IOException or JsonException or DecoderFallbackException) { }
+                catch (Exception ex) when (ex is IOException or InvalidDataException or JsonException or DecoderFallbackException) { }
                 catch (OperationCanceledException) { return; }
-                if (!lifetime.IsCancellationRequested)
-                {
-                    try { window.BeginInvoke(closeFromLauncher); }
-                    catch (InvalidOperationException) { }
-                }
+                if (!lifetime.IsCancellationRequested) ui.Post(_ => closeFromLauncher(), null);
             });
             Application.Run(window);
             lifetime.Cancel();
@@ -84,8 +82,9 @@ internal static class Program
 
     private static void DeleteProfile(string profile)
     {
-        // WebView2 can hold the disposable session profile briefly while its process shuts down.
-        for (var attempt = 0; attempt < 8; attempt++)
+        // WebView2 can hold the disposable session profile for a moment while its process shuts down.
+        // TwitchEmbedHost.kt waits longer than this before it ends the helper.
+        for (var attempt = 0; attempt < 60; attempt++)
         {
             try { Directory.Delete(profile, true); return; }
             catch (DirectoryNotFoundException) { return; }

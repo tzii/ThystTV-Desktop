@@ -205,6 +205,25 @@ internal fun TwitchChatComposer(
         val text = draft.dropLast(draft.substringAfterLast(' ').length) + choice + " "
         if (text.length <= CHAT_DRAFT_LIMIT) field = TextFieldValue(text, TextRange(text.length))
     }
+    fun submit() {
+        // Guard here as well as in the button's enabled state: a queued second click can run before recomposition.
+        val captured = field.text.trim()
+        if (!connected || sending || chatMessageError(captured) != null) return
+        sending = true
+        unconfirmed = null
+        result = "Sending…"
+        scope.launch {
+            try {
+                when (val sent = post(captured)) {
+                    ChatSendResult.Sent -> { field = TextFieldValue(""); result = "Sent." }
+                    is ChatSendResult.Rejected -> result = sent.text
+                    is ChatSendResult.AwaitingConfirmation -> { unconfirmed = captured; result = sent.text }
+                }
+            } finally {
+                sending = false
+            }
+        }
+    }
     Column(Modifier.fillMaxWidth().padding(top = 8.dp), verticalArrangement = Arrangement.spacedBy(4.dp)) {
         Box(Modifier.fillMaxWidth().height(1.dp).background(Color(0xFF303244)))
         Text("Posting as @$login. Shared Chat can include other rooms.",
@@ -230,8 +249,14 @@ internal fun TwitchChatComposer(
                     }
                 },
                 modifier = Modifier.weight(1f).onPreviewKeyEvent { event ->
-                    // Tab takes the first suggestion instead of leaving the field.
-                    (event.key == Key.Tab && completions.isNotEmpty()).also { if (it && event.type == KeyEventType.KeyDown) complete(completions.first()) }
+                    val pressed = event.type == KeyEventType.KeyDown
+                    when (event.key) {
+                        // Tab takes the first suggestion instead of leaving the field.
+                        Key.Tab -> completions.isNotEmpty().also { if (it && pressed) complete(completions.first()) }
+                        // Holding Enter must not send an unconfirmed message again; that takes the button.
+                        Key.Enter, Key.NumPadEnter -> true.also { if (pressed && message != unconfirmed) submit() }
+                        else -> false
+                    }
                 }.keepTyping(),
                 singleLine = true,
                 readOnly = sending,
@@ -246,26 +271,7 @@ internal fun TwitchChatComposer(
             Button(
                 enabled = canSend,
                 colors = ButtonDefaults.buttonColors(containerColor = chatLilac, contentColor = Color(0xFF16121F)),
-                onClick = {
-                    // Guard the click path as well as Compose's enabled state:
-                    // a queued second click can run before recomposition.
-                    val captured = draft.trim()
-                    if (!connected || sending || chatMessageError(captured) != null) return@Button
-                    sending = true
-                    unconfirmed = null
-                    result = "Sending…"
-                    scope.launch {
-                        try {
-                            when (val sent = post(captured)) {
-                                ChatSendResult.Sent -> { field = TextFieldValue(""); result = "Sent." }
-                                is ChatSendResult.Rejected -> result = sent.text
-                                is ChatSendResult.AwaitingConfirmation -> { unconfirmed = captured; result = sent.text }
-                            }
-                        } finally {
-                            sending = false
-                        }
-                    }
-                },
+                onClick = ::submit,
             ) { Text(if (message.isNotEmpty() && message == unconfirmed) "Send again" else "Send") }
         }
         val notice = result ?: when {

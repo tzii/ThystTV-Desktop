@@ -29,6 +29,17 @@ function setup(start, vod = true) {
   assert.equal(c.events.some(([e])=>e==="position"), false);
 }
 {
+  // After a failed resume, watching on for a minute without a pause counts as the new position.
+  const c = setup(30); c.fire("playing"); c.update(90, 6, 15_001); c.tick();
+  assert.equal(c.events.at(-1)[0], "resume-unavailable");
+  c.update(90, 60, 70_000); c.tick(); c.fire("pause");
+  c.update(90, 60, 80_000); c.tick(); c.fire("playing");
+  c.update(90, 70, 139_999); c.tick();
+  assert.equal(c.events.some(([e])=>e==="position"), false);
+  c.update(90, 71, 140_000); c.tick(); assert.deepEqual(c.events.at(-1), ["position", 71_000]);
+  assert.deepEqual(c.seeks, []);
+}
+{
   const c=setup(30); c.fire("playing"); c.update(10, 4, 1_000); c.tick(); c.fire("ended");
   assert.deepEqual(c.seeks, []); assert.equal(c.events.at(-2)[0], "resume-unavailable");
 }

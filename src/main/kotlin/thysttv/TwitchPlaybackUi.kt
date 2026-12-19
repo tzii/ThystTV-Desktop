@@ -412,6 +412,8 @@ internal fun TwitchPlaybackUi(
                                 state = state.copy(detail = resumeNotice())
                             }
                             is TwitchEmbedEvent.Position -> {
+                                // After a failed resume the player only reports again once the viewer has carried on.
+                                if (resumeRefused) { resumeRefused = false; state = state.copy(detail = null) }
                                 event.durationMs?.takeIf { it in 1..TWITCH_MAX_RESUME_MS }?.let { playerDuration = it }
                                 checkpoint.update(event.positionMs, event.durationMs)
                                 checkpoint.point?.let {

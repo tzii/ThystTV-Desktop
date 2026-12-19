@@ -62,6 +62,6 @@ gradlew.bat test                        unit and render tests
 bash tools/package-windows.sh           portable ZIP with Java and the WebView2 helper (Git Bash, .NET SDK 10.0.405)
 ```
 
-Two groups of checks run only when asked: `THYSTTV_NATIVE_SMOKE=1` decodes the bundled sample, and `THYSTTV_LIVE_SMOKE=1` plays, rewinds and records real Twitch streams while signed out. They print no channel names or playlist addresses.
+Two groups of checks run only when asked: `THYSTTV_NATIVE_SMOKE=1` decodes the bundled sample, and `THYSTTV_LIVE_SMOKE=1` plays, rewinds and records real Twitch streams while signed out. They print no channel names or playlist addresses. With `THYSTTV_PLAYER_HOST` set to a built `ThystTV.PlayerHost.exe`, the suite also loads a real stream in Twitch's own player.
 
 `bash tools/make-fixture.sh` regenerates the sample video, and `python tools/verify-windows-zip.py <zip>` checks a ZIP. See [WINDOWS-QA.md](WINDOWS-QA.md) for the checks to do by hand, [PERFORMANCE-QA.md](PERFORMANCE-QA.md) for timings, and [THIRD-PARTY.md](THIRD-PARTY.md) for components and their licences.

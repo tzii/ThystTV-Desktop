@@ -13,6 +13,12 @@ Use the exact ZIP that will be shared. Note its SHA-256, the Windows version, GP
 
 ## Results
 
+**19 December 2026, 0.5.0 ZIP**, same PC, after fixing what the code reviews found:
+
+- Step 1 passes. A second copy only shows its message, in front of other windows. From a network folder the launcher says to copy the app first.
+- Twitch's own player loaded a real stream inside the window and in its own one, and left no process or browser profile behind. This was done with the built helper in the test suite, without signing in.
+- The other steps were not repeated.
+
 **18 December 2026, 0.5.0 ZIP**, Windows 11 (26300), 150% scale, one monitor:
 
 - Steps 1 and 2 pass.

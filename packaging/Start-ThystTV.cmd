@@ -1,6 +1,11 @@
 @echo off
 setlocal
-cd /d "%~dp0"
+cd /d "%~dp0" 2>nul && goto here
+echo ThystTV cannot start from a network folder. Copy its folder to this PC first.
+pause
+exit /b 1
+
+:here
 set "JAVA_EXE=java.exe"
 set "JAVA_OPTS=-Dskiko.rendering.windows.direct3DSynchronousLiveResize=true"
 if defined JAVA_HOME if exist "%JAVA_HOME%\bin\java.exe" set "JAVA_EXE=%JAVA_HOME%\bin\java.exe"

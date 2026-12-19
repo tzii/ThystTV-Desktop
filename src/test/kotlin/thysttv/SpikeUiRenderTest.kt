@@ -4,11 +4,15 @@ import androidx.compose.foundation.Image
 import androidx.compose.foundation.background
 import androidx.compose.foundation.layout.Box
 import androidx.compose.runtime.DisposableEffect
+import androidx.compose.runtime.mutableIntStateOf
 import androidx.compose.runtime.mutableStateOf
 import androidx.compose.ui.ExperimentalComposeUiApi
 import androidx.compose.ui.ImageComposeScene
 import androidx.compose.ui.graphics.Color
 import androidx.compose.ui.graphics.toComposeImageBitmap
+import androidx.compose.ui.input.key.Key
+import androidx.compose.ui.input.key.KeyEvent
+import androidx.compose.ui.input.key.KeyEventType
 import androidx.compose.ui.layout.ContentScale
 import androidx.compose.ui.unit.Density
 import java.io.ByteArrayInputStream
@@ -48,6 +52,40 @@ class SpikeUiRenderTest {
                 scene.close()
             }
         }
+    }
+
+    @OptIn(androidx.compose.ui.InternalComposeUiApi::class)
+    @Test
+    fun hiddenFullscreenControlsComeBackForTheKeyboard() {
+        val scene = ImageComposeScene(960, 780)
+        val tabs = mutableIntStateOf(0)
+        try {
+            scene.setContent {
+                SpikeUi("Fixture", true, false, true, {}, {}, {}, {}, localFile = true, tabs = tabs.intValue) { Box(it.background(Color.Green)) }
+            }
+            // The bottom edge is under the controls, or black around the video.
+            var frame = 0L
+            fun shown() = scene.render(frame++ * 16_000_000).use { image ->
+                requireNotNull(image.encodeToData()).use { ImageIO.read(ByteArrayInputStream(it.bytes)).getRGB(480, 775) } }
+            // The controls hide after three seconds of real time.
+            fun rest(millis: Long) { Thread.sleep(millis); shown() }
+            val controls = shown()
+            rest(1_000)
+            assertEquals(controls, shown())
+            rest(2_600)
+            assertNotEquals(controls, shown(), "Hidden while nothing happens")
+            tabs.intValue++
+            shown()
+            assertEquals(controls, shown())
+            // Using them keeps them.
+            scene.sendKeyEvent(KeyEvent(Key.Tab, KeyEventType.KeyDown))
+            repeat(4) {
+                rest(1_000)
+                scene.sendKeyEvent(KeyEvent(Key.Tab, KeyEventType.KeyDown))
+                shown()
+            }
+            assertEquals(controls, shown())
+        } finally { scene.close() }
     }
 
     @Test

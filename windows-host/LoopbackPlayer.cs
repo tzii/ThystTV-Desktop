@@ -153,10 +153,16 @@ internal static class PlayerPage
                 function failedStart() {
                     failed = true;
                     requested = 0;
+                    if (playingSince !== null) playingSince = performance.now();
                     send('resume-unavailable');
                 }
                 function progress() {
-                    if (!vod || !ready || failed) return;
+                    if (!vod || !ready) return;
+                    if (failed) {
+                        // The saved position stays until the viewer has clearly carried on from another one.
+                        if (playingSince === null || performance.now() - playingSince < 60_000) return;
+                        failed = false;
+                    }
                     const duration = player.getDuration(), position = player.getCurrentTime();
                     const usable = Number.isFinite(duration) && Number.isFinite(position) &&
                         duration > 0 && position >= 0 && position <= duration;

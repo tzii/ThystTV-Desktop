@@ -237,7 +237,10 @@ class NativeChatTest {
             scene.sendKeyEvent(KeyEvent(Key.Unknown, KeyEventType.Unknown, 'x'.code, nativeEvent =
                 java.awt.event.KeyEvent(javax.swing.JPanel(), java.awt.event.KeyEvent.KEY_TYPED, 0, 0, java.awt.event.KeyEvent.VK_UNDEFINED, 'x')))
             scene.render(32_000_000).close()
-            for (step in 3..5) { click(365f); scene.render(step * 16_000_000L).close() }
+            fun enter(step: Int) { scene.sendKeyEvent(KeyEvent(Key.Enter, KeyEventType.KeyDown)); scene.render(step * 16_000_000L).close() }
+            for (step in 3..5) enter(step)
+            assertEquals(listOf("x"), sent, "Enter sends, but holding it doesn't repeat an unconfirmed message")
+            for (step in 6..8) { click(365f); scene.render(step * 16_000_000L).close() }
             assertEquals(listOf("x", "x"), sent, "Sent again once, and the field is empty after that")
         } finally { scene.close() }
     }

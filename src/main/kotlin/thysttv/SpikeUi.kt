@@ -30,6 +30,7 @@ import androidx.compose.ui.graphics.Path
 import androidx.compose.ui.graphics.Shadow
 import androidx.compose.ui.graphics.StrokeCap
 import androidx.compose.ui.graphics.drawscope.Stroke
+import androidx.compose.ui.input.key.onPreviewKeyEvent
 import androidx.compose.ui.input.pointer.PointerEventPass
 import androidx.compose.ui.input.pointer.PointerIcon
 import androidx.compose.ui.input.pointer.pointerHoverIcon
@@ -127,6 +128,8 @@ fun SpikeUi(
     extraControls: (@Composable RowScope.() -> Unit)? = null,
     mini: Boolean = false,
     onMini: (() -> Unit)? = null,
+    /** Changes whenever Tab is pressed, which shows hidden controls like moving the mouse does. */
+    tabs: Int = 0,
     video: @Composable (Modifier) -> Unit,
 ) {
     var mode by remember(chatLayoutKey, initialChatMode) {
@@ -160,7 +163,7 @@ fun SpikeUi(
         }) {
             val wide = maxWidth >= 720.dp
             var controlsShown by remember { mutableStateOf(true) }
-            LaunchedEffect(moves, floating, playing) {
+            LaunchedEffect(moves, tabs, floating, playing) {
                 controlsShown = true
                 if (floating && playing) {
                     delay(3_000)
@@ -312,7 +315,8 @@ fun SpikeUi(
                 if (!floating) controls()
             }
             if (floating && controlsShown) {
-                Column(Modifier.align(Alignment.BottomCenter).fillMaxWidth().background(Ink.copy(alpha = .88f))) {
+                // They also stay while they are used from the keyboard.
+                Column(Modifier.align(Alignment.BottomCenter).fillMaxWidth().background(Ink.copy(alpha = .88f)).onPreviewKeyEvent { moves++; false }) {
                     if (!mini) controls()
                     else Row(Modifier.fillMaxWidth().padding(horizontal = 6.dp, vertical = 3.dp), verticalAlignment = Alignment.CenterVertically,
                         horizontalArrangement = Arrangement.spacedBy(4.dp)) {

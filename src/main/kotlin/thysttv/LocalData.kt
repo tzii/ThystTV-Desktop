@@ -37,7 +37,10 @@ internal fun claimDataFolder(file: Path = LocalData.path("app.lock"), waitMillis
 
 internal fun sayAlreadyOpen() {
     runCatching { UIManager.setLookAndFeel(UIManager.getSystemLookAndFeelClassName()) }
-    JOptionPane.showMessageDialog(null, "ThystTV is already open.", "ThystTV Desktop", JOptionPane.INFORMATION_MESSAGE)
+    val message = JOptionPane("ThystTV is already open.", JOptionPane.INFORMATION_MESSAGE).createDialog("ThystTV Desktop")
+    // It has no taskbar button, so it must not open behind another window.
+    message.isAlwaysOnTop = true
+    message.isVisible = true
     exitProcess(0)
 }
 

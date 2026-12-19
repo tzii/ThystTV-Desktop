@@ -128,6 +128,7 @@ fun main() {
             var frame by remember { mutableStateOf<java.awt.Window?>(null) }
             var floatingBounds by remember { mutableStateOf<java.awt.Rectangle?>(null) }
             var mini by remember { mutableStateOf(false) }
+            var tabs by remember { mutableIntStateOf(0) }
             /** Where the window was before the mini player, and whether it was maximized. */
             var beforeMini by remember { mutableStateOf<Pair<java.awt.Rectangle?, Boolean>?>(null) }
             // Twitch browsing/video uses a separate backend. Instantiate just one native player
@@ -700,6 +701,7 @@ fun main() {
             Window(
                 onCloseRequest = { if (twitchAccount.downloads.recording) confirmClose = true else closeApp() }, state = windowState,
                 title = "ThystTV Desktop • Windows preview", icon = AppIcon, alwaysOnTop = mini,
+                onPreviewKeyEvent = { if (it.key == Key.Tab && it.type == KeyEventType.KeyDown) tabs++; false },
                 // Bubble shortcuts after buttons, sliders and text fields have handled the key.
                 onKeyEvent = { handleKey(it) }
             ) {
