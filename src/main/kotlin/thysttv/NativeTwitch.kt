@@ -246,7 +246,7 @@ internal fun RowScope.TwitchControls(
             )
             if (!window.atLive) Choice("+10s", false, "Forward 10 seconds") { onLiveSeek(window.target(window.behindMillis - 10_000)) }
         }
-        if (window.atLive) Text("LIVE", Modifier.align(Alignment.CenterVertically).padding(horizontal = 6.dp), color = Color(0xFF85E7C3), fontSize = 12.sp, fontWeight = FontWeight.Bold)
+        if (window.atLive) Text("LIVE", Modifier.align(Alignment.CenterVertically).padding(horizontal = 6.dp), color = LocalLook.current.good, fontSize = 12.sp, fontWeight = FontWeight.Bold)
         else Choice("Go live  −${seconds / 60}:${(seconds % 60).toString().padStart(2, '0')}", true, "Go live") { onLiveSeek(window.target(0)) }
     }
     if (chapters.isNotEmpty()) Box {
@@ -278,10 +278,8 @@ internal fun NativeTwitchChat(
     onRaid: (ChannelEvent.Raid) -> Unit = {},
 ) {
     val item = play.item
-    var assets by remember(item.broadcasterId) { mutableStateOf(ChatAssets()) }
-    LaunchedEffect(item.broadcasterId, settings.thirdPartyEmotes) {
-        assets = loadChatAssets(item.broadcasterId, settings.thirdPartyEmotes)
-    }
+    val assets = rememberChatAssets(item.broadcasterId, settings, play.live)
+    val people = chatPeople(settings)
     var attempt by remember(play) { mutableIntStateOf(0) }
     var state by remember(play, attempt) { mutableStateOf(TwitchChatState(if (play.live) "Connecting…" else "Loading chat…")) }
     if (play.live) {
@@ -312,9 +310,10 @@ internal fun NativeTwitchChat(
             // Recorded timestamps would show how far the video goes.
             settings.copy(timestamps = settings.timestamps && (play.live || !settings.spoilerShield)), compact = true,
             composer = writer?.let { account -> {
-                TwitchChatComposer(account.login, state.online, assets.emotes.keys, state.lines) { sendTwitchChatMessage(account, item.broadcasterId, it) }
+                LaunchedEffect(people, account.userId) { people?.seen(listOf(account.userId)) }
+                TwitchChatComposer(account.login, state.online, assets.emotes.keys + people?.get(account.userId)?.emotes?.keys.orEmpty(), state.lines) { sendTwitchChatMessage(account, item.broadcasterId, it) }
             } },
-            assets = assets,
+            assets = assets, people = people,
         )
     }
 }

@@ -113,6 +113,35 @@ class TwitchChatTest {
         assertTrue(rows.snapshot().isEmpty())
     }
 
+    @Test fun showsSubscriptionsAndRaidsWithTheMessageTypedAlong() {
+        val rows = TwitchChatBuffer("52", "903")
+        fun notice(id: String, system: String) = event(id, type = "channel.chat.notification").replace("\"message_id\":\"$id\",\n", "\"message_id\":\"$id\",\"system_message\":\"$system\",\n")
+        assertTrue(rows.accept(notice("sub", "Alba subscribed for 5 months.")))
+        assertFalse(rows.accept(notice("sub", "Alba subscribed for 5 months.").replace("ws-sub", "ws-again")))
+        assertTrue(rows.accept(notice("raid", "12 raiders from Alba").replace("Hello 👋", "")))
+        assertEquals(listOf("Alba subscribed for 5 months." to true, "Hello 👋" to false, "12 raiders from Alba" to true), rows.snapshot().map { it.text to it.notice })
+    }
+
+    @Test fun startsWithEarlierMessagesAndShowsEachOnce() = runBlocking {
+        val wire = Wire()
+        val state = MutableStateFlow(TwitchChatState())
+        val earlier = listOf("@id=one;user-id=46;display-name=Alba :alba!a@b PRIVMSG #room :First", "@id=two;user-id=46;display-name=Alba :alba!a@b PRIVMSG #room :Second",
+            "@id=x;user-id=46;display-name=Alba :alba!a@b PRIVMSG #other :Elsewhere")
+        val job = launch { twitchChat(session, "52", wire, history = { chatLines("Room", earlier) }).collect { state.value = it } }
+        try {
+            val socket = wire.awaitSocket()
+            socket.emit(welcome("first"))
+            assertEquals(listOf("First", "Second"), withTimeout(3_000) { state.first { it.online } }.lines.map { it.text })
+            socket.emit(event("two"))
+            socket.emit(event("three"))
+            assertEquals(listOf("one", "two", "three"), withTimeout(3_000) { state.first { it.lines.size > 2 } }.lines.map { it.id })
+        } finally { job.cancelAndJoin() }
+        val failing = Wire()
+        val next = launch { twitchChat(session, "52", failing, history = { error("offline") }).collect { state.value = it } }
+        failing.awaitSocket()
+        next.cancelAndJoin()
+    }
+
     @Test fun nativeEmoteRangesRespectUnicodeAndDiscardBadFragments() {
         val message = Json.parseToJsonElement("""{"fragments":[
             {"type":"text","text":"👋 "},
@@ -147,7 +176,7 @@ class TwitchChatTest {
             val old = wire.awaitSocket()
             old.emit(welcome("first"))
             withTimeout(3_000) { state.first { it.online } }
-            assertEquals(4, wire.subscriptions.size)
+            assertEquals(5, wire.subscriptions.size)
             val sub = wire.subscriptions.first()
             assertEquals("channel.chat.message", sub["type"]?.jsonPrimitive?.content)
             assertEquals("1", sub["version"]?.jsonPrimitive?.content)
@@ -169,7 +198,7 @@ class TwitchChatTest {
             val result = withTimeout(3_000) { state.first { it.lines.size == 2 } }
             assertEquals(listOf("handover", "after"), result.lines.map { it.id })
             assertTrue(old.closed.get())
-            assertEquals(4, wire.subscriptions.size)
+            assertEquals(5, wire.subscriptions.size)
             assertTrue(result.online)
         } finally {
             job.cancelAndJoin()
@@ -196,7 +225,7 @@ class TwitchChatTest {
             next.emit(welcome("fresh"))
             next.emit(event("after"))
             withTimeout(3_000) { state.first { it.online && it.lines.size == 2 } }
-            assertEquals(8, wire.subscriptions.size)
+            assertEquals(10, wire.subscriptions.size)
             assertTrue(wire.usedRefresh.get(), "After refresh reconnect must subscribe using current token")
             next.emit("""{"metadata":{"message_type":"revocation"},"payload":{"subscription":{"status":"chat_user_banned"}}}""")
             withTimeout(3_000) { job.join() }

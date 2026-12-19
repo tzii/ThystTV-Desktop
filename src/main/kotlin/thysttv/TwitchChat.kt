@@ -21,10 +21,11 @@ import java.time.Instant
 import java.util.concurrent.CompletionStage
 
 private const val MESSAGE = "channel.chat.message"
+private const val NOTICE = "channel.chat.notification"
 private const val DELETE = "channel.chat.message_delete"
 private const val USER_CLEAR = "channel.chat.clear_user_messages"
 private const val ROOM_CLEAR = "channel.chat.clear"
-private val chatEvents = listOf(MESSAGE, DELETE, USER_CLEAR, ROOM_CLEAR)
+private val chatEvents = listOf(MESSAGE, NOTICE, DELETE, USER_CLEAR, ROOM_CLEAR)
 private val origin = URI("wss://eventsub.wss.twitch.tv/ws")
 private val subscriptions = URI("https://api.twitch.tv/helix/eventsub/subscriptions")
 private const val MAX_FRAME = 128 * 1024
@@ -42,7 +43,7 @@ internal data class TwitchChatLine(
 )
 
 /** [url] is set only for images outside Twitch's own emote service. */
-internal data class ChatEmoteSpan(val start: Int, val end: Int, val id: String, val url: String? = null)
+internal data class ChatEmoteSpan(val start: Int, val end: Int, val id: String, val url: String? = null, val overlay: Boolean = false)
 
 internal const val MAX_LINE_EMOTES = 24
 
@@ -257,26 +258,36 @@ internal class TwitchChatBuffer(private val room: String, private val user: Stri
                 mark("line:$id")
                 rows.removeAll { it.id == id }
             }
-            MESSAGE -> {
+            MESSAGE, NOTICE -> {
                 val id = event.str("message_id")?.takeIf { it.length in 1..160 } ?: return false
-                val authorId = event.str("chatter_user_id")?.takeIf { it.length in 1..64 } ?: return false
-                val author = (event.str("chatter_user_name") ?: event.str("chatter_user_login"))
-                    ?.take(64)?.replace(controls, "")?.takeIf { it.isNotBlank() } ?: return false
-                val message = event.obj("message") ?: return false
-                val text = message.str("text")?.take(2000)
-                    ?.replace(controls, " ")?.takeIf { it.isNotBlank() } ?: return false
-                // A long run of non-message events can evict a still-visible
-                // line from the replay window. Never admit duplicate UI keys.
-                if (!mark("line:$id") || rows.any { it.id == id }) return false
                 val timestamp = metadata.str("message_timestamp")?.let { runCatching { Instant.parse(it) }.getOrNull() }
-                val badges = (event["badges"] as? JsonArray)?.mapNotNull { row ->
-                    (row as? JsonObject)?.let { badge -> badge.str("set_id")?.let { "$it/${badge.str("id").orEmpty()}" } }
-                }.orEmpty()
-                if (rows.size >= MAX_LINES) rows.removeFirst()
-                rows.addLast(TwitchChatLine(id, authorId, author, text, timestamp, chatColor(event.str("color")),
-                    chatRole(badges.map { it.substringBefore('/') }), chatEmoteSpans(message, text), badges = badges))
+                val announced = type == NOTICE && event.str("system_message")?.take(2000)?.replace(controls, " ")?.trim()
+                    ?.takeIf { it.isNotEmpty() }?.let { add(TwitchChatLine("system:$id", "", "", it, timestamp, null, null, notice = true)) } == true
+                val typed = typed(id, event, timestamp)?.let(::add) == true
+                return announced || typed
             }
         }
+        return true
+    }
+
+    private fun typed(id: String, event: JsonObject, timestamp: Instant?): TwitchChatLine? {
+        val authorId = event.str("chatter_user_id")?.takeIf { it.length in 1..64 } ?: return null
+        val author = (event.str("chatter_user_name") ?: event.str("chatter_user_login"))
+            ?.take(64)?.replace(controls, "")?.takeIf { it.isNotBlank() } ?: return null
+        val message = event.obj("message") ?: return null
+        val text = message.str("text")?.take(2000)?.replace(controls, " ")?.takeIf { it.isNotBlank() } ?: return null
+        val badges = (event["badges"] as? JsonArray)?.mapNotNull { row ->
+            (row as? JsonObject)?.let { badge -> badge.str("set_id")?.let { "$it/${badge.str("id").orEmpty()}" } }
+        }.orEmpty()
+        return TwitchChatLine(id, authorId, author, text, timestamp, chatColor(event.str("color")),
+            chatRole(badges.map { it.substringBefore('/') }), chatEmoteSpans(message, text), badges = badges)
+    }
+
+    /** A long run of other events can push a line that is still visible out of [seen]. Never add the same key twice. */
+    fun add(line: TwitchChatLine): Boolean {
+        if (!mark("line:${line.id}") || rows.any { it.id == line.id }) return false
+        if (rows.size >= MAX_LINES) rows.removeFirst()
+        rows.addLast(line)
         return true
     }
 }
@@ -304,6 +315,7 @@ internal fun twitchChat(
     transport: TwitchChatTransport = EventSubTransport,
     firstFrameTimeoutMillis: Long = 12_000L,
     retryDelayMillis: Long = 1_000L,
+    history: suspend () -> List<TwitchChatLine> = { emptyList() },
 ): Flow<TwitchChatState> = flow {
     if ("user:read:chat" !in session.scopes) {
         emit(TwitchChatState("Sign in with Read chat enabled.", stopped = true))
@@ -314,6 +326,13 @@ internal fun twitchChat(
         return@flow
     }
     val buffer = TwitchChatBuffer(broadcasterId, session.userId)
+    // Earlier messages are optional: a slow or failing service must not hold up live chat.
+    try {
+        withTimeoutOrNull(3_000) { history() }?.forEach(buffer::add)
+    } catch (e: CancellationException) {
+        throw e
+    } catch (_: Exception) {
+    }
     var failures = 0
     fun now() = System.nanoTime() / 1_000_000L
     while (currentCoroutineContext().isActive) {

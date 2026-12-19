@@ -1,19 +1,26 @@
+# One pull request a month for each kind of dependency, to keep the test runs few.
 version: 2
 updates:
   - package-ecosystem: "gradle"
     directory: "/"
     schedule:
-      interval: "weekly"
-    open-pull-requests-limit: 5
+      interval: "monthly"
+    groups:
+      app:
+        patterns: ["*"]
 
   - package-ecosystem: "nuget"
     directory: "/windows-host"
     schedule:
-      interval: "weekly"
-    open-pull-requests-limit: 5
+      interval: "monthly"
+    groups:
+      player-helper:
+        patterns: ["*"]
 
   - package-ecosystem: "github-actions"
     directory: "/"
     schedule:
-      interval: "weekly"
-    open-pull-requests-limit: 5
+      interval: "monthly"
+    groups:
+      actions:
+        patterns: ["*"]

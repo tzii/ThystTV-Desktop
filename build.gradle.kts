@@ -1,4 +1,5 @@
 import org.jetbrains.compose.desktop.application.dsl.TargetFormat
+import org.apache.tools.ant.filters.FixCrLfFilter
 import org.gradle.api.tasks.bundling.Zip
 
 plugins {
@@ -63,6 +64,12 @@ compose.desktop {
     }
 }
 
+tasks.processResources {
+    val version = project.version.toString()
+    inputs.property("version", version)
+    filesMatching("thysttv-version.txt") { expand("version" to version) }
+}
+
 tasks.register<Zip>("windowsPortable") {
     dependsOn(tasks.jar)
     archiveFileName.set("ThystTV-Desktop-$version-Windows-x64-preview.zip")
@@ -82,7 +89,10 @@ tasks.register<Zip>("windowsPortable") {
             require(file("$dir/ThystTV.PlayerHost.exe").isFile) { "windowsPlayerHostDir must contain the Windows player host" }
             from(dir) { into("player-host"); exclude("**/*.pdb") }
         }
-        from("packaging/Start-ThystTV.cmd", "packaging/Measure-ThystTV.ps1")
+        // cmd.exe can miss labels in files with Unix line endings.
+        fun CopySpec.windowsLines() = filter(mapOf("eol" to FixCrLfFilter.CrLf.newInstance("crlf")), FixCrLfFilter::class.java)
+        from(files("packaging/Start-ThystTV.cmd", "packaging/Measure-ThystTV.ps1")) { windowsLines() }
+        from("packaging/install-update.cmd") { into("app"); windowsLines() }
         from("LICENSE", "README.md", "THIRD-PARTY.md", "ANDROID-PARITY.md", "WINDOWS-QA.md", "PERFORMANCE-QA.md")
         providers.gradleProperty("windowsJreDir").orNull?.let { dir ->
             require(file("$dir/bin/java.exe").isFile) { "windowsJreDir must point to a Windows JRE root" }

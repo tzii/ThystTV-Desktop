@@ -1,17 +1,12 @@
 package thysttv
 
-import java.awt.Component
 import java.nio.file.Path
-import javax.swing.JFileChooser
-import javax.swing.filechooser.FileNameExtensionFilter
 import androidx.compose.foundation.background
 import androidx.compose.foundation.layout.Box
 import androidx.compose.foundation.layout.fillMaxSize
 import androidx.compose.material3.AlertDialog
 import androidx.compose.material3.TextButton
-import androidx.compose.material3.MaterialTheme
 import androidx.compose.material3.Text
-import androidx.compose.material3.darkColorScheme
 import androidx.compose.runtime.*
 import androidx.compose.runtime.saveable.rememberSaveableStateHolder
 import androidx.compose.ui.Alignment
@@ -50,16 +45,7 @@ private data class OpenPlayback(
     val chat: ImportedChatReplay? = null,
 )
 
-private fun chooseLocalPlaylist(window: Component): Path? {
-    val picker = JFileChooser().apply {
-        dialogTitle = "Open a local live HLS feed"
-        isMultiSelectionEnabled = false
-        fileSelectionMode = JFileChooser.FILES_ONLY
-        isAcceptAllFileFilterUsed = false
-        fileFilter = FileNameExtensionFilter("Local HLS playlist (.m3u8)", "m3u8")
-    }
-    return if (picker.showOpenDialog(window) == JFileChooser.APPROVE_OPTION) picker.selectedFile?.toPath() else null
-}
+private suspend fun chooseLocalPlaylist(): Path? = FileWindows.open("Open a local live HLS feed", "HLS playlist", "m3u8")
 
 private fun localFeedItem(replay: DvrReplay? = null) = DemoItem(
     if (replay == null) "local-hls-live" else "local-hls-replay",
@@ -107,7 +93,9 @@ private fun miniBounds(window: java.awt.Window, video: Pair<Int, Int>?): java.aw
 fun main() {
     DesktopPerformance.start()
     val folder = claimDataFolder() ?: return sayAlreadyOpen()
+    Backup().finishRestore()
     StartupArchive.later()
+    var afterClose: () -> Unit = {}
     val fixture = SampleFixture()
     try {
         application(exitProcessOnExit = false) {
@@ -120,6 +108,11 @@ fun main() {
             var openingDownload by remember { mutableStateOf<TwitchDownload?>(null) }
             var pickingFolder by remember { mutableStateOf(false) }
             var confirmClose by remember { mutableStateOf(false) }
+            val updates = remember { AppUpdates(playerScope) }
+            var savingBackup by remember { mutableStateOf(false) }
+            var pickingBackup by remember { mutableStateOf(false) }
+            var restoring by remember { mutableStateOf<Path?>(null) }
+            var backupResult by remember { mutableStateOf<String?>(null) }
             var pickingFeed by remember { mutableStateOf(false) }
             var feedError by remember { mutableStateOf(false) }
             var chatFileError by remember { mutableStateOf(false) }
@@ -669,7 +662,7 @@ fun main() {
                 runBlocking { withTimeoutOrNull(2_000) { sharedProgress?.settle() } }
                 exitApplication()
             }
-            val dialogOpen = activeDialog != null || twitchAccount.downloading != null || twitchAccount.showDownloads || confirmClose
+            val dialogOpen = activeDialog != null || updates.showing || restoring != null || twitchAccount.downloading != null || twitchAccount.showDownloads || confirmClose
             val handleKey by rememberUpdatedState<(KeyEvent) -> Boolean> { event ->
                 if (event.type != KeyEventType.KeyDown || event.isAltPressed || event.isMetaPressed ||
                     event.isShiftPressed || dialogOpen || pickingFile || pickingChat || pickingFeed || pickingFolder || fileError || chatFileError || feedError) false
@@ -770,16 +763,41 @@ fun main() {
                 LaunchedEffect(pickingFolder) {
                     if (!pickingFolder) return@LaunchedEffect
                     try {
-                        val folder = withContext(Dispatchers.Main) { chooseDownloadFolder(window, downloadFolder(settings)) }
+                        val folder = chooseDownloadFolder(downloadFolder(settings))
                         if (folder != null) saveSettings(settings.copy(downloadFolder = folder.toString()))
                     } finally {
                         pickingFolder = false
                     }
                 }
+                LaunchedEffect(Unit) { updates.afterStart() }
+                LaunchedEffect(settings.updateCheck) {
+                    if (!settings.updateCheck) return@LaunchedEffect
+                    delay(5_000)
+                    updates.checkWeekly()
+                }
+                LaunchedEffect(savingBackup) {
+                    if (!savingBackup) return@LaunchedEffect
+                    try {
+                        saveCheckpoint()
+                        flushWatchTime()
+                        val target = chooseBackupTarget() ?: return@LaunchedEffect
+                        backupResult = if (withContext(Dispatchers.IO) { Backup().save(target) }) "Saved ${target.fileName}" else "Couldn’t save the backup there. Choose another folder."
+                    } finally {
+                        savingBackup = false
+                    }
+                }
+                LaunchedEffect(pickingBackup) {
+                    if (!pickingBackup) return@LaunchedEffect
+                    try {
+                        restoring = chooseBackup()
+                    } finally {
+                        pickingBackup = false
+                    }
+                }
                 LaunchedEffect(pickingFile) {
                     if (!pickingFile) return@LaunchedEffect
                     try {
-                        openLocal(withContext(Dispatchers.Main) { chooseLocalVideo(window) } ?: return@LaunchedEffect)
+                        openLocal(chooseLocalVideo() ?: return@LaunchedEffect)
                     } catch (e: CancellationException) {
                         throw e
                     } catch (_: Exception) {
@@ -793,7 +811,7 @@ fun main() {
                     var prepared: AuthorizedHlsDvr? = null
                     try {
                         val request = open?.requestId
-                        val path = withContext(Dispatchers.Main) { chooseLocalPlaylist(window) } ?: return@LaunchedEffect
+                        val path = chooseLocalPlaylist() ?: return@LaunchedEffect
                         withContext(Dispatchers.IO) { prepared = AuthorizedHlsDvr.open(path) }
                         val feed = prepared ?: return@LaunchedEffect
                         if (open?.requestId != request) return@LaunchedEffect
@@ -817,7 +835,7 @@ fun main() {
                     if (!pickingChat) return@LaunchedEffect
                     try {
                         val key = current?.local?.resumeKey ?: return@LaunchedEffect
-                        val path = withContext(Dispatchers.Main) { chooseLocalChat(window) } ?: return@LaunchedEffect
+                        val path = chooseLocalChat() ?: return@LaunchedEffect
                         val replay = runInterruptible(Dispatchers.IO) { ImportedChatReplay.open(path) }
                         if (open?.local?.resumeKey == key) {
                             enableRoom = false
@@ -831,7 +849,8 @@ fun main() {
                         pickingChat = false
                     }
                 }
-                MaterialTheme(colorScheme = darkColorScheme()) {
+                ThystTheme(settings.theme) {
+                    TitleBar(window, if (current == null) LocalLook.current else LocalLook.current.forVideo)
                     Box(Modifier.fillMaxSize().measureFirstVisiblePaint(
                         isShowing = { window.isShowing },
                         onBenchmarkClose = { exitApplication() },
@@ -923,7 +942,7 @@ fun main() {
                                 }
                                 else -> null
                             }
-                            SpikeUi(
+                            CompositionLocalProvider(LocalLook provides LocalLook.current.forVideo) { SpikeUi(
                                 status = status, playing = active && playerState?.playWhenReady == true,
                                 muted = settings.muted, fullscreen = isFull,
                                 onPlayPause = ::togglePlayback,
@@ -1025,7 +1044,7 @@ fun main() {
                                         }
                                     }
                                 },
-                            )
+                            ) }
                         }
                         twitchAccount.downloading?.let { item ->
                             key(item.kind, item.id) {
@@ -1048,8 +1067,25 @@ fun main() {
                             }, enabled = !closing) { Text("Stop and close") } },
                             dismissButton = { TextButton({ confirmClose = false }, enabled = !closing) { Text("Keep recording") } },
                         )
+                        restoring?.let { file ->
+                            RestoreDialog(canRestart = portableFolder() != null, onRestart = {
+                                restoring = null
+                                when {
+                                    twitchAccount.downloads.recording -> backupResult = "Finish your recording first, then restore the backup."
+                                    !Backup().restoreLater(file) -> backupResult = "${file.fileName} isn’t a ThystTV backup."
+                                    else -> {
+                                        afterClose = { portableFolder()?.let { runScript(it, "Start-ThystTV.cmd") } }
+                                        closeApp()
+                                    }
+                                }
+                            }) { restoring = null }
+                        }
+                        if (updates.showing) UpdateDialog(updates, twitchAccount.downloads.recording) { afterClose = updates::install; closeApp() }
                         when (activeDialog) {
-                            LibraryDialog.Settings -> DesktopSettingsDialog(settings, ::saveSettings) { activeDialog = null }
+                            LibraryDialog.Settings -> DesktopSettingsDialog(settings, ::saveSettings, { activeDialog = null; backupResult = null }) {
+                                BackupSection(backupResult, onSave = { savingBackup = true }, onRestore = { pickingBackup = true })
+                                UpdateSection(updates)
+                            }
                             LibraryDialog.Stats -> WatchStatsDialog(stats, twitchLog, onClear = {
                                 flushWatchTime()
                                 stats = WatchStats()
@@ -1075,4 +1111,5 @@ fun main() {
             folder.close()
         }
     }
+    afterClose()
 }

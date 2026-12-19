@@ -19,12 +19,10 @@ import kotlinx.coroutines.CancellationException
 import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.launch
 import kotlinx.coroutines.withContext
-import java.awt.Component
 import java.io.IOException
 import java.nio.file.Files
 import java.nio.file.Path
 import java.util.Locale
-import javax.swing.JFileChooser
 
 private val videosFolder: Path by lazy {
     val known = if (System.getProperty("os.name").startsWith("Windows"))
@@ -35,14 +33,8 @@ private val videosFolder: Path by lazy {
 internal fun downloadFolder(settings: DesktopSettings): Path =
     settings.downloadFolder.ifBlank { null }?.let { runCatching { Path.of(it) }.getOrNull() }?.takeIf { it.isAbsolute } ?: videosFolder.resolve("ThystTV")
 
-internal fun chooseDownloadFolder(owner: Component?, current: Path): Path? {
-    val picker = JFileChooser(generateSequence(current) { it.parent }.firstOrNull { Files.isDirectory(it) }?.toFile()).apply {
-        dialogTitle = "Choose where to save videos"
-        fileSelectionMode = JFileChooser.DIRECTORIES_ONLY
-        isMultiSelectionEnabled = false
-    }
-    return if (picker.showDialog(owner, "Use this folder") == JFileChooser.APPROVE_OPTION) picker.selectedFile?.toPath() else null
-}
+internal suspend fun chooseDownloadFolder(current: Path): Path? =
+    FileWindows.folder("Choose where to save videos", generateSequence(current) { it.parent }.firstOrNull { Files.isDirectory(it) })
 
 /** "1:02:03", "62:03" or plain seconds. */
 internal fun parseClock(text: String): Long? {

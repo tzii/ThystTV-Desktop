@@ -12,9 +12,19 @@ import org.jetbrains.skia.Codec
 import org.jetbrains.skia.Data
 import java.net.URI
 
+/** [overlay] emotes are drawn on top of the one before them, like a hat. */
+@Immutable
+internal data class ChatEmote(val url: String, val overlay: Boolean = false)
+
 /** Public emotes and badges for one channel. Names are matched against whole words in a message. */
 @Immutable
-internal data class ChatAssets(val emotes: Map<String, String> = emptyMap(), val badges: Map<String, String> = emptyMap())
+internal data class ChatAssets(
+    val emotes: Map<String, ChatEmote> = emptyMap(), val badges: Map<String, String> = emptyMap(),
+    /** The channel's own 7TV emotes, which can change while it is live. They are part of [emotes] and win there. */
+    val sevenTv: SevenTvSet? = null, private val others: Map<String, ChatEmote> = emotes,
+) {
+    fun with(set: SevenTvSet) = copy(emotes = others + set.emotes, sevenTv = set)
+}
 
 private val imageHosts = setOf("static-cdn.jtvnw.net", "cdn.7tv.app", "cdn.betterttv.net", "cdn.frankerfacez.com")
 
@@ -26,27 +36,22 @@ private fun JsonElement?.obj() = this as? JsonObject
 private fun JsonElement?.list(): List<JsonElement> = (this as? JsonArray).orEmpty()
 private fun JsonElement?.text() = (this as? JsonPrimitive)?.contentOrNull
 
-private fun MutableMap<String, String>.offer(name: String?, url: String?) {
-    if (name != null && url != null && name.length in 1..100 && name.none(Char::isWhitespace) && isChatImage(url)) put(name, url)
-}
+/** An emote under a name that can be typed, if its image comes from a known place. */
+internal fun chatEmote(name: String?, url: String?, overlay: Boolean = false): Pair<String, ChatEmote>? =
+    if (name != null && url != null && name.length in 1..100 && name.none(Char::isWhitespace) && isChatImage(url)) name to ChatEmote(url, overlay) else null
 
-internal fun sevenTvEmotes(root: JsonElement?): Map<String, String> = buildMap {
-    val set = root.obj()?.get("emote_set").obj() ?: root.obj()
-    for (emote in set?.get("emotes").list()) {
-        val host = emote.obj()?.get("data").obj()?.get("host").obj() ?: continue
-        val files = host["files"].list().mapNotNull { it.obj()?.get("name").text() }
-        val file = if (files.isEmpty()) "2x.webp"
-            else listOf("2x.webp", "1x.webp", "3x.webp", "4x.webp").firstOrNull { it in files } ?: continue
-        offer(emote.obj()?.get("name").text(), "https:${host["url"].text()}/$file")
-    }
-}
+/** BetterTTV doesn't say which emotes go on top of others; these are its own. */
+private val betterTtvOverlays = setOf("IceCold", "SoSnowy", "SantaHat", "TopHat", "CandyCane", "ReinDeer", "cvHazmat", "cvMask")
 
-internal fun betterTtvEmotes(root: JsonElement?): Map<String, String> = buildMap {
+internal fun betterTtvEmotes(root: JsonElement?): Map<String, ChatEmote> {
     val rows = if (root is JsonArray) root.list() else root.obj()?.get("sharedEmotes").list() + root.obj()?.get("channelEmotes").list()
-    for (emote in rows) offer(emote.obj()?.get("code").text(), "https://cdn.betterttv.net/emote/${emote.obj()?.get("id").text()}/2x.webp")
+    return rows.mapNotNull { row ->
+        val name = row.obj()?.get("code").text()
+        chatEmote(name, "https://cdn.betterttv.net/emote/${row.obj()?.get("id").text()}/2x.webp", name in betterTtvOverlays)
+    }.toMap()
 }
 
-internal fun frankerFaceZEmotes(root: JsonElement?): Map<String, String> = buildMap {
+internal fun frankerFaceZEmotes(root: JsonElement?): Map<String, ChatEmote> = buildMap {
     val sets = root.obj()?.get("sets").obj() ?: return@buildMap
     // The global response also lists sets that only some users can send.
     val shown = root.obj()?.get("default_sets").list().mapNotNull { it.text() }.ifEmpty { sets.keys }
@@ -54,21 +59,22 @@ internal fun frankerFaceZEmotes(root: JsonElement?): Map<String, String> = build
         val emote = row.obj() ?: continue
         val urls = emote["animated"].obj() ?: emote["urls"].obj() ?: continue
         val url = (urls["2"] ?: urls["1"]).text() ?: continue
-        offer(emote["name"].text(), if (url.startsWith("//")) "https:$url" else url)
+        chatEmote(emote["name"].text(), if (url.startsWith("//")) "https:$url" else url)?.let { (name, image) -> put(name, image) }
     }
 }
+
+internal suspend fun publicJson(url: String): JsonElement? =
+    webRequest(URI(url), limit = 12 * 1024 * 1024).takeIf { it.status == 200 }?.let { Json.parseToJsonElement(it.body) }
 
 /** Load every source at once. One that fails or is slow only costs its own emotes. */
 internal suspend fun loadChatAssets(
     channelId: String,
     thirdParty: Boolean,
-    get: suspend (String) -> JsonElement? = { url ->
-        webRequest(URI(url), limit = 12 * 1024 * 1024).takeIf { it.status == 200 }?.let { Json.parseToJsonElement(it.body) }
-    },
+    get: suspend (String) -> JsonElement? = ::publicJson,
     badges: suspend (String) -> Map<String, String> = { TwitchGql().badges(it) },
 ): ChatAssets = coroutineScope {
     if (!Regex("[0-9]{1,20}").matches(channelId)) return@coroutineScope ChatAssets()
-    fun source(load: suspend () -> Map<String, String>) = async(Dispatchers.Default) {
+    fun <T> source(load: suspend () -> T) = async(Dispatchers.Default) {
         try {
             withTimeoutOrNull(15_000) { load() }
         } catch (e: CancellationException) {
@@ -83,22 +89,16 @@ internal suspend fun loadChatAssets(
         source { sevenTvEmotes(get("https://7tv.io/v3/emote-sets/global")) },
         source { frankerFaceZEmotes(get("https://api.frankerfacez.com/v1/room/id/$channelId")) },
         source { betterTtvEmotes(get("https://api.betterttv.net/3/cached/users/twitch/$channelId")) },
-        source {
-            val user = get("https://7tv.io/v3/users/twitch/$channelId")
-            sevenTvEmotes(user).ifEmpty {
-                // 7TV can name a channel's set without including its emotes.
-                val set = user.obj()?.get("emote_set_id").text()?.takeIf { Regex("[A-Za-z0-9]{1,40}").matches(it) }
-                if (set == null) emptyMap() else sevenTvEmotes(get("https://7tv.io/v3/emote-sets/$set"))
-            }
-        },
     )
+    val sevenTv = if (thirdParty) source { sevenTvChannel(channelId, get) } else null
     val shown = source { badges(channelId) }
     // Channel sets come last, so they replace a global emote with the same name.
-    ChatAssets(buildMap { sources.awaitAll().forEach { found -> if (found != null) putAll(found) } }, shown.await().orEmpty())
+    val others = ChatAssets(buildMap { sources.awaitAll().forEach { found -> if (found != null) putAll(found) } }, shown.await().orEmpty())
+    sevenTv?.await()?.let(others::with) ?: others
 }
 
 /** Add third-party emotes to the words Twitch hasn't already marked. */
-internal fun withThirdPartyEmotes(text: String, native: List<ChatEmoteSpan>, emotes: Map<String, String>): List<ChatEmoteSpan> {
+internal fun withThirdPartyEmotes(text: String, native: List<ChatEmoteSpan>, emotes: Map<String, ChatEmote>): List<ChatEmoteSpan> {
     if (emotes.isEmpty()) return native
     val result = native.toMutableList()
     var start = 0
@@ -109,8 +109,8 @@ internal fun withThirdPartyEmotes(text: String, native: List<ChatEmoteSpan>, emo
         }
         var end = start
         while (end < text.length && !text[end].isWhitespace()) end++
-        val url = emotes[text.substring(start, end)]
-        if (url != null && native.none { it.start < end && start < it.end }) result += ChatEmoteSpan(start, end, url, url)
+        val emote = emotes[text.substring(start, end)]
+        if (emote != null && native.none { it.start < end && start < it.end }) result += ChatEmoteSpan(start, end, emote.url, emote.url, emote.overlay)
         start = end
     }
     return if (result.size == native.size) native else result.sortedBy { it.start }

@@ -58,7 +58,7 @@ private fun LiveSwitcher(account: TwitchAccountState, current: HelixItem, settin
                 Column {
                     Text(item.title, fontSize = 14.sp, fontWeight = FontWeight.SemiBold, maxLines = 1, overflow = TextOverflow.Ellipsis)
                     val viewers = item.viewers?.takeUnless { account.shield.view(item, settings.spoilerShield).title }?.let { "$it viewers" }
-                    Text(listOfNotNull(item.gameName.ifBlank { null }, viewers).joinToString(" · "), color = Color(0xFFB4B5C5), fontSize = 12.sp,
+                    Text(listOfNotNull(item.gameName.ifBlank { null }, viewers).joinToString(" · "), color = LocalLook.current.quiet, fontSize = 12.sp,
                         maxLines = 1, overflow = TextOverflow.Ellipsis)
                 }
             }, { open = false; account.play(item) })

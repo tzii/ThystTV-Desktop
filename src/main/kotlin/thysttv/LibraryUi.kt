@@ -39,11 +39,11 @@ import androidx.compose.ui.unit.dp
 import androidx.compose.ui.unit.sp
 import kotlin.math.sin
 
-private val Night = Color(0xFF101118)
-private val Surface = Color(0xFF1B1D29)
-private val Lilac = Color(0xFFC1ADFF)
-private val White = Color(0xFFF5F5FB)
-private val Fog = Color(0xFFB4B5C5)
+private val Night @Composable get() = LocalLook.current.page
+private val Surface @Composable get() = LocalLook.current.card
+private val Lilac @Composable get() = LocalLook.current.accent
+private val White @Composable get() = LocalLook.current.text
+private val Fog @Composable get() = LocalLook.current.quiet
 private enum class LibraryFilter(val text: String) { All("All"), Live("Live"), Vod("Videos") }
 
 @Composable
@@ -101,11 +101,12 @@ internal fun LibraryUi(
                 Modifier.fillMaxWidth().padding(horizontal = gutter, vertical = 14.dp),
                 verticalAlignment = Alignment.CenterVertically, horizontalArrangement = Arrangement.spacedBy(8.dp),
             ) {
+                val (mark, dot) = Lilac to White
                 Canvas(Modifier.size(24.dp)) {
                     val s = size.width
-                    drawLine(Lilac, Offset(s*.12f, s*.23f), Offset(s*.90f, s*.23f), s*.2f)
-                    drawLine(Lilac, Offset(s*.57f, s*.20f), Offset(s*.33f, s*.93f), s*.2f)
-                    drawCircle(White, s*.11f, Offset(s*.78f, s*.78f))
+                    drawLine(mark, Offset(s*.12f, s*.23f), Offset(s*.90f, s*.23f), s*.2f)
+                    drawLine(mark, Offset(s*.57f, s*.20f), Offset(s*.33f, s*.93f), s*.2f)
+                    drawCircle(dot, s*.11f, Offset(s*.78f, s*.78f))
                 }
                 Text("ThystTV", color = White, fontSize = 19.sp, fontWeight = FontWeight.Bold)
                 Spacer(Modifier.width(if (compact) 2.dp else 22.dp))
@@ -117,7 +118,7 @@ internal fun LibraryUi(
                     Modifier.padding(start = 4.dp), horizontalArrangement = Arrangement.spacedBy(7.dp),
                     verticalAlignment = Alignment.CenterVertically,
                 ) {
-                    Box(Modifier.size(7.dp).background(Color(0xFF89DFC7), CircleShape))
+                    Box(Modifier.size(7.dp).background(LocalLook.current.good, CircleShape))
                     Text("Offline preview", color = Fog, fontSize = 12.sp, maxLines = 1)
                 }
             }
@@ -139,7 +140,7 @@ internal fun LibraryUi(
                         color = Lilac, fontSize = 12.sp)
                 }
             }
-            Box(Modifier.fillMaxWidth().height(1.dp).background(Color(0xFF272937)))
+            Box(Modifier.fillMaxWidth().height(1.dp).background(LocalLook.current.line))
             Column(
                 Modifier.fillMaxSize().verticalScroll(scroll).padding(horizontal = gutter, vertical = 22.dp),
                 verticalArrangement = Arrangement.spacedBy(16.dp),
@@ -149,7 +150,7 @@ internal fun LibraryUi(
                         val position = resumeAt(item)
                         Row(
                             Modifier.fillMaxWidth().clip(RoundedCornerShape(14.dp))
-                                .background(Color(0xFF28233C)).padding(16.dp),
+                                .background(LocalLook.current.highlight).padding(16.dp),
                             horizontalArrangement = Arrangement.spacedBy(12.dp),
                             verticalAlignment = Alignment.CenterVertically,
                         ) {
@@ -227,14 +228,15 @@ private fun LibrarySearch(query: String, search: FocusRequester, change: (String
             .focusRequester(search).onFocusChanged { focused = it.isFocused }
             .semantics { contentDescription = "Search title or channel" }
             .clip(shape).background(Surface)
-            .border(1.dp, if (focused) Lilac else Color(0xFF323447), shape),
+            .border(1.dp, if (focused) Lilac else LocalLook.current.outline, shape),
         decorationBox = { input ->
             Row(Modifier.fillMaxSize().padding(horizontal = 12.dp), verticalAlignment = Alignment.CenterVertically,
                 horizontalArrangement = Arrangement.spacedBy(9.dp)) {
+                val glass = Fog
                 Canvas(Modifier.size(15.dp)) {
                     val s = size.width
-                    drawCircle(Fog, .32f*s, Offset(.38f*s, .38f*s), style = androidx.compose.ui.graphics.drawscope.Stroke(.1f*s))
-                    drawLine(Fog, Offset(.62f*s, .62f*s), Offset(.94f*s, .94f*s), .1f*s, StrokeCap.Round)
+                    drawCircle(glass, .32f*s, Offset(.38f*s, .38f*s), style = androidx.compose.ui.graphics.drawscope.Stroke(.1f*s))
+                    drawLine(glass, Offset(.62f*s, .62f*s), Offset(.94f*s, .94f*s), .1f*s, StrokeCap.Round)
                 }
                 Box(Modifier.weight(1f)) {
                     if (query.isEmpty()) Text("Search previews", color = Fog, fontSize = 14.sp)
@@ -257,14 +259,14 @@ internal fun LibraryAction(label: String, active: Boolean, click: () -> Unit) {
     val shape = RoundedCornerShape(9.dp)
     Box(
         Modifier.clip(shape)
-            .background(if (active) Lilac else if (hover || focus) Color(0xFF373549) else Color(0xFF242633))
+            .background(if (active) Lilac else if (hover || focus) LocalLook.current.controlHover else LocalLook.current.control)
             .border(2.dp, if (focus) White else Color.Transparent, shape)
             .pointerHoverIcon(PointerIcon.Hand)
             .clickable(interactionSource = source, indication = null, role = Role.Button, onClick = click)
             .padding(horizontal = 13.dp, vertical = 9.dp),
         contentAlignment = Alignment.Center,
     ) {
-        Text(label, color = if (active) Night else White, fontSize = 13.sp, fontWeight = FontWeight.SemiBold,
+        Text(label, color = if (active) LocalLook.current.onAccent else White, fontSize = 13.sp, fontWeight = FontWeight.SemiBold,
             maxLines = 1, overflow = TextOverflow.Ellipsis)
     }
 }
@@ -276,7 +278,7 @@ private fun clock(ms: Long): String {
 
 @Composable
 private fun LibraryProgress(position: Long, length: Long) {
-    Box(Modifier.fillMaxWidth().height(3.dp).background(Color(0xFF44445D))) {
+    Box(Modifier.fillMaxWidth().height(3.dp).background(LocalLook.current.controlHover)) {
         Box(Modifier.fillMaxWidth((position.toFloat() / length.coerceAtLeast(1)).coerceIn(0f, 1f))
             .fillMaxHeight().background(Lilac))
     }
@@ -289,7 +291,7 @@ private fun LibraryCard(item: DemoItem, saved: Boolean, position: Long, spoilerS
     val hover by interaction.collectIsHoveredAsState()
     val shape = RoundedCornerShape(16.dp)
     Column(Modifier.fillMaxWidth().clip(shape).background(Surface)
-        .border(1.dp, when { focus -> White; hover -> Lilac; else -> Color(0xFF2D2F40) }, shape)) {
+        .border(1.dp, when { focus -> White; hover -> Lilac; else -> LocalLook.current.line }, shape)) {
         Box(Modifier.fillMaxWidth().aspectRatio(16f/8f).clip(RoundedCornerShape(topStart = 16.dp, topEnd = 16.dp))
             .pointerHoverIcon(PointerIcon.Hand)
             .clickable(interactionSource = interaction, indication = null, role = Role.Button,
@@ -298,15 +300,16 @@ private fun LibraryCard(item: DemoItem, saved: Boolean, position: Long, spoilerS
             }) {
             Poster(item.isVod)
             Text(if (item.isVod) { if (spoilerShield) "VOD" else "VOD   ${clock(item.durationMillis)}" } else "LIVE DEMO",
-                Modifier.padding(12.dp).clip(RoundedCornerShape(6.dp)).background(Color(0xC9101118))
+                Modifier.padding(12.dp).clip(RoundedCornerShape(6.dp)).background(Night.copy(alpha = .85f))
                     .padding(horizontal = 9.dp, vertical = 5.dp),
                 color = White, fontSize = 11.sp, fontWeight = FontWeight.Bold, letterSpacing = .5.sp)
+            val (disc, arrow) = (if (hover || focus) Lilac else White) to Night
             Canvas(Modifier.align(Alignment.Center).size(if (focus || hover) 58.dp else 50.dp)) {
                 val s = size.width
-                drawCircle(if (hover || focus) Lilac else White)
+                drawCircle(disc)
                 drawPath(Path().apply {
                     moveTo(.40f*s, .30f*s); lineTo(.71f*s, .50f*s); lineTo(.40f*s, .70f*s); close()
-                }, Night)
+                }, arrow)
             }
             if (position > 0 && !spoilerShield) Box(Modifier.align(Alignment.BottomCenter)) {
                 LibraryProgress(position, item.durationMillis)

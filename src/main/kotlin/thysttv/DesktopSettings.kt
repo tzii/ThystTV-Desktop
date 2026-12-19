@@ -47,12 +47,17 @@ data class DesktopSettings(
     val quality: String = "",
     val animatedEmotes: Boolean = true,
     val thirdPartyEmotes: Boolean = true,
+    /** Show what 7TV users wear: name colors, a badge and their own emotes. Asks 7TV about the people in chat. */
+    val sevenTvStyles: Boolean = true,
     val recentMessages: Boolean = true,
     val voteCards: Boolean = true,
     /** Move to the raided channel together with the other viewers. */
     val followRaids: Boolean = true,
     /** Notify when a followed channel goes live, while the app is open. */
     val liveNotices: Boolean = false,
+    val theme: ThemeChoice = ThemeChoice.Dark,
+    /** Ask GitHub once a week whether there is a new version. */
+    val updateCheck: Boolean = false,
     /** Where videos are saved. Blank means the ThystTV folder next to the user's other videos. */
     val downloadFolder: String = "",
 ) {
@@ -94,6 +99,7 @@ class DesktopSettingsStore(private val path: Path = defaultPath()) {
             DesktopSettings(
                 volume = fields["volume"]?.toIntOrNull() ?: defaults.volume,
                 lastNonZeroVolume = fields["lastNonZeroVolume"]?.toIntOrNull() ?: defaults.lastNonZeroVolume,
+                theme = ThemeChoice.entries.find { it.name == fields["theme"] } ?: defaults.theme,
                 chatMode = ChatMode.entries.find { it.name == fields["chatMode"] } ?: defaults.chatMode,
                 chatFontSize = ChatFontSize.entries.find { it.name == fields["chatFontSize"] } ?: defaults.chatFontSize,
                 timestamps = fields["timestamps"]?.toBooleanStrictOrNull() ?: defaults.timestamps,
@@ -101,10 +107,12 @@ class DesktopSettingsStore(private val path: Path = defaultPath()) {
                 quality = fields["quality"] ?: defaults.quality,
                 animatedEmotes = fields["animatedEmotes"]?.toBooleanStrictOrNull() ?: defaults.animatedEmotes,
                 thirdPartyEmotes = fields["thirdPartyEmotes"]?.toBooleanStrictOrNull() ?: defaults.thirdPartyEmotes,
+                sevenTvStyles = fields["sevenTvStyles"]?.toBooleanStrictOrNull() ?: defaults.sevenTvStyles,
                 recentMessages = fields["recentMessages"]?.toBooleanStrictOrNull() ?: defaults.recentMessages,
                 voteCards = fields["voteCards"]?.toBooleanStrictOrNull() ?: defaults.voteCards,
                 followRaids = fields["followRaids"]?.toBooleanStrictOrNull() ?: defaults.followRaids,
                 liveNotices = fields["liveNotices"]?.toBooleanStrictOrNull() ?: defaults.liveNotices,
+                updateCheck = fields["updateCheck"]?.toBooleanStrictOrNull() ?: defaults.updateCheck,
                 downloadFolder = fields["downloadFolder"] ?: defaults.downloadFolder,
             ).normalized()
         } catch (_: IOException) {
@@ -121,6 +129,7 @@ class DesktopSettingsStore(private val path: Path = defaultPath()) {
             HEADER,
             "volume=" + prefs.volume,
             "lastNonZeroVolume=" + prefs.lastNonZeroVolume,
+            "theme=" + prefs.theme.name,
             "chatMode=" + prefs.chatMode.name,
             "chatFontSize=" + prefs.chatFontSize.name,
             "timestamps=" + prefs.timestamps,
@@ -128,10 +137,12 @@ class DesktopSettingsStore(private val path: Path = defaultPath()) {
             "quality=" + prefs.quality,
             "animatedEmotes=" + prefs.animatedEmotes,
             "thirdPartyEmotes=" + prefs.thirdPartyEmotes,
+            "sevenTvStyles=" + prefs.sevenTvStyles,
             "recentMessages=" + prefs.recentMessages,
             "voteCards=" + prefs.voteCards,
             "followRaids=" + prefs.followRaids,
             "liveNotices=" + prefs.liveNotices,
+            "updateCheck=" + prefs.updateCheck,
             "downloadFolder=" + prefs.downloadFolder,
         ).joinToString("\n")
         return try {
@@ -174,6 +185,8 @@ fun DesktopSettingsDialog(
     settings: DesktopSettings,
     onChange: (DesktopSettings) -> Unit,
     onDismiss: () -> Unit,
+    /** The parts that act right away instead of on Save. */
+    more: @Composable ColumnScope.() -> Unit = {},
 ) {
     var draft by remember(settings) { mutableStateOf(settings.normalized()) }
     AlertDialog(
@@ -200,6 +213,8 @@ fun DesktopSettingsDialog(
                         stateDescription = if (draft.muted) "Muted" else draft.volume.toString() + "%"
                     },
                 )
+                Text(text = "Theme")
+                SettingChoices(ThemeChoice.entries, draft.theme) { draft = draft.copy(theme = it) }
                 SettingSwitch("Notify when followed channels go live", draft.liveNotices) { draft = draft.copy(liveNotices = it) }
                 Text(text = "Floating chat")
                 SettingChoices(ChatMode.entries, draft.chatMode) { draft = draft.copy(chatMode = it) }
@@ -208,10 +223,13 @@ fun DesktopSettingsDialog(
                 SettingSwitch("Chat timestamps", draft.timestamps) { draft = draft.copy(timestamps = it) }
                 SettingSwitch("Animated emotes", draft.animatedEmotes) { draft = draft.copy(animatedEmotes = it) }
                 SettingSwitch("7TV, BTTV and FFZ emotes", draft.thirdPartyEmotes) { draft = draft.copy(thirdPartyEmotes = it) }
+                SettingSwitch("7TV name colors, badges and personal emotes", draft.sevenTvStyles) { draft = draft.copy(sevenTvStyles = it) }
                 SettingSwitch("Show messages from before you joined", draft.recentMessages) { draft = draft.copy(recentMessages = it) }
                 SettingSwitch("Show polls and predictions", draft.voteCards) { draft = draft.copy(voteCards = it) }
                 SettingSwitch("Follow raids to the next channel", draft.followRaids) { draft = draft.copy(followRaids = it) }
                 SettingSwitch("Hide spoilers everywhere", draft.spoilerShield) { draft = draft.copy(spoilerShield = it) }
+                SettingSwitch("Look for a new version every week", draft.updateCheck) { draft = draft.copy(updateCheck = it) }
+                more()
             }
         },
         confirmButton = {

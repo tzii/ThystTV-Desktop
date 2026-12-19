@@ -154,6 +154,9 @@ internal suspend fun recentMessages(login: String): List<String> {
         .mapNotNull { (it as? JsonPrimitive)?.takeIf(JsonPrimitive::isString)?.content }
 }
 
+internal fun chatLines(login: String, raw: List<String>): List<TwitchChatLine> =
+    IrcRoom(login.lowercase()).also { room -> raw.forEach { parseIrc(it)?.let(room::apply) } }.snapshot()
+
 /** Live chat without an account. Nothing is sent except the join and keepalive replies. */
 internal fun anonymousChat(
     login: String,

@@ -148,7 +148,7 @@ class NativeChatTest {
                 {"name":"Elsewhere","data":{"host":{"url":"//evil.example/emote/x","files":[]}}}]}""",
         )
         val assets = loadChatAssets("5", true, { url -> replies[url]?.let(Json::parseToJsonElement) ?: error("offline") }, { mapOf("vip/1" to "https://static-cdn.jtvnw.net/badges/v1/x/2") })
-        assertEquals(mapOf("ZreknarF" to "https://cdn.frankerfacez.com/emote/1/1", "Shared" to "https://cdn.7tv.app/emote/x/2x.webp"), assets.emotes)
+        assertEquals(mapOf("ZreknarF" to "https://cdn.frankerfacez.com/emote/1/1", "Shared" to "https://cdn.7tv.app/emote/x/2x.webp"), assets.emotes.mapValues { it.value.url })
         assertEquals(1, assets.badges.size)
         assertTrue(loadChatAssets("5", false, { error("not requested") }, { emptyMap() }).emotes.isEmpty())
         val text = "Shared Kappa Shared, Shared"

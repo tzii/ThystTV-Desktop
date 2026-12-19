@@ -620,13 +620,13 @@ internal fun rememberTwitchAccount(): TwitchAccountState {
         shield = SpoilerShield(SpoilerRulesStore()), downloads = TwitchDownloads(scope, TwitchDownloadStore())) }
 }
 
-private val Ink = Color(0xFF101118)
-private val CardSurface = Color(0xFF1B1D29)
-private val Accent = Color(0xFFC1ADFF)
-private val MainText = Color(0xFFF5F5FB)
-private val Quiet = Color(0xFFB4B5C5)
-private val Warning = Color(0xFFFFB9B7)
-private val Active = Color(0xFF85E7C3)
+private val Ink @Composable get() = LocalLook.current.page
+private val CardSurface @Composable get() = LocalLook.current.card
+private val Accent @Composable get() = LocalLook.current.accent
+private val MainText @Composable get() = LocalLook.current.text
+private val Quiet @Composable get() = LocalLook.current.quiet
+private val Warning @Composable get() = LocalLook.current.warning
+private val Active @Composable get() = LocalLook.current.good
 
 @Composable
 internal fun TwitchAccountUi(
@@ -694,7 +694,7 @@ internal fun TwitchAccountUi(
                 }
                 if (selection != null) LibraryAction("Sign out", false) { account.disconnect() }
             }
-            HorizontalDivider(color = Color(0xFF2D303D))
+            HorizontalDivider(color = LocalLook.current.line)
             if (user == null && (account.showLogin || account.signingIn)) {
                 LoginView(account, Modifier.fillMaxSize().verticalScroll(rememberScrollState())
                     .padding(horizontal = gutter, vertical = 24.dp))
@@ -757,7 +757,7 @@ private fun LiveArchiveControls(account: TwitchAccountState) {
 private fun LoginView(account: TwitchAccountState, modifier: Modifier) {
     Column(modifier, horizontalAlignment = Alignment.CenterHorizontally) {
         Column(Modifier.widthIn(max = 700.dp).fillMaxWidth().clip(RoundedCornerShape(22.dp))
-            .background(Brush.linearGradient(listOf(Color(0xFF33274F), Color(0xFF1C1D2D))))
+            .background(Brush.linearGradient(listOf(LocalLook.current.glow, CardSurface)))
             .padding(26.dp), verticalArrangement = Arrangement.spacedBy(13.dp)) {
             Text("TWITCH   /   DESKTOP", fontSize = 11.sp, color = Accent,
                 letterSpacing = 1.4.sp, fontWeight = FontWeight.ExtraBold)
@@ -848,7 +848,7 @@ private fun TwitchInput(
         cursorBrush = SolidColor(Accent), textStyle = TextStyle(color = MainText, fontSize = 14.sp),
         modifier = modifier.height(42.dp).keepTyping().onFocusChanged { focused = it.isFocused }
             .semantics { contentDescription = hint }
-            .clip(shape).background(Ink).border(1.dp, if (focused) Accent else Color(0xFF49445D), shape)
+            .clip(shape).background(Ink).border(1.dp, if (focused) Accent else LocalLook.current.outline, shape)
             .onPreviewKeyEvent {
                 if (it.type == KeyEventType.KeyDown && (it.key == Key.Enter || it.key == Key.NumPadEnter)) {
                     submit()
@@ -992,7 +992,7 @@ private fun CatalogCard(
     }
     Column(Modifier.fillMaxWidth().clip(RoundedCornerShape(14.dp)).background(CardSurface)) {
         Box(Modifier.fillMaxWidth().height(if (game) 166.dp else 124.dp)
-            .background(Brush.linearGradient(listOf(Color(0xFF3A335F), Color(0xFF212B42))))
+            .background(Brush.linearGradient(listOf(LocalLook.current.glow, LocalLook.current.control)))
             .clickable(onClickLabel = openLabel, onClick = open),
             contentAlignment = Alignment.Center) {
             val url = if (spoilers.thumbnail) "" else item.thumbnail
@@ -1007,7 +1007,7 @@ private fun CatalogCard(
                 color = Accent, fontSize = if (spoilers.thumbnail) 14.sp else 32.sp, fontWeight = FontWeight.Bold)
             Text(label, color = if (item.live) Active else MainText, fontWeight = FontWeight.Bold, fontSize = 11.sp,
                 modifier = Modifier.align(Alignment.TopStart).padding(9.dp)
-                    .background(Color(0xE6101118), RoundedCornerShape(5.dp)).padding(horizontal = 8.dp, vertical = 4.dp))
+                    .background(Ink.copy(alpha = .9f), RoundedCornerShape(5.dp)).padding(horizontal = 8.dp, vertical = 4.dp))
         }
         Column(Modifier.fillMaxWidth().padding(12.dp), verticalArrangement = Arrangement.spacedBy(7.dp)) {
             Text(if (spoilers.title && !channel) "Title hidden" else item.title, color = MainText, fontSize = 17.sp,

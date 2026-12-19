@@ -17,6 +17,7 @@ import androidx.compose.material3.Button
 import androidx.compose.material3.ButtonDefaults
 import androidx.compose.material3.OutlinedTextField
 import androidx.compose.material3.OutlinedTextFieldDefaults
+import androidx.compose.material3.LocalTextStyle
 import androidx.compose.material3.Text
 import androidx.compose.runtime.*
 import androidx.compose.ui.Alignment
@@ -25,8 +26,6 @@ import androidx.compose.ui.draw.clip
 import androidx.compose.ui.graphics.Color
 import androidx.compose.ui.graphics.FilterQuality
 import androidx.compose.ui.graphics.Shadow
-import androidx.compose.ui.graphics.lerp
-import androidx.compose.ui.graphics.luminance
 import androidx.compose.ui.input.key.Key
 import androidx.compose.ui.input.key.KeyEventType
 import androidx.compose.ui.input.key.key
@@ -34,6 +33,7 @@ import androidx.compose.ui.input.key.onPreviewKeyEvent
 import androidx.compose.ui.input.key.type
 import androidx.compose.ui.input.pointer.PointerIcon
 import androidx.compose.ui.input.pointer.pointerHoverIcon
+import androidx.compose.ui.platform.LocalDensity
 import androidx.compose.ui.semantics.LiveRegionMode
 import androidx.compose.ui.semantics.Role
 import androidx.compose.ui.semantics.contentDescription
@@ -44,10 +44,12 @@ import androidx.compose.ui.text.PlaceholderVerticalAlign
 import androidx.compose.ui.text.SpanStyle
 import androidx.compose.ui.text.TextRange
 import androidx.compose.ui.text.buildAnnotatedString
+import androidx.compose.ui.text.rememberTextMeasurer
 import androidx.compose.ui.text.font.FontWeight
 import androidx.compose.ui.text.input.TextFieldValue
 import androidx.compose.ui.text.style.TextOverflow
 import androidx.compose.ui.text.withStyle
+import androidx.compose.ui.unit.IntOffset
 import androidx.compose.ui.unit.IntSize
 import androidx.compose.ui.unit.dp
 import androidx.compose.ui.unit.sp
@@ -57,10 +59,10 @@ import java.time.ZoneId
 import java.time.format.DateTimeFormatter
 import kotlin.math.roundToInt
 
-private val chatPaper = Color(0xFFF5F5FB)
-private val chatLilac = Color(0xFFC1ADFF)
-private val chatQuiet = Color(0xFFB4B5C5)
-private val chatMint = Color(0xFF89DFC7)
+private val chatPaper @Composable get() = LocalLook.current.text
+private val chatLilac @Composable get() = LocalLook.current.accent
+private val chatQuiet @Composable get() = LocalLook.current.quiet
+private val chatMint @Composable get() = LocalLook.current.good
 private val chatClock = DateTimeFormatter.ofPattern("HH:mm:ss").withZone(ZoneId.systemDefault())
 
 /** Composition owns the realtime chat subscription. Replacing a login, room or
@@ -80,20 +82,40 @@ internal fun TwitchChatPanel(
     key(session.grant, session.userId, broadcasterId) {
         var attempt by remember { mutableIntStateOf(0) }
         var state by remember { mutableStateOf(TwitchChatState()) }
-        LaunchedEffect(attempt) { twitchChat(session, broadcasterId).collect { state = it } }
+        LaunchedEffect(attempt) {
+            twitchChat(session, broadcasterId, history = {
+                if (settings.recentMessages) chatLines(channelName, recentMessages(channelName.lowercase())) else emptyList()
+            }).collect { state = it }
+        }
         val canWrite = !compact && CHAT_WRITE_SCOPE in session.scopes
+        val assets = rememberChatAssets(broadcasterId, settings, live = true)
+        val people = chatPeople(settings)
         TwitchChatContent(state, channelName, onClose, {
             state = TwitchChatState()
             attempt++
         }, modifier, settings, compact,
             composer = if (canWrite) ({
                 TwitchChatComposer(
-                    login = session.login, connected = state.online,
+                    login = session.login, connected = state.online, emotes = assets.emotes.keys, lines = state.lines,
                     post = { sendTwitchChatMessage(session, broadcasterId, it) },
                 )
-            }) else null)
+            }) else null, assets = assets, people = people)
     }
 }
+
+/** The channel's emotes and badges. While it is live, changes to its 7TV emotes show up right away. */
+@Composable
+internal fun rememberChatAssets(channelId: String, settings: DesktopSettings, live: Boolean): ChatAssets {
+    var assets by remember(channelId) { mutableStateOf(ChatAssets()) }
+    LaunchedEffect(channelId, settings.thirdPartyEmotes) { assets = loadChatAssets(channelId, settings.thirdPartyEmotes) }
+    if (live) LaunchedEffect(channelId, assets.sevenTv != null) {
+        assets.sevenTv?.let { set -> sevenTvUpdates(channelId, set).collect { assets = assets.with(it) } }
+    }
+    return assets
+}
+
+internal fun chatPeople(settings: DesktopSettings): SevenTvPeople? =
+    if (settings.thirdPartyEmotes && settings.sevenTvStyles) SevenTvPeople.shared else null
 
 @Composable
 internal fun TwitchChatContent(
@@ -106,7 +128,9 @@ internal fun TwitchChatContent(
     compact: Boolean = false,
     composer: (@Composable () -> Unit)? = null,
     assets: ChatAssets = ChatAssets(),
+    people: SevenTvPeople? = null,
 ) {
+    if (people != null) LaunchedEffect(people, state.lines) { people.seen(state.lines.mapTo(LinkedHashSet()) { it.userId }) }
     val list = rememberLazyListState()
     val ticker = remember { ChatTicker() }
     // One clock drives every animated emote, and it only runs while one is on screen.
@@ -124,7 +148,7 @@ internal fun TwitchChatContent(
     }
     SideEffect { if (following && !list.isScrollInProgress) list.requestScrollToItem(0) }
     val shape = RoundedCornerShape(14.dp)
-    val panelModifier = if (compact) modifier else modifier.clip(shape).background(Color(0xFF1B1D29))
+    val panelModifier = if (compact) modifier else modifier.clip(shape).background(LocalLook.current.card)
     Column(panelModifier.fillMaxSize().padding(if (compact) 4.dp else 12.dp)) {
         if (!compact) {
             Row(Modifier.fillMaxWidth(), verticalAlignment = Alignment.CenterVertically) {
@@ -146,7 +170,7 @@ internal fun TwitchChatContent(
                 if (state.stopped) ChatAction("Retry", retry)
             }
         }
-        if (!compact) Box(Modifier.height(1.dp).fillMaxWidth().background(Color(0xFF303244)))
+        if (!compact) Box(Modifier.height(1.dp).fillMaxWidth().background(LocalLook.current.line))
         Box(Modifier.weight(1f).fillMaxWidth()) {
             if (state.lines.isEmpty() && state.online && !compact) {
                 Text("Waiting for new messages…", Modifier.align(Alignment.Center), fontSize = 13.sp, color = chatQuiet)
@@ -157,7 +181,7 @@ internal fun TwitchChatContent(
                 verticalArrangement = Arrangement.spacedBy(6.dp, Alignment.Bottom),
                 contentPadding = PaddingValues(vertical = 8.dp)) {
                 items(state.lines.asReversed(), key = { it.id }) { row ->
-                    ChatLineText(row, settings, compact, assets, ticker)
+                    ChatLineText(row, settings, compact, assets, people?.get(row.userId), ticker)
                 }
             }
             if (!following && state.lines.isNotEmpty()) {
@@ -225,7 +249,7 @@ internal fun TwitchChatComposer(
         }
     }
     Column(Modifier.fillMaxWidth().padding(top = 8.dp), verticalArrangement = Arrangement.spacedBy(4.dp)) {
-        Box(Modifier.fillMaxWidth().height(1.dp).background(Color(0xFF303244)))
+        Box(Modifier.fillMaxWidth().height(1.dp).background(LocalLook.current.line))
         Text("Posting as @$login. Shared Chat can include other rooms.",
             color = chatQuiet, fontSize = 11.sp, lineHeight = 14.sp)
         if (completions.isNotEmpty()) Row(Modifier.fillMaxWidth().horizontalScroll(rememberScrollState()), horizontalArrangement = Arrangement.spacedBy(4.dp)) {
@@ -265,12 +289,12 @@ internal fun TwitchChatComposer(
                 colors = OutlinedTextFieldDefaults.colors(
                     focusedTextColor = chatPaper, unfocusedTextColor = chatPaper,
                     cursorColor = chatLilac, focusedBorderColor = chatLilac,
-                    unfocusedBorderColor = Color(0xFF53546D),
+                    unfocusedBorderColor = LocalLook.current.outline,
                 ),
             )
             Button(
                 enabled = canSend,
-                colors = ButtonDefaults.buttonColors(containerColor = chatLilac, contentColor = Color(0xFF16121F)),
+                colors = ButtonDefaults.buttonColors(containerColor = chatLilac, contentColor = LocalLook.current.onAccent),
                 onClick = ::submit,
             ) { Text(if (message.isNotEmpty() && message == unconfirmed) "Send again" else "Send") }
         }
@@ -285,27 +309,41 @@ internal fun TwitchChatComposer(
 }
 
 @Composable
-private fun ChatLineText(row: TwitchChatLine, settings: DesktopSettings, compact: Boolean, assets: ChatAssets, ticker: ChatTicker) {
+private fun ChatLineText(row: TwitchChatLine, settings: DesktopSettings, compact: Boolean, assets: ChatAssets, style: SevenTvStyle?, ticker: ChatTicker) {
     val size = settings.chatFontSize.spSize
-    val accent = row.color?.let {
-        val color = Color(it or 0xff000000.toInt())
-        if (color.luminance() < 0.26f) lerp(color, Color.White, .58f) else color
-    } ?: chatLilac
-    val emotes = remember(row, assets.emotes) { withThirdPartyEmotes(row.text, row.emotes, assets.emotes) }
-    val badges = remember(row, assets.badges) { row.badges.mapNotNull { key -> assets.badges[key]?.let { key to it } } }
+    val look = LocalLook.current
+    val accent = row.color?.let { look.readable(Color(it or 0xff000000.toInt())) } ?: chatLilac
+    val emotes = remember(row, assets.emotes, style) {
+        val personal = style?.emotes.orEmpty()
+        chatPictures(row.text, withThirdPartyEmotes(row.text, row.emotes, if (personal.isEmpty()) assets.emotes else assets.emotes + personal))
+    }
+    val badges = remember(row, assets.badges, style) {
+        row.badges.mapNotNull { key -> assets.badges[key]?.let { key to it } } + listOfNotNull(style?.badge?.let { "7TV badge" to it })
+    }
     val inline = mutableMapOf<String, InlineTextContent>()
-    for (url in (badges.map { it.second } + emotes.mapNotNull { emoteUrl(it, settings.animatedEmotes) }).distinct()) {
-        key(url) {
-            val loaded by produceState(ChatImages.cached(url), url) { value = ChatImages.load(url) }
-            loaded?.let { image ->
-                val badge = url.startsWith(BADGE_IMAGES)
-                val height = if (badge) size + 3 else size + 9
-                inline[url] = InlineTextContent(Placeholder((height * image.ratio.coerceIn(.25f, 6f)).sp, height.sp,
-                    PlaceholderVerticalAlign.TextCenter)) { description -> ChatPicture(image, description, settings.animatedEmotes, ticker) }
+    for (stack in (badges.map { listOf(it.second) } + emotes.map { it.urls(settings.animatedEmotes) }).distinct()) {
+        val id = stack.joinToString(" ")
+        key(id) {
+            val images = stack.map { url -> key(url) { produceState(ChatImages.cached(url), url) { value = ChatImages.load(url) }.value } }
+            if (images.firstOrNull() != null) {
+                val height = if (badges.any { it.second == id }) size + 3 else size + 9
+                val shown = images.filterNotNull()
+                inline[id] = InlineTextContent(Placeholder((height * shown.maxOf { it.ratio.coerceIn(.25f, 6f) }).sp, height.sp,
+                    PlaceholderVerticalAlign.TextCenter)) { description -> ChatPicture(shown, description, settings.animatedEmotes, ticker) }
             }
         }
     }
-    val body = remember(row, settings.timestamps, settings.animatedEmotes, size, emotes, badges) {
+    val paint = style?.paint?.takeIf { row.author.isNotEmpty() && !row.notice }
+    if (paint != null) {
+        val font = LocalTextStyle.current.merge(fontSize = size.sp, lineHeight = (size + 5).sp, fontWeight = FontWeight.Bold)
+        val measurer = rememberTextMeasurer(0)
+        val name = remember(row.author, font, measurer) { measurer.measure(row.author, font, maxLines = 1) }
+        val width = with(LocalDensity.current) { (name.size.width + 2 * PAINT_MARGIN.dp.toPx()).toSp() }
+        inline[NAME] = InlineTextContent(Placeholder(width, (size + 5).sp, PlaceholderVerticalAlign.TextCenter)) {
+            PaintedName(name, accent, paint, compact, settings.animatedEmotes, ticker)
+        }
+    }
+    val body = remember(row, settings.timestamps, settings.animatedEmotes, size, emotes, badges, look, paint) {
         buildAnnotatedString {
             if (settings.timestamps) {
                 val timestamp = row.timestamp?.let(chatClock::format) ?: row.replayPositionMs?.let { ms ->
@@ -313,7 +351,7 @@ private fun ChatLineText(row: TwitchChatLine, settings: DesktopSettings, compact
                     val minutes = (seconds / 60L).toString().padStart(2, '0')
                     "$minutes:${(seconds % 60L).toString().padStart(2, '0')}"
                 }
-                if (timestamp != null) withStyle(SpanStyle(color = chatQuiet, fontSize = (size - 2).sp)) {
+                if (timestamp != null) withStyle(SpanStyle(color = look.quiet, fontSize = (size - 2).sp)) {
                     append(timestamp)
                     append(' ')
                 }
@@ -324,20 +362,22 @@ private fun ChatLineText(row: TwitchChatLine, settings: DesktopSettings, compact
             }
             // Without badge images, the role is still shown as text.
             if (row.badge != null && badges.isEmpty()) {
-                withStyle(SpanStyle(color = chatMint, fontWeight = FontWeight.Bold, fontSize = (size - 3).sp)) {
+                withStyle(SpanStyle(color = look.good, fontWeight = FontWeight.Bold, fontSize = (size - 3).sp)) {
                     append(row.badge)
                     append(' ')
                 }
             }
             if (row.author.isNotEmpty()) {
-                withStyle(SpanStyle(color = accent, fontWeight = FontWeight.Bold)) { append(row.author) }
+                if (paint != null) appendInlineContent(NAME, row.author)
+                else withStyle(SpanStyle(color = accent, fontWeight = FontWeight.Bold)) { append(row.author) }
                 append("  ")
             }
             var offset = 0
             for (emote in emotes) {
                 append(row.text.substring(offset, emote.start))
                 val name = row.text.substring(emote.start, emote.end)
-                emoteUrl(emote, settings.animatedEmotes)?.let { appendInlineContent(it, name) } ?: append(name)
+                val urls = emote.urls(settings.animatedEmotes)
+                if (urls.isEmpty()) append(name) else appendInlineContent(urls.joinToString(" "), name)
                 offset = emote.end
             }
             append(row.text.substring(offset))
@@ -349,33 +389,50 @@ private fun ChatLineText(row: TwitchChatLine, settings: DesktopSettings, compact
 
 @Composable
 private fun ChatAction(label: String, onClick: () -> Unit) {
-    Text(label, modifier = Modifier.clip(RoundedCornerShape(18.dp)).background(Color(0xFF393057))
+    Text(label, modifier = Modifier.clip(RoundedCornerShape(18.dp)).background(LocalLook.current.let { if (it.light) it.control else it.controlHover })
         .pointerHoverIcon(PointerIcon.Hand).clickable(role = Role.Button, onClick = onClick)
         .padding(horizontal = 12.dp, vertical = 9.dp), color = chatPaper, fontSize = 12.sp,
         maxLines = 1, fontWeight = FontWeight.SemiBold)
 }
 
-private const val BADGE_IMAGES = "https://static-cdn.jtvnw.net/badges/"
+private const val NAME = "name"
 
-private fun emoteUrl(emote: ChatEmoteSpan, animated: Boolean): String? =
-    emote.url ?: chatEmoteUrl(emote.id)?.let { if (animated) it.replace("/static/", "/default/") else it }
+/** One picture in a message: an emote and the overlay emotes on top of it. */
+internal data class ChatPictureSpan(val start: Int, val end: Int, val emotes: List<ChatEmoteSpan>) {
+    fun urls(animated: Boolean): List<String> = emotes.mapNotNull { emote ->
+        emote.url ?: chatEmoteUrl(emote.id)?.let { if (animated) it.replace("/static/", "/default/") else it }
+    }
+}
+
+internal fun chatPictures(text: String, emotes: List<ChatEmoteSpan>): List<ChatPictureSpan> = buildList {
+    for (emote in emotes) {
+        val under = lastOrNull()?.takeIf { emote.overlay && text.substring(it.end, emote.start).isBlank() }
+        if (under == null) add(ChatPictureSpan(emote.start, emote.end, listOf(emote)))
+        else set(lastIndex, ChatPictureSpan(under.start, emote.end, under.emotes + emote))
+    }
+}
 
 @Stable
-private class ChatTicker {
+internal class ChatTicker {
     var millis by mutableLongStateOf(0L)
     var visible by mutableIntStateOf(0)
 }
 
 @Composable
-private fun ChatPicture(image: ChatImage, description: String, animate: Boolean, ticker: ChatTicker) {
-    val moving = animate && image.animated
-    if (moving) DisposableEffect(ticker) {
-        ticker.visible++
-        onDispose { ticker.visible-- }
-    }
+internal fun KeepTicking(ticker: ChatTicker) = DisposableEffect(ticker) {
+    ticker.visible++
+    onDispose { ticker.visible-- }
+}
+
+@Composable
+private fun ChatPicture(images: List<ChatImage>, description: String, animate: Boolean, ticker: ChatTicker) {
+    if (animate && images.any { it.animated }) KeepTicking(ticker)
     // The clock is read while drawing, so a new frame repaints the emote without recomposing the line.
     Canvas(Modifier.fillMaxSize().semantics { contentDescription = description }) {
-        drawImage(image.frameAt(if (moving) ticker.millis else 0L),
-            dstSize = IntSize(size.width.roundToInt(), size.height.roundToInt()), filterQuality = FilterQuality.Medium)
+        for (image in images) {
+            val width = (size.height * image.ratio.coerceIn(.25f, 6f)).coerceAtMost(size.width)
+            drawImage(image.frameAt(if (animate && image.animated) ticker.millis else 0L), dstOffset = IntOffset(((size.width - width) / 2).roundToInt(), 0),
+                dstSize = IntSize(width.roundToInt(), size.height.roundToInt()), filterQuality = FilterQuality.Medium)
+        }
     }
 }

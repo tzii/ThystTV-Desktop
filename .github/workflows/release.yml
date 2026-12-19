@@ -25,7 +25,7 @@ jobs:
         env:
           TAG: ${{ github.ref_name }}
         run: |
-          version="$(sed -n 's/^version = "\(.*\)"$/\1/p' build.gradle.kts)"
+          version="$(tr -d '\r' < build.gradle.kts | sed -n 's/^version = "\(.*\)"$/\1/p')"
           test "$TAG" = "v$version" || { echo "The tag is $TAG, but the version is $version"; exit 1; }
       - uses: actions/setup-java@d1374f8ac74474200d16ef8ecee22c7ae7a51880 # v6.3.0
         with:

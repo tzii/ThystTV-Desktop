@@ -9,9 +9,17 @@ Use the exact ZIP that will be shared. Note its SHA-256, the Windows version, GP
 5. **Downloads:** save part of a recording and record a live stream, then play both with their chat. Close the app while recording and choose to stop: the recording is complete at the next start.
 6. **Notices:** turn on go-live notices in Settings, follow a channel that is offline, and wait until it goes live. A Windows notification appears within two minutes, and clicking it opens the stream. Windows names the sender "OpenJDK Platform binary".
 7. **Signed in, with a test account:** confirm the code on twitch.tv. Follows load. In a room where you may test, send one message and check that it appears once. Create a clip. Close and start the app: still signed in. Sign out: follows on Twitch are gone from the app.
-8. **Trouble:** cancel a sign-in, close the player while it loads, disconnect the network during playback, and open a channel that is offline. Each leaves a clear message and a way back.
+8. **Looks and backup:** try each theme, with a stream open too. Save a backup, change a setting and a follow, restore the backup: after the restart both are as before.
+9. **Update:** with an older ZIP, choose **Check for updates** and install the newer version. The app restarts as that version with follows and settings kept.
+10. **Trouble:** cancel a sign-in, close the player while it loads, disconnect the network during playback, and open a channel that is offline. Each leaves a clear message and a way back.
 
 ## Results
+
+**19 December 2026, 0.5.0 ZIP with themes, backup and updates**, Windows 11 (26300), 150% scale, one monitor:
+
+- Step 8 passes in runs from source (System was not tried). Saving and restoring a backup was also done with the ZIP: theme and follows came back after the restart. The file windows were replaced afterwards and checked from source.
+- Step 9 passes with a pretend 0.5.9 served on the same PC: the app was back after 3 seconds, and the old version was removed a minute later.
+- Step 7, in runs from source with a real account: signing in, follows, one message, one clip, and still signed in after a restart. Signing out was not tried.
 
 **19 December 2026, 0.5.0 ZIP**, same PC, after fixing what the code reviews found:
 
@@ -27,4 +35,4 @@ Use the exact ZIP that will be shared. Note its SHA-256, the Windows version, GP
 - Step 5: recording a stream and closing the app during it passes; the file and its chat were complete before the app was gone. Saving part of a recording was done in runs from source.
 - Step 6: Windows received the notification. The PC was locked, so the pop-up and clicking it were not seen.
 - Step 7 is open: it needs a test account.
-- Step 8 is open.
+- Step 10 is open.

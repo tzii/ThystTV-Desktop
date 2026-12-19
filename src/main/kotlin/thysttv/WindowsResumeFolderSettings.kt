@@ -19,7 +19,6 @@ import java.nio.file.LinkOption.NOFOLLOW_LINKS
 import java.nio.file.Path
 import java.nio.file.StandardCopyOption.ATOMIC_MOVE
 import java.nio.file.StandardCopyOption.REPLACE_EXISTING
-import javax.swing.JFileChooser
 
 internal class WindowsResumeFolderSettings(private val file: Path = defaultPath()) {
     private data class Fields(val device: String, val owner: String, val root: Path?)
@@ -93,18 +92,11 @@ internal fun WindowsResumeFolderDialog(settings: WindowsResumeFolderSettings, us
             error = false
             try {
                 val path = if (pick) {
-                    val chooser = JFileChooser(selected?.toFile() ?: java.io.File(System.getProperty("user.home"))).apply {
-                        fileSelectionMode = JFileChooser.DIRECTORIES_ONLY
-                        isMultiSelectionEnabled = false
-                        dialogTitle = "Choose a locally synced resume folder"
-                    }
-                    if (chooser.showOpenDialog(null) != JFileChooser.APPROVE_OPTION) return@launch
-                    chooser.selectedFile?.toPath() ?: return@launch
+                    FileWindows.folder("Choose a locally synced resume folder", selected) ?: return@launch
                 } else null
                 val saved = withContext(Dispatchers.IO) { settings.select(userId, path) }
                 if (saved) selected = path else error = true
-            } catch (_: java.awt.HeadlessException) { error = true }
-            finally { busy = false }
+            } finally { busy = false }
         }
     }
     AlertDialog(

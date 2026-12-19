@@ -272,9 +272,9 @@ internal fun ChannelEvent.Raid.target() = HelixItem(HelixKind.STREAM, channelId,
 
 internal fun countdown(leftMillis: Long): String = ((leftMillis + 999) / 1000).coerceAtLeast(0).let { "${it / 60}:${(it % 60).toString().padStart(2, '0')}" }
 
-private val cardPaper = Color(0xFFF5F5FB)
-private val cardQuiet = Color(0xFFC3C4D2)
-private val cardMint = Color(0xFF89DFC7)
+private val cardPaper @Composable get() = LocalLook.current.text
+private val cardQuiet @Composable get() = LocalLook.current.quiet
+private val cardMint @Composable get() = LocalLook.current.good
 
 /** Raid, poll and prediction cards, shown above the chat. Voting stays on Twitch, which needs its own sign-in. */
 @Composable
@@ -332,8 +332,8 @@ private fun VoteCard(card: ChannelCard<ChannelEvent.Vote>, time: Long, onClose: 
                         Text("${(share * 100).roundToInt()}%  " + if (vote.prediction) "${number(choice.amount)} points · ${number(choice.people ?: 0)}" else number(choice.amount),
                             Modifier.padding(start = 8.dp), color = cardQuiet, fontSize = 11.sp, maxLines = 1)
                     }
-                    LinearProgressIndicator({ share.toFloat() }, Modifier.fillMaxWidth().height(3.dp), color = if (won) cardMint else Color(0xFFC1ADFF),
-                        trackColor = Color(0xFF3A3C50), gapSize = 0.dp, drawStopIndicator = {})
+                    LinearProgressIndicator({ share.toFloat() }, Modifier.fillMaxWidth().height(3.dp), color = if (won) cardMint else LocalLook.current.accent,
+                        trackColor = LocalLook.current.controlHover, gapSize = 0.dp, drawStopIndicator = {})
                 }
             }
         }
@@ -343,7 +343,7 @@ private fun VoteCard(card: ChannelCard<ChannelEvent.Vote>, time: Long, onClose: 
 
 @Composable
 private fun CardFrame(title: String, status: String?, onClose: () -> Unit, content: @Composable ColumnScope.() -> Unit) {
-    Column(Modifier.fillMaxWidth().clip(RoundedCornerShape(10.dp)).background(Color(0xF0242636)).padding(10.dp),
+    Column(Modifier.fillMaxWidth().clip(RoundedCornerShape(10.dp)).background(LocalLook.current.control.copy(alpha = .94f)).padding(10.dp),
         verticalArrangement = Arrangement.spacedBy(8.dp)) {
         Row(verticalAlignment = Alignment.CenterVertically, horizontalArrangement = Arrangement.spacedBy(6.dp)) {
             Text(title, Modifier.weight(1f), color = cardPaper, fontSize = 13.sp, fontWeight = FontWeight.SemiBold, maxLines = 3, overflow = TextOverflow.Ellipsis)

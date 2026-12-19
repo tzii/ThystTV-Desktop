@@ -1,7 +1,6 @@
 package thysttv
 
 import org.openani.mediamp.mpv.MPVHandle
-import java.awt.Component
 import java.io.IOException
 import java.nio.file.AtomicMoveNotSupportedException
 import java.nio.file.Files
@@ -11,22 +10,10 @@ import java.nio.file.StandardCopyOption.REPLACE_EXISTING
 import java.nio.file.attribute.BasicFileAttributes
 import java.security.MessageDigest
 import java.util.HexFormat
-import javax.swing.JFileChooser
-import javax.swing.filechooser.FileNameExtensionFilter
 
 private val supportedVideo = arrayOf("mp4", "m4v", "mov", "mkv", "webm", "avi", "ts")
 
-/** Called on the AWT event dispatch thread. A cancelled selection keeps the existing player alive. */
-internal fun chooseLocalVideo(owner: Component): Path? {
-    val picker = JFileChooser().apply {
-        dialogTitle = "Open a local video"
-        isMultiSelectionEnabled = false
-        fileSelectionMode = JFileChooser.FILES_ONLY
-        isAcceptAllFileFilterUsed = false
-        fileFilter = FileNameExtensionFilter("Video (.mp4, .m4v, .mov, .mkv, .webm, .avi, .ts)", *supportedVideo)
-    }
-    return if (picker.showOpenDialog(owner) == JFileChooser.APPROVE_OPTION) picker.selectedFile?.toPath() else null
-}
+internal suspend fun chooseLocalVideo(): Path? = FileWindows.open("Open a local video", "Videos", *supportedVideo)
 
 /** No path, filename or shell input is sent to Twitch, saved in the history or printed by toString. */
 internal class LocalVideo private constructor(val uri: String, val title: String, val resumeKey: String) {

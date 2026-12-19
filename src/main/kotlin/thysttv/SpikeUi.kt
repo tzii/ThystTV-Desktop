@@ -17,7 +17,6 @@ import androidx.compose.material3.MaterialTheme
 import androidx.compose.material3.Slider
 import androidx.compose.material3.SliderDefaults
 import androidx.compose.material3.Text
-import androidx.compose.material3.darkColorScheme
 import androidx.compose.runtime.*
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
@@ -57,11 +56,11 @@ import kotlin.math.roundToInt
 import kotlin.math.roundToLong
 import kotlin.math.sin
 
-private val Ink = Color(0xFF101118)
-private val Panel = Color(0xFF1E202C)
-private val Accent = Color(0xFFC1ADFF)
-private val Muted = Color(0xFFB4B5C5)
-private val Paper = Color(0xFFF5F5FB)
+private val Ink @Composable get() = LocalLook.current.page
+private val Panel @Composable get() = LocalLook.current.card
+private val Accent @Composable get() = LocalLook.current.accent
+private val Muted @Composable get() = LocalLook.current.quiet
+private val Paper @Composable get() = LocalLook.current.text
 private val Capsule = RoundedCornerShape(50)
 private enum class ChatStyle { Clear, Shade, Solid, Off }
 private enum class Glyph { Back, Play, Pause, Replay, Sound, Quiet, Muted, Expand, Shrink, Close, Minus, Plus, Mini }
@@ -148,7 +147,7 @@ fun SpikeUi(
     val fontScale = if (chatFontScale.isFinite()) chatFontScale.coerceIn(.70f, 2f) else 1f
     val level = if (muted) 0 else volume.coerceIn(0, 100)
     val quiet = level == 0
-    MaterialTheme(colorScheme = darkColorScheme(primary = Accent, background = Ink)) {
+    MaterialTheme(colorScheme = LocalLook.current.scheme) {
         // In fullscreen and the mini player the controls float over the video and hide once the mouse rests.
         var moves by remember { mutableIntStateOf(0) }
         BoxWithConstraints(Modifier.fillMaxSize().background(Ink).pointerInput(floating) {
@@ -269,11 +268,12 @@ fun SpikeUi(
                             IconAction(Glyph.Back, "Back to library", onClick = onBack)
                             Spacer(Modifier.width(6.dp))
                         }
+                        val (mark, dot) = Accent to Paper
                         Canvas(Modifier.size(20.dp)) {
                             val s = size.width
-                            drawLine(Accent, Offset(s * .12f, s * .23f), Offset(s * .90f, s * .23f), s * .2f)
-                            drawLine(Accent, Offset(s * .57f, s * .20f), Offset(s * .33f, s * .93f), s * .2f)
-                            drawCircle(Paper, s * .11f, Offset(s * .78f, s * .78f))
+                            drawLine(mark, Offset(s * .12f, s * .23f), Offset(s * .90f, s * .23f), s * .2f)
+                            drawLine(mark, Offset(s * .57f, s * .20f), Offset(s * .33f, s * .93f), s * .2f)
+                            drawCircle(dot, s * .11f, Offset(s * .78f, s * .78f))
                         }
                         Text("ThystTV", Modifier.padding(start = 7.dp), color = Paper, fontSize = 17.sp, fontWeight = FontWeight.Bold)
                         if (wide) {
@@ -596,9 +596,10 @@ private fun ChatOverlay(
                         }.padding(start = 10.dp),
                     verticalAlignment = Alignment.CenterVertically,
                 ) {
+                    val grip = Muted
                     Canvas(Modifier.size(12.dp, 16.dp)) {
                         for (x in 0..1) for (y in 0..2) drawCircle(
-                            Muted, 1.2.dp.toPx(), Offset(size.width*(.20f+x*.44f), size.height*(.2f+y*.30f))
+                            grip, 1.2.dp.toPx(), Offset(size.width*(.20f+x*.44f), size.height*(.2f+y*.30f))
                         )
                     }
                     Text(liveChatTitle ?: "Test chat", Modifier.padding(start = 7.dp), color = Paper, fontSize = 13.sp,
@@ -685,6 +686,7 @@ private fun ChatFeed(burst: Boolean, fontScale: Float, timestamps: Boolean) {
             delay(period - elapsed % period)
         }
     }
+    val (quiet, face) = Muted to Ink
     // A single draw-only clock drives all visible vector emotes, not a decoder per row.
     val phase = remember { mutableFloatStateOf(0f) }
     LaunchedEffect(Unit) {
@@ -711,7 +713,7 @@ private fun ChatFeed(burst: Boolean, fontScale: Float, timestamps: Boolean) {
                         text = remember(id, timestamps, fontScale) {
                             buildAnnotatedString {
                                 if (timestamps) {
-                                    withStyle(SpanStyle(color = Muted, fontSize = (11f * fontScale).sp)) {
+                                    withStyle(SpanStyle(color = quiet, fontSize = (11f * fontScale).sp)) {
                                         append(stampFormat.format(Instant.ofEpochMilli(timeline.visibleTimeMillis(id))))
                                         append("  ")
                                     }
@@ -735,9 +737,9 @@ private fun ChatFeed(burst: Boolean, fontScale: Float, timestamps: Boolean) {
                             val c = Offset(center.x, center.y + phase.floatValue * r * .16f)
                             drawCircle(Color(0xFFFFDA74), r, c)
                             for (d in listOf(-1f, 1f)) {
-                                drawCircle(Ink, r * .115f, Offset(c.x + d * r * .34f, c.y - r * .20f))
+                                drawCircle(face, r * .115f, Offset(c.x + d * r * .34f, c.y - r * .20f))
                             }
-                            drawArc(Ink, 0f, 180f, false, Offset(c.x - r * .42f, c.y - r * .13f),
+                            drawArc(face, 0f, 180f, false, Offset(c.x - r * .42f, c.y - r * .13f),
                                 Size(r * .84f, r * .74f), style = Stroke(r * .14f))
                         }
                     }

@@ -6,7 +6,6 @@ import kotlinx.coroutines.flow.StateFlow
 import kotlinx.coroutines.flow.distinctUntilChanged
 import kotlinx.coroutines.flow.map
 import kotlinx.serialization.json.*
-import java.awt.Component
 import java.io.FilterInputStream
 import java.io.IOException
 import java.io.InputStream
@@ -15,8 +14,6 @@ import java.io.Reader
 import java.nio.charset.CodingErrorAction
 import java.nio.file.Files
 import java.nio.file.Path
-import javax.swing.JFileChooser
-import javax.swing.filechooser.FileNameExtensionFilter
 
 private const val REPLAY_LIMIT = 256L * 1024 * 1024
 private const val MAX_POSTS = 500_000
@@ -27,16 +24,7 @@ private const val MAX_VISIBLE = 300
 private val replayControls = Regex("[\\p{Cc}\\u202A-\\u202E\\u2066-\\u2069]")
 private val replayColor = Regex("#[a-fA-F0-9]{6}")
 
-internal fun chooseLocalChat(owner: Component): Path? {
-    val picker = JFileChooser().apply {
-        dialogTitle = "Attach chat replay to this video"
-        isMultiSelectionEnabled = false
-        fileSelectionMode = JFileChooser.FILES_ONLY
-        isAcceptAllFileFilterUsed = false
-        fileFilter = FileNameExtensionFilter("ThystTV chat export (.json)", "json")
-    }
-    return if (picker.showOpenDialog(owner) == JFileChooser.APPROVE_OPTION) picker.selectedFile?.toPath() else null
-}
+internal suspend fun chooseLocalChat(): Path? = FileWindows.open("Attach chat replay to this video", "ThystTV chat export", "json")
 
 /** Positions are relative to the selected recording. No replay data is uploaded or persisted. */
 internal class ImportedChatReplay private constructor(private val messages: List<Entry>, /** Set only when images may be loaded. */ val channelId: String) {
@@ -196,10 +184,7 @@ internal fun ImportedChatReplayPanel(
     settings: DesktopSettings,
     modifier: Modifier = Modifier,
 ) {
-    var assets by remember(replay.channelId) { mutableStateOf(ChatAssets()) }
-    LaunchedEffect(replay.channelId, settings.thirdPartyEmotes) {
-        if (replay.channelId.isNotEmpty()) assets = loadChatAssets(replay.channelId, settings.thirdPartyEmotes)
-    }
+    val assets = rememberChatAssets(replay.channelId, settings, live = false)
     val windows = remember(replay, position) { position?.map(replay::window)?.distinctUntilChanged() }
     // Observe the actual media clock, not wall time. Pause, buffering, speed, and
     // either seek direction need no timers or catch-up work. A seek never leaks future rows.
@@ -211,6 +196,7 @@ internal fun ImportedChatReplayPanel(
         state = TwitchChatState(if (position == null) "Waiting for video…" else "Replay ready", visible, online = position != null),
         channelName = "Imported chat replay", onClose = {}, retry = {}, modifier = modifier,
         settings = settings.copy(timestamps = settings.timestamps && !settings.spoilerShield), compact = true, assets = assets,
+        people = if (replay.channelId.isEmpty()) null else chatPeople(settings),
     )
 }
 

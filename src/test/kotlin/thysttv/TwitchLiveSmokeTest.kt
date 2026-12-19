@@ -210,14 +210,40 @@ class TwitchLiveDataTest {
         assertTrue(assets.emotes.size > 50 && assets.badges.size > 50)
         val state = anonymousChat(stream.login, history = ::recentMessages).first { it.online && it.lines.size >= 10 }
         println("[smoke] chat joined with ${state.lines.size} messages, ${state.lines.count { it.badges.isNotEmpty() }} with badges")
-        val urls = listOf("7tv", "betterttv", "frankerfacez").mapNotNull { host -> assets.emotes.values.firstOrNull { host in it } } +
+        val urls = listOf("7tv", "betterttv", "frankerfacez").mapNotNull { host -> assets.emotes.values.firstOrNull { host in it.url }?.url } +
             assets.badges.values.first() + "https://static-cdn.jtvnw.net/emoticons/v2/25/default/dark/2.0"
         for (url in urls) assertNotNull(ChatImages.decode(assertNotNull(webBytes(java.net.URI(url), 1_000_000), "Loads $url")), "Decodes $url")
-        val sample = assets.emotes.values.filter { "7tv" in it }.take(40)
+        val sample = assets.emotes.values.map { it.url }.filter { "7tv" in it }.take(40)
         val loaded = sample.mapNotNull { ChatImages.load(it) }
         val animated = loaded.count { it.animated }
         println("[smoke] ${loaded.size} of ${sample.size} 7TV emotes decoded, $animated animated, ${loaded.maxOf { it.frames.size }} frames at most")
         assertTrue(animated > 0)
+    }
+
+    @Test fun sevenTvStylesAndLiveEmotes() = check {
+        val stream = gql.popular().first { channel -> loadChatAssets(channel.broadcasterId, thirdParty = true).sevenTv?.owner != null }
+        val set = sevenTvChannel(stream.broadcasterId, ::publicJson)!!
+        // 7TV answers a subscription with an acknowledgement; closing the connection would make the flow try again.
+        val socket = JdkChatSocket(chatClient, java.net.URI("wss://events.7tv.io/v3"))
+        val answers = socket.use {
+            assertTrue("heartbeat_interval" in it.frames.receive())
+            it.send("""{"op":35,"d":{"type":"emote_set.update","condition":{"object_id":"${set.id}"}}}""")
+            generateSequence(0) { n -> n + 1 }.take(5).map { _ -> kotlinx.coroutines.runBlocking { socket.frames.receive() } }.first { "\"op\":5" in it }
+        }
+        assertTrue(set.id in answers, answers)
+        val lines = anonymousChat(stream.login, history = ::recentMessages).first { it.online && it.lines.size >= 30 }.lines
+        val ids = lines.map { it.userId }.distinct()
+        kotlinx.coroutines.coroutineScope {
+            var asked = 0
+            val people = SevenTvPeople(this, post = { body -> asked++; webRequest(java.net.URI("https://7tv.io/v4/gql"), body = body, limit = 4 shl 20).also { assertEquals(200, it.status) }.let { kotlinx.serialization.json.Json.parseToJsonElement(it.body) }.also { assertTrue("errors" !in it.toString(), it.toString().take(300)) } }, gapMillis = 100)
+            people.seen(ids + "71092938")
+            while (people["71092938"] == null) kotlinx.coroutines.delay(50)
+            val styles = ids.mapNotNull { people[it] }
+            println("[smoke] ${set.emotes.size} 7TV emotes; ${styles.size} of ${ids.size} chatters use 7TV, ${styles.count { it.paint != null }} with a paint, ${styles.count { it.emotes.isNotEmpty() }} with own emotes, in $asked requests")
+            val style = people["71092938"]!!
+            val pictures = listOfNotNull(style.badge) + style.paint?.layers.orEmpty().filterIsInstance<PaintLayer.Picture>().map { it.url }
+            for (url in pictures) assertNotNull(ChatImages.load(url), "Loads $url")
+        }
     }
 }
 

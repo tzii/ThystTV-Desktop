@@ -176,7 +176,6 @@ internal fun TwitchLinksDialog(onDismiss: () -> Unit) {
     AlertDialog(
         onDismissRequest = { if (!busy) onDismiss() },
         title = { Text(text = "Twitch links") },
-        containerColor = Color(0xFF1B1D29),
         text = {
             Column(modifier = Modifier.fillMaxWidth().verticalScroll(rememberScrollState()),
                 verticalArrangement = Arrangement.spacedBy(10.dp)) {

@@ -10,11 +10,13 @@ Compared with ThystTV for Android 1.8.0. "Seen" means it was used in the running
 | Live rewind and Go live | Rewinds into what has been loaded (no separate buffer setting) | Seen, tested |
 | Watch a live stream from the start | Uses the stream's recording, if the channel publishes one | Seen, tested |
 | Recordings with resume, speed and chapters | Chapters stay hidden while the Spoiler Shield is on | Seen, tested |
-| Clips, and creating one | Creating needs a sign-in | Playing seen; creating only with a stand-in for Twitch |
+| Clips, and creating one | Creating needs a sign-in | Seen, tested |
 | Floating chat, its backgrounds, size and place | Drag and resize with the mouse | Seen, tested |
 | Chat replay for recordings and clips | | Seen, tested |
-| Badges, animated emotes, 7TV, BTTV, FFZ, earlier messages | Global and channel emotes | Seen, tested |
-| Sending chat, with `:emote` and `@name` suggestions | Needs a sign-in. Suggestions cover 7TV, BTTV and FFZ, not Twitch's own emotes | Only with a stand-in for Twitch |
+| Badges, animated emotes, 7TV, BTTV, FFZ, earlier messages | Global and channel emotes, and overlay emotes on top of the one before | Seen, tested |
+| 7TV name paints, badges and personal emotes | | Seen, tested |
+| 7TV emotes added or removed during a stream | | Tested with sample messages; the connection itself with 7TV |
+| Sending chat, with `:emote` and `@name` suggestions | Needs a sign-in. Suggestions cover 7TV, BTTV and FFZ, not Twitch's own emotes | Sending seen, tested |
 | Polls, predictions and raids | Shown above chat. Voting opens Twitch | Predictions seen; the rest tested with sample messages |
 | Follows on this device, saved items, history, search, links | | Seen, tested |
 | Spoiler Shield with channel, category and timed rules | | Seen, tested |
@@ -23,7 +25,10 @@ Compared with ThystTV for Android 1.8.0. "Seen" means it was used in the running
 | Mini player, channel switcher, sleep timer, fullscreen | | Seen |
 | Notices when followed channels go live | Only while the app is open | Tested; see [WINDOWS-QA.md](WINDOWS-QA.md) |
 | Position shared through a folder you sync | Needs a sign-in to the same account on both devices | Only tested with sample files |
-| Sign in with a code | | Up to Twitch's confirmation page |
+| Sign in with a code | | Seen, tested; signing out only tested |
+| Themes: like Windows, dark, black, light | The player stays dark in the light theme | Seen, tested |
+| Backup and restore | One file with follows, history, progress and settings. It can't be exchanged with Android's | Seen, tested |
+| In-app updates | From the GitHub releases, once there are any. Checking weekly is off by default | Seen with a pretend release on the same PC, tested |
 
 ## Only on Android
 
@@ -33,9 +38,6 @@ Compared with ThystTV for Android 1.8.0. "Seen" means it was used in the running
 | Evening out loud and quiet sound | The FFmpeg that comes with the player has no compressor |
 | Playlist proxy | Not ported |
 | Chat translation | Not ported |
-| Themes | Not ported: the desktop app has one dark look |
-| 7TV live updates, name paints and personal emotes | Not ported: emotes are loaded when a channel is opened |
-| Backup and restore, in-app updates | Not ported |
 | Cast, gestures, TV and tablet layouts | Specific to Android devices |
 
 ## Only on the desktop

@@ -13,10 +13,11 @@ ThystTV for Windows x64. Watch Twitch streams, recordings and clips in a native 
 
 - **Live streams:** quality picker, rewind into what has been loaded, or from the start of the stream's recording if the channel publishes one, and **Go live** to return. Viewer count, title and category stay current. Raids can be followed automatically.
 - **Recordings and clips:** resume where you stopped, chapters, speed, and the recorded chat in time with the video.
-- **Floating chat:** drag and resize it on the video; Clear, Shade or Solid background. Badges, animated emotes, and 7TV, BTTV and FFZ. Polls and predictions show above it, and you vote on Twitch.
+- **Floating chat:** drag and resize it on the video; Clear, Shade or Solid background. Badges, animated emotes, 7TV, BTTV and FFZ, and 7TV name colors. Polls and predictions show above it, and you vote on Twitch.
 - **Spoiler Shield:** hides titles, previews, chapters and video length, everywhere or per channel and category, with a time limit if you like.
 - **Downloads:** save a recording, part of one, or a clip, or record a live stream. Chat is saved next to it and plays back in the app.
 - **The rest:** audio-only and chat-only modes, mini player, channel switcher, sleep timer, saved items, history, watch stats, and notices when followed channels go live (off by default, only while the app is open).
+- **Looks, backups, updates:** dark, black, light or like Windows. A backup file holds follows, history, progress and settings, but not the sign-in. Updates come from this project's GitHub releases.
 - **Local files:** **Open file** plays videos from your PC with the same player, resume and optional chat replay.
 
 ## Keys
@@ -45,10 +46,12 @@ Twitch's own player can be used while signed in, through the WebView2 runtime th
 
 There is no ThystTV server, tracking or telemetry. The app talks to Twitch and, for chat, to:
 
-- `7tv.io`, `betterttv.net` and `frankerfacez.com` for their emotes. They can see which channel's emotes are loaded.
+- `7tv.io`, `betterttv.net` and `frankerfacez.com` for their emotes. They can see which channel's emotes are loaded. For name colors, badges and personal emotes, 7TV is also asked about the people writing in that chat, by their Twitch user number.
 - `recent-messages.robotty.de` for messages from before you joined. It can see the channel name.
 
-Both can be turned off in **Settings**. Follows, history, watch stats, progress and settings stay on this PC, in `%LOCALAPPDATA%\ThystTV-Preview`.
+Each can be turned off in **Settings**, the 7TV name colors also on their own. GitHub is asked for a newer version only when you choose **Check for updates** or turn on the weekly check.
+
+Follows, history, watch stats, progress and settings stay on this PC, in `%LOCALAPPDATA%\ThystTV-Preview`.
 
 Signed-out playback uses the same undocumented Twitch interface as Twitch's website, so a change at Twitch can break it. Ads play as Twitch sends them.
 

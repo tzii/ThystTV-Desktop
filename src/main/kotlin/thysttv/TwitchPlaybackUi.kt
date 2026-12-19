@@ -114,12 +114,12 @@ internal suspend fun browseTwitch(link: TwitchLink): Boolean = withContext(Dispa
     }
 }
 
-private val playbackInk = Color(0xFF101118)
-private val playbackCard = Color(0xFF1B1D29)
-private val playbackText = Color(0xFFF5F5FB)
-private val playbackQuiet = Color(0xFFB4B5C5)
-private val playbackAccent = Color(0xFFC1ADFF)
-private val playbackWarning = Color(0xFFFFB9B7)
+private val playbackInk @Composable get() = LocalLook.current.page
+private val playbackCard @Composable get() = LocalLook.current.card
+private val playbackText @Composable get() = LocalLook.current.text
+private val playbackQuiet @Composable get() = LocalLook.current.quiet
+private val playbackAccent @Composable get() = LocalLook.current.accent
+private val playbackWarning @Composable get() = LocalLook.current.warning
 
 @Composable
 internal fun TwitchPlaybackContent(
@@ -162,7 +162,7 @@ internal fun TwitchPlaybackContent(
                 }
                 extraControls?.invoke()
                 if (inAppVideo == null) Column(Modifier.fillMaxWidth().clip(RoundedCornerShape(16.dp))
-                    .background(Brush.linearGradient(listOf(Color(0xFF33274F), playbackCard)))
+                    .background(Brush.linearGradient(listOf(LocalLook.current.glow, playbackCard)))
                     .padding(if (wide) 22.dp else 14.dp), verticalArrangement = Arrangement.spacedBy(10.dp)) {
                     Text("THYSTTV   /   TWITCH PLAYER", color = playbackAccent, fontSize = 10.sp,
                         letterSpacing = 1.3.sp, fontWeight = FontWeight.Bold)
