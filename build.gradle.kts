@@ -32,7 +32,7 @@ dependencies {
     implementation("org.jetbrains.compose.material3:material3-desktop:1.13.0")
     implementation("org.jetbrains.compose.ui:ui-desktop:1.13.0")
     implementation("org.openani.mediamp:mediamp-mpv:0.6.0")
-    implementation("net.java.dev.jna:jna:5.13.0")
+    implementation("net.java.dev.jna:jna:5.19.1")
     implementation("net.java.dev.jna:jna-platform:5.13.0")
     implementation("org.jetbrains.kotlinx:kotlinx-serialization-json:1.9.0")
     val os = System.getProperty("os.name").lowercase()
