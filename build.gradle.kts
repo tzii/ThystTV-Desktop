@@ -34,7 +34,7 @@ dependencies {
     implementation("org.openani.mediamp:mediamp-mpv:0.6.0")
     implementation("net.java.dev.jna:jna:5.13.0")
     implementation("net.java.dev.jna:jna-platform:5.13.0")
-    implementation("org.jetbrains.kotlinx:kotlinx-serialization-json:1.9.0")
+    implementation("org.jetbrains.kotlinx:kotlinx-serialization-json:1.13.0")
     val os = System.getProperty("os.name").lowercase()
     val platform = when {
         os.startsWith("windows") -> "windows-x64"
