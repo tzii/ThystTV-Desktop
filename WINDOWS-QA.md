@@ -15,6 +15,14 @@ Use the exact ZIP that will be shared. Note its SHA-256, the Windows version, GP
 
 ## Results
 
+**20 December 2026, 0.5.0 ZIP with sorting, filters, channel pages and waiting recordings**, Windows 11 (26300), 150% scale, one monitor:
+
+- With the ZIP: it starts, Popular loads, a live stream plays, Escape goes back, and a saved recording says how many days are left.
+- Step 2 passes in runs from source. Live rewinding, resuming a recording and its chat are covered by the test suite, which plays real streams.
+- Step 5, in runs from source: **Record** on an offline channel's page waits and can be stopped. A channel really going live in the meantime was not seen; the test suite covers it with a pretend one.
+- Step 7, in runs from source: **Sign in for longer** hides the pasted address and refuses a wrong one. It has still not been tried with a real account.
+- The other steps were not repeated.
+
 **19 December 2026, 0.5.0 ZIP with themes, backup and updates**, Windows 11 (26300), 150% scale, one monitor:
 
 - Step 8 passes in runs from source (System was not tried). Saving and restoring a backup was also done with the ZIP: theme and follows came back after the restart. The file windows were replaced afterwards and checked from source.
