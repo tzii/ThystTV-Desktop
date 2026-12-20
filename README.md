@@ -1,10 +1,10 @@
-# ThystTV Desktop 0.5.0 Preview
+# ThystTV Desktop 0.6.0 Preview
 
 ThystTV for Windows x64. Watch Twitch streams, recordings and clips in a native player with chat floating on the video, without signing in. It is a separate app from [ThystTV for Android](https://github.com/tzii/ThystTV); see [ANDROID-PARITY.md](ANDROID-PARITY.md) for what has been ported and what hasn't.
 
 ## Start on Windows
 
-1. Extract the whole ZIP and open `Start-ThystTV.cmd`. Java is included.
+1. Download the ZIP from the [releases page](https://github.com/tzii/ThystTV-Desktop/releases), extract all of it and open `Start-ThystTV.cmd`. Java is included.
 2. Pick a stream from **Popular** or **Games**, search, or paste a Twitch link into the search box.
 
 **Follow** saves a channel or a category on this PC, so **Following** works without an account.

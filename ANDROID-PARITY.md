@@ -1,6 +1,6 @@
 # ThystTV Desktop and ThystTV for Android
 
-Compared with ThystTV for Android 1.8.0. "Seen" means it was used in the running app on Windows 11 with real Twitch data. "Tested" means automated tests cover it, some of them against real Twitch (`THYSTTV_LIVE_SMOKE=1`).
+Compared with ThystTV for Android 1.8.1. "Seen" means it was used in the running app on Windows 11 with real Twitch data. "Tested" means automated tests cover it, some of them against real Twitch (`THYSTTV_LIVE_SMOKE=1`).
 
 ## On both
 
