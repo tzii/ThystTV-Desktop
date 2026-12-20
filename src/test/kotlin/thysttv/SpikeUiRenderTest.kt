@@ -3,18 +3,24 @@ package thysttv
 import androidx.compose.foundation.Image
 import androidx.compose.foundation.background
 import androidx.compose.foundation.layout.Box
+import androidx.compose.foundation.layout.size
 import androidx.compose.runtime.DisposableEffect
 import androidx.compose.runtime.mutableIntStateOf
 import androidx.compose.runtime.mutableStateOf
 import androidx.compose.ui.ExperimentalComposeUiApi
 import androidx.compose.ui.ImageComposeScene
+import androidx.compose.ui.Modifier
 import androidx.compose.ui.graphics.Color
 import androidx.compose.ui.graphics.toComposeImageBitmap
 import androidx.compose.ui.input.key.Key
 import androidx.compose.ui.input.key.KeyEvent
 import androidx.compose.ui.input.key.KeyEventType
 import androidx.compose.ui.layout.ContentScale
+import androidx.compose.ui.layout.onGloballyPositioned
+import androidx.compose.ui.layout.positionInRoot
 import androidx.compose.ui.unit.Density
+import androidx.compose.ui.unit.dp
+import androidx.compose.ui.unit.toSize
 import java.io.ByteArrayInputStream
 import java.nio.file.Files
 import java.nio.file.Path
@@ -22,6 +28,7 @@ import javax.imageio.ImageIO
 import kotlin.test.Test
 import kotlin.test.assertEquals
 import kotlin.test.assertNotEquals
+import kotlin.test.assertTrue
 import org.jetbrains.skia.Image as SkiaImage
 
 /** Offscreen Skia check; not a media decode, OS window, or GPU smoke test. */
@@ -52,6 +59,44 @@ class SpikeUiRenderTest {
                 scene.close()
             }
         }
+    }
+
+    /** The rewind bar appears after a while. It must not push buttons out of the window. */
+    @Test
+    fun everyButtonOfALiveStreamIsInsideTheWindow() {
+        // As wide as the app's own buttons for a channel: Channels, Follow, Channel page, Record, Viewers, Twitch chat, Spoilers.
+        val channel = listOf(76, 61, 103, 63, 68, 90, 70)
+        fun bottoms(width: Int, height: Int, window: LiveWindow): List<Int> {
+            val media = TwitchMedia(TwitchPlay(HelixItem(HelixKind.STREAM, "1", "Stream", login = "channel", live = true)))
+            media.window = window
+            media.captioned = true
+            val places = mutableMapOf<Int, androidx.compose.ui.geometry.Rect>()
+            val scene = ImageComposeScene(width, height)
+            try {
+                scene.setContent {
+                    SpikeUi("Fixture", true, false, false, {}, {}, {}, {}, localFile = true, speed = 1f, onSpeed = {},
+                        rewind = if (media.rewinds) ({ LiveRewind(media) {} }) else null,
+                        extraControls = {
+                            TwitchControls(media, {}, {}, onFromStart = {}, onGoLive = null, onTwitchPlayer = null) {
+                                channel.forEachIndexed { i, wide ->
+                                    Box(Modifier.size(wide.dp, 38.dp).onGloballyPositioned {
+                                        places[i] = androidx.compose.ui.geometry.Rect(it.positionInRoot(), it.size.toSize())
+                                    })
+                                }
+                            }
+                        }) { Box(it.background(Color.Green)) }
+                }
+                scene.render().close()
+            } finally { scene.close() }
+            assertEquals(channel.size, places.size)
+            for (place in places.values) assertTrue(place.left >= 0 && place.right <= width && place.bottom <= height, "$place in $width×$height")
+            return places.values.map { it.bottom.toInt() }.distinct()
+        }
+        val behind = LiveWindow(0, 600_000, 300_000)
+        assertTrue(LiveWindow().availableMillis < 20_000)
+        for (window in listOf(LiveWindow(), behind)) assertEquals(1, bottoms(1144, 712, window).size, "One line in the window's first size")
+        bottoms(800, 712, behind)
+        bottoms(560, 600, behind)
     }
 
     @OptIn(androidx.compose.ui.InternalComposeUiApi::class)

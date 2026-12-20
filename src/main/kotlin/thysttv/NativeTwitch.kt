@@ -183,6 +183,8 @@ internal class TwitchMedia(
     var quality by mutableStateOf<TwitchQuality?>(null)
         private set
     var window by mutableStateOf(LiveWindow())
+    /** Whether enough of a live stream has been loaded to go back in it. */
+    val rewinds: Boolean get() = play.live && window.availableMillis >= 20_000
     var chapters by mutableStateOf<List<TwitchChapter>>(emptyList())
     /** Whether captions came with the picture so far. */
     var captioned by mutableStateOf(false)
@@ -315,7 +317,35 @@ internal class TwitchMedia(
     private companion object { const val LANDING = 4_000L }
 }
 
-/** Quality, live rewind and recording controls shown under the video. */
+/** Where a live stream is in what has been loaded of it. Takes the place of a recording's seek bar. */
+@Composable
+internal fun RowScope.LiveRewind(media: TwitchMedia, onLiveSeek: (Long) -> Unit) {
+    val window = media.window
+    var pending by remember { mutableStateOf<Float?>(null) }
+    val length = window.availableMillis.toFloat()
+    Choice("−30s", false, "Back 30 seconds") { onLiveSeek(window.target(window.behindMillis + 30_000)) }
+    Choice("−10s", false, "Back 10 seconds") { onLiveSeek(window.target(window.behindMillis + 10_000)) }
+    Slider(
+        value = pending ?: (1f - window.behindMillis / length).coerceIn(0f, 1f),
+        onValueChange = { pending = it },
+        onValueChangeFinished = {
+            pending?.let { onLiveSeek(window.target(((1f - it) * length).toLong())) }
+            pending = null
+        },
+        modifier = Modifier.weight(1f).semantics { contentDescription = "Live rewind" },
+    )
+    if (!window.atLive) Choice("+10s", false, "Forward 10 seconds") { onLiveSeek(window.target(window.behindMillis - 10_000)) }
+    LiveNow(window, onLiveSeek)
+}
+
+@Composable
+private fun LiveNow(window: LiveWindow, onLiveSeek: (Long) -> Unit) {
+    val seconds = window.behindMillis / 1000
+    if (window.atLive) Text("LIVE", Modifier.padding(horizontal = 6.dp), color = LocalLook.current.good, fontSize = 12.sp, fontWeight = FontWeight.Bold)
+    else Choice("Go live  −${seconds / 60}:${(seconds % 60).toString().padStart(2, '0')}", true, "Go live") { onLiveSeek(window.target(0)) }
+}
+
+/** Quality, sound, recording and channel controls shown under the video. */
 @Composable
 internal fun RowScope.TwitchControls(
     media: TwitchMedia,
@@ -350,28 +380,7 @@ internal fun RowScope.TwitchControls(
     }
     Choice("Even sound", evenSound, if (evenSound) "Stop evening out the sound" else "Make quiet parts louder and loud parts quieter", onEvenSound)
     if (media.captioned) Choice("CC", captions, if (captions) "Hide captions" else "Show captions", onCaptions)
-    if (media.play.live) {
-        val window = media.window
-        val seconds = window.behindMillis / 1000
-        if (window.availableMillis >= 20_000) {
-            var pending by remember { mutableStateOf<Float?>(null) }
-            val length = window.availableMillis.toFloat()
-            Choice("−10s", false, "Back 10 seconds") { onLiveSeek(window.target(window.behindMillis + 10_000)) }
-            Choice("−30s", false, "Back 30 seconds") { onLiveSeek(window.target(window.behindMillis + 30_000)) }
-            Slider(
-                value = pending ?: (1f - window.behindMillis / length).coerceIn(0f, 1f),
-                onValueChange = { pending = it },
-                onValueChangeFinished = {
-                    pending?.let { onLiveSeek(window.target(((1f - it) * length).toLong())) }
-                    pending = null
-                },
-                modifier = Modifier.width(180.dp).semantics { contentDescription = "Live rewind" },
-            )
-            if (!window.atLive) Choice("+10s", false, "Forward 10 seconds") { onLiveSeek(window.target(window.behindMillis - 10_000)) }
-        }
-        if (window.atLive) Text("LIVE", Modifier.align(Alignment.CenterVertically).padding(horizontal = 6.dp), color = LocalLook.current.good, fontSize = 12.sp, fontWeight = FontWeight.Bold)
-        else Choice("Go live  −${seconds / 60}:${(seconds % 60).toString().padStart(2, '0')}", true, "Go live") { onLiveSeek(window.target(0)) }
-    }
+    if (media.play.live && !media.rewinds) Box(Modifier.align(Alignment.CenterVertically)) { LiveNow(media.window, onLiveSeek) }
     if (chapters.isNotEmpty()) Box {
         var listing by remember { mutableStateOf(false) }
         Choice("Chapters", false, "Jump to a chapter") { listing = true }

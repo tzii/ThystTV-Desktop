@@ -111,6 +111,8 @@ fun SpikeUi(
     onToggleSpoilers: (() -> Unit)? = null,
     speed: Float = 1f,
     onSpeed: ((Float) -> Unit)? = null,
+    /** What a live stream has in place of the seek bar. */
+    rewind: (@Composable RowScope.() -> Unit)? = null,
     sourceLabel: String = "1080p60   HLS",
     volume: Int = 100,
     onVolume: ((Int) -> Unit)? = null,
@@ -173,6 +175,7 @@ fun SpikeUi(
             }
         }) {
             val wide = maxWidth >= 720.dp
+            val tall = maxHeight >= 560.dp
             var controlsShown by remember { mutableStateOf(true) }
             LaunchedEffect(moves, tabs, floating, playing) {
                 controlsShown = true
@@ -183,7 +186,7 @@ fun SpikeUi(
             }
             val hideCursor = fullscreen && !controlsShown
             val controls: @Composable ColumnScope.() -> Unit = {
-                if (!chatOnly && (onSeek != null || onToggleSpoilers != null || onSpeed != null)) {
+                if (!chatOnly && (onSeek != null || onToggleSpoilers != null || onSpeed != null || rewind != null)) {
                     VodActions(
                         positionMillis = positionMillis,
                         durationMillis = durationMillis,
@@ -192,6 +195,7 @@ fun SpikeUi(
                         onToggleSpoilers = onToggleSpoilers,
                         speed = speed,
                         onSpeed = onSpeed,
+                        rewind = rewind,
                     )
                 }
                 if (onVolume != null || onPlaybackMode != null || (showSleepTimer && onSleepTimer != null)) {
@@ -246,7 +250,10 @@ fun SpikeUi(
                         if (fullscreen) "Exit fullscreen" else "Fullscreen", onClick = onFullscreen)
                 }
                 if (extraControls != null) {
-                    Row(Modifier.fillMaxWidth().padding(start = 10.dp, end = 10.dp, bottom = 8.dp).horizontalScroll(rememberScrollState()),
+                    // With a mouse, buttons outside the window are hard to find. Only a low window scrolls, to leave room for the video.
+                    val place = Modifier.fillMaxWidth().padding(start = 10.dp, end = 10.dp, bottom = 8.dp)
+                    if (tall) FlowRow(place, horizontalArrangement = Arrangement.spacedBy(6.dp), verticalArrangement = Arrangement.spacedBy(6.dp)) { extraControls() }
+                    else Row(place.horizontalScroll(rememberScrollState()),
                         horizontalArrangement = Arrangement.spacedBy(6.dp), verticalAlignment = Alignment.CenterVertically,
                         content = extraControls)
                 }
@@ -411,6 +418,7 @@ private fun VodActions(
     onToggleSpoilers: (() -> Unit)?,
     speed: Float,
     onSpeed: ((Float) -> Unit)?,
+    rewind: (@Composable RowScope.() -> Unit)?,
 ) {
     Row(
         Modifier.fillMaxWidth().height(40.dp).padding(horizontal = 12.dp),
@@ -435,7 +443,8 @@ private fun VodActions(
                 modifier = Modifier.weight(1f).semantics { contentDescription = "Video position" },
             )
             Text(timeLabel(durationMillis), color = Muted, fontSize = 12.sp)
-        } else Spacer(Modifier.weight(1f))
+        } else if (rewind != null) rewind()
+        else Spacer(Modifier.weight(1f))
         if (onSpeed != null) {
             var choosing by remember { mutableStateOf(false) }
             Box {

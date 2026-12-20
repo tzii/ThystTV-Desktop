@@ -985,6 +985,7 @@ fun main() {
                                     speed = it
                                     speedControl.set(it)
                                 }) else null,
+                                rewind = twitch?.takeIf { it.rewinds }?.let { media -> { LiveRewind(media) { seekTwitchLive(it) } } },
                                 localFile = local != null || activeDvr != null || twitch != null, videoAspect = aspect,
                                 sourceName = if (twitch != null) "TWITCH" else null,
                                 extraControls = twitch?.let { media -> {
