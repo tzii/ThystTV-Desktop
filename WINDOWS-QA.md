@@ -18,6 +18,15 @@ Use the exact ZIP that will be shared. Note its SHA-256, the Windows version, GP
 
 These name the steps by the numbers above.
 
+**20 December 2026, the ZIP of the 0.6.0 draft release** (SHA-256 `746ab40c57cf45259f36014e3d4e081ec59b751a9d6fa8532b1bb541b67777f1`), Windows 11 (26300), 150% scale, one monitor:
+
+- Step 10 passes with the real 0.5.0 draft and the files of this release, served on the same PC: 0.5.0 found, downloaded and installed it. A follow, the theme and the volume were kept, and the old version was removed after a minute.
+- Step 2: a live stream plays with chat and the graphics card's decoder, rewinds and returns to live, also after an ad break. A recording plays with its chat and skips. Closing during playback leaves no process or temporary folder behind.
+- Step 3: no control is outside the window while the rewind bar shows. In the first build of this release, four buttons were.
+- Captions, mini player and fullscreen were tried with that first build. So was the start after a download: Windows warned about an unknown publisher. Windows doesn't let a program press **Run** there, so the rest was checked by starting the launcher directly. No other warning came.
+- The full test suite passes, with real streams and the player.
+- The other steps were not repeated.
+
 **20 December 2026, 0.5.0 ZIP after a review of the chat window, recordings and updates**, Windows 11 (26300), 150% scale, one monitor:
 
 - In a recording of 34 hours with 70 marked breaks, it plays across a gap without the time jumping, skips ten seconds back and forward over it, and resumes there. Before this, such a recording could show a time several seconds off, and skipping back over a gap could land after it. The test suite compares 14 jumps in a recording with a gap of 30 seconds, also from a slow server.
