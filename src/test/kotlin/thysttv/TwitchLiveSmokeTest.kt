@@ -163,9 +163,9 @@ class TwitchLiveRecordingTest : TwitchPlayback() {
         }
         // Further than the player has loaded, back again, and opening directly at a later point.
         val later = recording.lengthMillis / 2
-        media.seek(player.impl as MPVHandle, later)
+        media.seek(this, player.impl as MPVHandle, later)
         arrives(later)
-        media.seek(player.impl as MPVHandle, 60_000)
+        media.seek(this, player.impl as MPVHandle, 60_000)
         arrives(60_000)
         player.stopPlayback()
         open(player, play, start = later + 60_000)
@@ -183,6 +183,7 @@ class TwitchVideoTest : TwitchPlayback() {
         val media = open(player, TwitchPlay(video), start = start)
         // Some recordings have gaps, so the player's own clock can be minutes ahead.
         val reaching = launch { player.currentPositionMillis.collect { media.reached(it) } }
+        media.look(player.impl as MPVHandle, start)
         delay(1_000)
         println("[smoke] video of $duration ms opened at ${media.position.value} for $start, player at ${player.currentPositionMillis.value} of ${player.mediaProperties.value?.durationMillis}")
         assertTrue(media.position.value in start..start + 15_000)
@@ -191,7 +192,7 @@ class TwitchVideoTest : TwitchPlayback() {
         val following = launch { chat.follow { media.position.value } }
         chat.state.first { it.online }
         val target = duration / 2
-        media.seek(player.impl as MPVHandle, target)
+        media.seek(this, player.impl as MPVHandle, target)
         media.position.first { it in target + 300..target + 15_000 }
         delay(3_000)
         val now = media.position.value

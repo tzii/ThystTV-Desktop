@@ -5,8 +5,11 @@ import java.time.OffsetDateTime
 import java.time.format.DateTimeParseException
 import kotlin.math.roundToLong
 
-/** [at] is when the broadcast reached this part, which stays the same when a playlist is requested again. */
-internal class MediaSegment(val url: String, val millis: Long, val title: String, val init: String?, val at: Long?) {
+/**
+ * [at] is when the broadcast reached this part, which stays the same when a playlist is requested again. [breaks] when the
+ * video's clock may not continue from the part before.
+ */
+internal class MediaSegment(val url: String, val millis: Long, val title: String, val init: String?, val at: Long?, val breaks: Boolean = false) {
     override fun toString() = "MediaSegment($millis ms)"
 }
 
@@ -32,6 +35,7 @@ internal fun parseMediaPlaylist(text: String, base: String): MediaPlaylist {
     var at: Long? = null
     var millis: Long? = null
     var title = ""
+    var breaks = false
     for (raw in text.lineSequence()) {
         val line = raw.trim()
         when {
@@ -49,15 +53,17 @@ internal fun parseMediaPlaylist(text: String, base: String): MediaPlaylist {
             line.startsWith("#EXT-X-PROGRAM-DATE-TIME:") -> at =
                 try { OffsetDateTime.parse(line.substringAfter(':')).toInstant().toEpochMilli() } catch (_: DateTimeParseException) { null }
             line.startsWith("#EXT-X-ENDLIST") -> ended = true
+            line == "#EXT-X-DISCONTINUITY" -> breaks = true
             line.startsWith("#") -> Unit
             else -> {
                 val length = millis ?: continue
                 // Twitch refuses the original of a part it muted, but can still list it.
-                segments += MediaSegment(resolve(line.replace("-unmuted", "-muted")), length, title, init, at)
+                segments += MediaSegment(resolve(line.replace("-unmuted", "-muted")), length, title, init, at, breaks)
                 // The next part follows directly when it has no time of its own.
                 at = at?.plus(length)
                 millis = null
                 title = ""
+                breaks = false
             }
         }
     }

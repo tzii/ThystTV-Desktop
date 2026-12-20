@@ -18,6 +18,13 @@ Use the exact ZIP that will be shared. Note its SHA-256, the Windows version, GP
 
 These name the steps by the numbers above.
 
+**20 December 2026, 0.5.0 ZIP after a review of the chat window, recordings and updates**, Windows 11 (26300), 150% scale, one monitor:
+
+- In a recording of 34 hours with 70 marked breaks, it plays across a gap without the time jumping, skips ten seconds back and forward over it, and resumes there. Before this, such a recording could show a time several seconds off, and skipping back over a gap could land after it. The test suite compares 14 jumps in a recording with a gap of 30 seconds, also from a slow server.
+- The launcher starts it, and nothing is left behind after closing it. With a stand-in for Java, it also starts from folders with `&`, `!`, `%` and accents in their name, and speaks up after a move to a folder where Java doesn't start.
+- The test suite finishes an update from a version without a `player` folder that was cut off at any step.
+- The other steps were not repeated.
+
 **20 December 2026, 0.5.0 ZIP with captions and Even sound**, Windows 11 (26300), 150% scale, one monitor, in a folder with accented letters:
 
 - It starts, plays a live stream with the graphics card's decoder, and leaves no process or temporary folder behind.

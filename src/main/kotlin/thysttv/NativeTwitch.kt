@@ -14,10 +14,15 @@ import androidx.compose.ui.semantics.semantics
 import androidx.compose.ui.text.font.FontWeight
 import androidx.compose.ui.unit.dp
 import androidx.compose.ui.unit.sp
+import kotlinx.coroutines.CoroutineScope
+import kotlinx.coroutines.CoroutineStart
+import kotlinx.coroutines.Job
 import kotlinx.coroutines.coroutineScope
+import kotlinx.coroutines.delay
 import kotlinx.coroutines.flow.MutableStateFlow
 import kotlinx.coroutines.flow.StateFlow
 import kotlinx.coroutines.launch
+import kotlinx.coroutines.withTimeoutOrNull
 import kotlinx.serialization.json.*
 import org.openani.mediamp.mpv.MPVHandle
 import java.lang.management.ManagementFactory
@@ -171,6 +176,7 @@ internal class TwitchMedia(
     val play: TwitchPlay,
     private val streams: TwitchStreams = TwitchStreams(),
     private val clock: () -> Long = { System.nanoTime() / 1_000_000L },
+    private val findGaps: suspend (String) -> RecordingGaps? = { RecordingGaps.of(it) },
 ) {
     var qualities by mutableStateOf<List<TwitchQuality>>(emptyList())
         private set
@@ -182,6 +188,8 @@ internal class TwitchMedia(
     var captioned by mutableStateOf(false)
     private val timeline = LiveTimeline()
     private val recording = RecordingClock(clock)
+    private var gaps: RecordingGaps? = null
+    private var jump: Job? = null
     private val reached = MutableStateFlow(0L)
     /** Where a recording is, on Twitch's timeline rather than the player's. */
     val position: StateFlow<Long> get() = reached
@@ -216,7 +224,7 @@ internal class TwitchMedia(
 
     fun seekLive(handle: MPVHandle, targetMillis: Long) {
         timeline.seeking(targetMillis)
-        seek(handle, targetMillis)
+        send(handle, targetMillis)
     }
 
     /**
@@ -226,24 +234,85 @@ internal class TwitchMedia(
     fun duration(playerMillis: Long?): Long =
         maxOf(playerMillis ?: 0, (play.item.vodDurationMillis ?: 0) + if (play.returnLive != null) clock() - openedAt else 0)
 
-    fun opened(startMillis: Long) { recording.sent(startMillis); reached.value = startMillis }
+    fun opened(startMillis: Long) {
+        jump?.cancel()
+        recording.sent(startMillis)
+        reached.value = startMillis
+    }
 
-    fun reached(playerMillis: Long) { reached.value = recording.update(playerMillis) }
+    /** After [opened]: finds out whether the recording has gaps, and goes to the exact start if there are any before it. */
+    suspend fun look(handle: MPVHandle, startMillis: Long) {
+        if (!play.recording) return
+        val before = jump
+        if (gaps == null) gaps = quality?.let { findGaps(it.url) }
+        val ahead = ahead(startMillis) ?: return
+        if (startMillis <= 0 || jump !== before) return
+        coroutineScope {
+            jump = launch {
+                recording.sent(startMillis, ahead, startMillis)
+                land(handle, startMillis, ahead)
+            }
+        }
+    }
+
+    /** How far the player's clock is ahead at a point after the first gap, where that is known. */
+    private suspend fun ahead(position: Long): Long? {
+        if (gaps?.covers(position) == false) gaps = quality?.let { findGaps(it.url) } ?: gaps
+        return gaps?.ahead(position)?.takeIf { it != 0L }
+    }
+
+    /** During a jump, the target is shown. */
+    suspend fun reached(playerMillis: Long) {
+        if (jump?.isActive == true) return
+        val ahead = recording.ahead
+        val from = reached.value
+        val latest = jump
+        reached.value = recording.update(playerMillis)
+        if (recording.ahead == ahead) return
+        // Played across a gap. How long it was shows only roughly, but the part after it tells.
+        val exact = gaps?.aheadAfter(from, playerMillis) ?: return
+        if (jump === latest) reached.value = recording.correct(playerMillis, exact)
+    }
+
+    fun seek(scope: CoroutineScope, handle: MPVHandle, targetMillis: Long) {
+        jump?.cancel()
+        reached.value = targetMillis
+        jump = scope.launch(start = CoroutineStart.UNDISPATCHED) {
+            val exact = ahead(targetMillis)
+            val ahead = exact ?: recording.aheadAt(targetMillis)
+            val loaded = if (ahead == 0L) null else handle.getPropertyString("demuxer-cache-state")
+            if (ahead != null && ahead != 0L && inMemory(loaded, targetMillis + ahead)) {
+                recording.sent(targetMillis, ahead, targetMillis + ahead)
+                send(handle, targetMillis + ahead)
+            } else {
+                // The player would look the target up on its own clock and land somewhere else.
+                if (inMemory(loaded, targetMillis)) handle.command("drop-buffers")
+                recording.sent(targetMillis, exact)
+                send(handle, targetMillis)
+                if (exact != null) land(handle, targetMillis, exact)
+            }
+        }
+    }
+
+    /** Past a gap, the player starts at the beginning of the segment. Goes on to the target as soon as that is loaded. */
+    private suspend fun land(handle: MPVHandle, target: Long, ahead: Long) {
+        withTimeoutOrNull(LANDING) {
+            while (!inMemory(handle.getPropertyString("demuxer-cache-state"), target + ahead)) {
+                // The segment can start at the target, so that the player is there already.
+                val now = ((handle.getPropertyDoubleOrNull("time-pos") ?: 0.0) * 1000).toLong()
+                if (now - target - ahead in -100..LANDING) return@withTimeoutOrNull
+                delay(50)
+            }
+            recording.sent(target, ahead, target + ahead)
+            send(handle, target + ahead)
+        }
+    }
 
     /** Not MediaMP's own seek, which stops at the length the player knows about. */
-    fun seek(handle: MPVHandle, targetMillis: Long) {
-        var target = targetMillis
-        if (recording.ahead != 0L) {
-            val loaded = handle.getPropertyString("demuxer-cache-state")
-            val known = inMemory(loaded, targetMillis + recording.ahead)
-            if (known) target += recording.ahead
-            // The player would look the target up on its own clock and land somewhere else.
-            else if (inMemory(loaded, targetMillis)) handle.command("drop-buffers")
-            recording.sent(targetMillis, known)
-        } else recording.sent(targetMillis)
-        if (!play.live) reached.value = targetMillis
-        handle.command("seek", String.format(Locale.ROOT, "%.3f", target / 1000.0), "absolute")
-    }
+    private fun send(handle: MPVHandle, clockMillis: Long) =
+        handle.command("seek", String.format(Locale.ROOT, "%.3f", clockMillis / 1000.0), "absolute")
+
+    private companion object { const val LANDING = 4_000L }
 }
 
 /** Quality, live rewind and recording controls shown under the video. */

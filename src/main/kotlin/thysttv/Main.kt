@@ -407,7 +407,7 @@ fun main() {
             }
 
             fun seekVideo(target: Long) {
-                if (twitch != null && hardware != null) twitch.seek(hardware, target) else player?.seekTo(target)
+                if (twitch != null && hardware != null) twitch.seek(playerScope, hardware, target) else player?.seekTo(target)
             }
 
             fun skip(forward: Boolean): Boolean {
@@ -641,6 +641,7 @@ fun main() {
                         player.playUri(source, startPositionMillis = current.startMillis)
                         loadedRequestId = current.requestId
                         twitch?.notice?.let { modeNotice = it }
+                        hardware?.let { twitch?.look(it, current.startMillis) }
                     }
                 } catch (e: CancellationException) {
                     throw e
