@@ -35,7 +35,7 @@ abstract class TwitchPlayback {
         withContext(Dispatchers.Main) {
             // The player belongs to one event thread. Without a window, AWT would end that thread whenever it is idle.
             val awake = launch { while (true) delay(200) }
-            MpvMediampPlayer.prepareLibraries()
+            preparePlayer()
             val opened = List(players) { MpvMediampPlayer(Any(), coroutineContext) { it.option("ao", "null") } }
             try { withTimeout(limitMillis) { block(opened) } } finally { opened.forEach { it.close() }; awake.cancel() }
         }

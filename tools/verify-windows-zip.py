@@ -30,7 +30,6 @@ with zipfile.ZipFile(sys.argv[1]) as archive:
     assert jars, "No JVM classpath jars"
     found_app = 0
     natives = []
-    windows_runtime = []
     for path in jars:
         with zipfile.ZipFile(io.BytesIO(archive.read(path))) as jar:
             assert jar.testzip() is None, f"Corrupt JAR: {path}"
@@ -55,9 +54,15 @@ with zipfile.ZipFile(sys.argv[1]) as archive:
                 if name.lower().endswith(".dll"):
                     pe_x64(jar.read(name))
                     natives.append(name)
-                if "mediamp-mpv-runtime-windows-x64-" in path and name.endswith((".zip", ".tar.gz", ".tgz")):
-                    windows_runtime.append(name)
     assert found_app == 1, "Missing or duplicate app entry point"
+    assert not any("mpv" in n.lower() for n in natives), "The player is in a JAR as well as in its folder"
+    player = {n.rsplit("/", 1)[-1]: archive.read(n) for n in entries if n.startswith(prefix + "player/") and not n.endswith("/")}
+    for name, data in player.items():
+        if name.endswith(".dll"):
+            pe_x64(data)
+    assert {"mediampv.dll", "libmpv-2.dll", "avformat-62.dll", "FFMPEG-LICENSE.txt", "DAV1D-LICENSE.txt"} <= player.keys(), sorted(player)
+    # Only the files from player-libs/build.sh have these.
+    assert b"acompressor" in player["avfilter-11.dll"] and b"Closed Caption" in player["avcodec-62.dll"], "Not the project's own FFmpeg files"
     helper = prefix + "player-host/ThystTV.PlayerHost.exe"
     if "--require-player-host" in sys.argv[2:]:
         assert helper in entries, "Windows package lacks the embedded player host"
@@ -69,8 +74,6 @@ with zipfile.ZipFile(sys.argv[1]) as archive:
             pe_x64(archive.read(name))
         print("OK: Windows x64 WebView2 helper and loader")
     assert any("skiko-windows-x64.dll" in n.lower() for n in natives), natives
-    assert any("mpv" in n.lower() for n in natives) or windows_runtime, natives
     print(f"OK: Windows x64 Java, {len(jars)} jars, fixture and launcher")
-    print("Native DLLs:", ", ".join(natives))
-    if windows_runtime:
-        print("Additional nested MediaMP resources:", ", ".join(windows_runtime))
+    print(f"OK: player with {sum(n.endswith('.dll') for n in player)} DLLs, captions and even sound")
+    print("Native DLLs in JARs:", ", ".join(natives))

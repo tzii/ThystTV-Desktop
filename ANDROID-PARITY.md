@@ -36,6 +36,8 @@ Compared with ThystTV for Android 1.8.0. "Seen" means it was used in the running
 | Recording once a channel goes live | Waits as long as the app is open, for one stream. No time limit to set | Waiting seen; starting tested with sample answers and on streams already live |
 | Watch stats with channels, categories and streaks | | Seen, tested |
 | Mini player, channel switcher, sleep timer, fullscreen | The sleep timer pauses; it doesn't lock the PC | Seen |
+| Evening out loud and quiet sound | **Even sound** next to the volume, about as strong as Android's | Seen, measured |
+| Captions, when a channel sends them | **CC** appears next to the volume. Few channels send any | Seen, tested |
 | The screen stays on while a video plays | Also keeps the PC awake while it downloads or records | Seen |
 | Forgetting searches, history and saved positions | On the History page and under **Recent** next to the search | Seen, tested |
 | Notices when followed channels go live | Only while the app is open | Tested; see [WINDOWS-QA.md](WINDOWS-QA.md) |
@@ -52,8 +54,6 @@ Compared with ThystTV for Android 1.8.0. "Seen" means it was used in the running
 | --- | --- |
 | Voting, predicting and Channel Points in the app itself | Twitch has no public interface for viewers to do this. Android signs in as one of Twitch's own apps and uses a private one. The desktop app doesn't: [Twitch wants every app to use its own registration](https://dev.twitch.tv/docs/authentication/register-app/). It opens Twitch's own chat instead |
 | Resume position synced with Twitch | The same private interface. A recording opened on Twitch's own page uses the sign-in of the chat window, so Twitch can remember the position there. Between ThystTV apps a [shared folder](SHARED-VOD-QA.md) does it |
-| Evening out loud and quiet sound | The FFmpeg that comes with the player was built without those filters. A fuller build has them and is about 60 MB larger |
-| Twitch's captions in a video | Tried. The same FFmpeg has no decoder for them. Few channels send any |
 | Covering the picture, or using the proxy, only while an ad plays | The player loads the video itself and doesn't report which part is an ad. The app would have to pass the playlist through itself. Not planned without a decision on what Twitch allows |
 | Chat translation | Android uses Google’s ML Kit, which doesn’t run on Windows. Firefox's offline translation models could replace it |
 | Jumping past 26½ hours in a recording | The video's clock starts over there, and the player can't look up a time after it. Recordings that long are rare |

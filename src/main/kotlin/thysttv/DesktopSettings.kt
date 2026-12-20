@@ -52,6 +52,10 @@ data class DesktopSettings(
     val recentMessages: Boolean = true,
     /** Keep what moderators take away, crossed out, and say who was timed out or banned. */
     val removedMessages: Boolean = false,
+    /** Make quiet sounds louder and loud ones quieter. */
+    val evenSound: Boolean = false,
+    /** Show captions when a stream or video has any. */
+    val captions: Boolean = false,
     val voteCards: Boolean = true,
     /** Move to the raided channel together with the other viewers. */
     val followRaids: Boolean = true,
@@ -114,6 +118,8 @@ class DesktopSettingsStore(private val path: Path = defaultPath()) {
                 sevenTvStyles = fields["sevenTvStyles"]?.toBooleanStrictOrNull() ?: defaults.sevenTvStyles,
                 recentMessages = fields["recentMessages"]?.toBooleanStrictOrNull() ?: defaults.recentMessages,
                 removedMessages = fields["removedMessages"]?.toBooleanStrictOrNull() ?: defaults.removedMessages,
+                evenSound = fields["evenSound"]?.toBooleanStrictOrNull() ?: defaults.evenSound,
+                captions = fields["captions"]?.toBooleanStrictOrNull() ?: defaults.captions,
                 voteCards = fields["voteCards"]?.toBooleanStrictOrNull() ?: defaults.voteCards,
                 followRaids = fields["followRaids"]?.toBooleanStrictOrNull() ?: defaults.followRaids,
                 liveNotices = fields["liveNotices"]?.toBooleanStrictOrNull() ?: defaults.liveNotices,
@@ -145,6 +151,8 @@ class DesktopSettingsStore(private val path: Path = defaultPath()) {
             "sevenTvStyles=" + prefs.sevenTvStyles,
             "recentMessages=" + prefs.recentMessages,
             "removedMessages=" + prefs.removedMessages,
+            "evenSound=" + prefs.evenSound,
+            "captions=" + prefs.captions,
             "voteCards=" + prefs.voteCards,
             "followRaids=" + prefs.followRaids,
             "liveNotices=" + prefs.liveNotices,
@@ -219,6 +227,8 @@ fun DesktopSettingsDialog(
                         stateDescription = if (draft.muted) "Muted" else draft.volume.toString() + "%"
                     },
                 )
+                SettingSwitch("Even sound: quiet parts louder, loud parts quieter", draft.evenSound) { draft = draft.copy(evenSound = it) }
+                SettingSwitch("Captions, when a stream or video has them", draft.captions) { draft = draft.copy(captions = it) }
                 Text(text = "Theme")
                 SettingChoices(ThemeChoice.entries, draft.theme) { draft = draft.copy(theme = it) }
                 SettingSwitch("Notify when followed channels go live", draft.liveNotices) { draft = draft.copy(liveNotices = it) }

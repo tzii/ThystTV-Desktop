@@ -138,9 +138,31 @@ internal fun configureNetworkPlayback(handle: MPVHandle, play: TwitchPlay?) {
     handle.setPropertyString("demuxer-seekable-cache", if (play == null) "auto" else "yes")
     handle.setPropertyString("demuxer-max-bytes", if (play == null) "150MiB" else "64MiB")
     handle.setPropertyString("demuxer-max-back-bytes", if (play?.live == true) rewindBytes.toString() else "50MiB")
+    // showCaptions() picks them once there are some. The subtitles of a local file stay mpv's choice.
+    handle.setPropertyString("sid", if (play == null) "auto" else "no")
     handle.setPropertyString("network-timeout", if (play == null) "60" else "15")
     // The recording of a running broadcast looks live to the demuxer, which would start at its end.
     handle.setPropertyString("demuxer-lavf-o", if (play != null && !play.live) "live_start_index=0" else "")
+}
+
+/** Evens out the sound about as much as Android's player does, with slower times so that voices and music stay clean. */
+internal const val EVEN_SOUND = "lavfi=[acompressor=threshold=-50dB:ratio=1.6:attack=5:release=100:knee=8:makeup=10dB]"
+
+/** The track in mpv's `track-list` with captions from the picture data. Subtitles of a local file are something else. */
+internal fun captionTrack(tracks: String?): String? {
+    val list = try { tracks?.let(Json::parseToJsonElement) as? JsonArray } catch (_: IllegalArgumentException) { null }
+    return list.orEmpty().firstNotNullOfOrNull { row ->
+        (row as? JsonObject)?.takeIf { (it["codec"] as? JsonPrimitive)?.content == "eia_608" }?.let { (it["id"] as? JsonPrimitive)?.longOrNull?.toString() }
+    }
+}
+
+/** Shows or hides captions and tells whether there are any so far. They can start at any time. */
+internal fun showCaptions(handle: MPVHandle, wanted: Boolean): Boolean {
+    val track = captionTrack(handle.getPropertyString("track-list")) ?: return false
+    val shown = handle.getPropertyString("sid")
+    if (wanted && shown == "no") handle.setPropertyString("sid", track)
+    else if (!wanted && shown == track) handle.setPropertyString("sid", "no")
+    return true
 }
 
 /** One opened Twitch item: its playlists, chosen quality and live position. */
@@ -156,6 +178,8 @@ internal class TwitchMedia(
         private set
     var window by mutableStateOf(LiveWindow())
     var chapters by mutableStateOf<List<TwitchChapter>>(emptyList())
+    /** Whether captions came with the picture so far. */
+    var captioned by mutableStateOf(false)
     private val timeline = LiveTimeline()
     private val recording = RecordingClock(clock)
     private val reached = MutableStateFlow(0L)
@@ -237,6 +261,10 @@ internal fun RowScope.TwitchControls(
     /** Blank while the Spoiler Shield is up, because chapters tell what happens when. */
     chapters: List<TwitchChapter> = emptyList(),
     onChapter: (Long) -> Unit = {},
+    evenSound: Boolean = false,
+    onEvenSound: () -> Unit = {},
+    captions: Boolean = false,
+    onCaptions: () -> Unit = {},
     channel: @Composable () -> Unit = {},
 ) {
     var choosing by remember { mutableStateOf(false) }
@@ -251,6 +279,8 @@ internal fun RowScope.TwitchControls(
             )
         }
     }
+    Choice("Even sound", evenSound, if (evenSound) "Stop evening out the sound" else "Make quiet parts louder and loud parts quieter", onEvenSound)
+    if (media.captioned) Choice("CC", captions, if (captions) "Hide captions" else "Show captions", onCaptions)
     if (media.play.live) {
         val window = media.window
         val seconds = window.behindMillis / 1000

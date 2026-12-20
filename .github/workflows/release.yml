@@ -48,6 +48,10 @@ jobs:
         with:
           name: player-libs
           path: build/player-libs
+      - name: Play with the player files
+        env:
+          THYSTTV_NATIVE_SMOKE: "1"
+        run: ./gradlew test --tests '*SoundAndCaptionsTest' --tests '*FixturePlaybackTest' --console=plain
       - name: Build the ZIP
         run: bash tools/package-windows.sh
       - name: Prepare a draft release

@@ -70,8 +70,22 @@ tasks.processResources {
     filesMatching("thysttv-version.txt") { expand("version" to version) }
 }
 
+// mpv and FFmpeg from MediaMP, with the two FFmpeg files of player-libs/build.sh in place of its own.
+val ownPlayerFiles = layout.buildDirectory.dir("player-libs")
+fun isPlayerRuntime(file: File) = file.name.startsWith("mediamp-mpv-runtime-")
+val windowsPlayer = tasks.register<Sync>("windowsPlayer") {
+    into(layout.buildDirectory.dir("player"))
+    duplicatesStrategy = DuplicatesStrategy.EXCLUDE // The first one stays.
+    from(ownPlayerFiles)
+    from(windows.elements.map { files -> files.map { it.asFile }.filter(::isPlayerRuntime).map(::zipTree) }) { include("*.dll") }
+}
+
 tasks.register<Zip>("windowsPortable") {
     dependsOn(tasks.jar)
+    doFirst {
+        val missing = listOf("avcodec-62.dll", "avfilter-11.dll").filterNot { ownPlayerFiles.get().file(it).asFile.isFile }
+        require(missing.isEmpty()) { "build/player-libs needs $missing. Build them with player-libs/build.sh, or download \"player-libs\" from a CI run." }
+    }
     archiveFileName.set("ThystTV-Desktop-$version-Windows-x64-preview.zip")
     into("ThystTV Desktop") {
         from(tasks.jar) { into("app") }
@@ -80,7 +94,8 @@ tasks.register<Zip>("windowsPortable") {
             (artifact.id.componentIdentifier as? org.gradle.api.artifacts.component.ModuleComponentIdentifier)
                 ?.group?.startsWith("androidx.") == true
         // AndroidX runtime and JetBrains metadata-forwarder jars can share a filename.
-        from(artifacts.map { it.filterNot(::isAndroidx).map { artifact -> artifact.file } }) { into("app") }
+        from(artifacts.map { it.filterNot(::isAndroidx).map { artifact -> artifact.file }.filterNot(::isPlayerRuntime) }) { into("app") }
+        from(windowsPlayer) { into("player") }
         from(artifacts.map { it.filter(::isAndroidx).map { artifact -> artifact.file } }) {
             into("app")
             rename { name -> "androidx-$name" }
@@ -101,7 +116,19 @@ tasks.register<Zip>("windowsPortable") {
     }
 }
 
+val onWindows = System.getProperty("os.name").startsWith("Windows")
+tasks.withType<JavaExec>().configureEach {
+    if (onWindows) {
+        dependsOn(windowsPlayer)
+        systemProperty("thysttv.player", layout.buildDirectory.dir("player").get().asFile.absolutePath)
+    }
+}
+
 tasks.test {
+    if (onWindows) {
+        dependsOn(windowsPlayer)
+        systemProperty("thysttv.player", layout.buildDirectory.dir("player").get().asFile.absolutePath)
+    }
     // Classes are independent; each fork gets its own JVM and Skiko cache.
     maxParallelForks = (Runtime.getRuntime().availableProcessors() / 4).coerceIn(1, 4)
     maxHeapSize = "768m"

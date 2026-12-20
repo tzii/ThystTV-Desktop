@@ -22,7 +22,7 @@ goto start
 
 :undo
 echo failed> "update\failed"
-for %%D in (app runtime player-host) do if exist "update\old\%%D" (
+for %%D in (app runtime player player-host) do if exist "update\old\%%D" (
   if exist "%%D" rd /s /q "%%D"
   call :one "update\old\%%D" "%%D"
 )
@@ -33,9 +33,9 @@ del "update\installing" 2>nul
 .\Start-ThystTV.cmd installed
 exit /b
 
-rem The folder with Java goes first: it is in use until the app has closed completely.
+rem The folder with Java goes first: it is in use until the app has closed completely. The first versions have no "player".
 :all
-for %%D in (runtime player-host app) do if not exist "%~2%%D" call :one "%~1%%D" "%~2%%D" || exit /b 1
+for %%D in (runtime player player-host app) do if not exist "%~2%%D" call :one "%~1%%D" "%~2%%D" || exit /b 1
 exit /b 0
 
 rem Windows refuses to move a folder while a file in it is in use, so this waits up to half a minute.

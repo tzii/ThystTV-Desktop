@@ -23,7 +23,7 @@ class FixturePlaybackTest {
         Fixture.open().use { fixture ->
             runBlocking {
                 withContext(Dispatchers.Main) {
-                    MpvMediampPlayer.prepareLibraries()
+                    preparePlayer()
                     val player = MpvMediampPlayer(Any(), coroutineContext) { handle ->
                         handle.option("ao", "null")
                     }

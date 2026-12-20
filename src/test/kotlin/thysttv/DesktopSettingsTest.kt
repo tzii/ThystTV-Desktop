@@ -56,7 +56,7 @@ class DesktopSettingsTest {
     @Test
     fun allModesAndSizesRoundTripWithReplacementAndNoLeftoverFiles() = withStore { store, file ->
         for (mode in ChatMode.entries) for (size in ChatFontSize.entries) {
-            val custom = DesktopSettings(47, 47, mode, size, timestamps = true, spoilerShield = true)
+            val custom = DesktopSettings(47, 47, mode, size, timestamps = true, spoilerShield = true, evenSound = true, captions = true)
             assertTrue(store.save(custom))
             assertEquals(custom, DesktopSettingsStore(file).load())
         }

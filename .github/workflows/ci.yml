@@ -69,6 +69,11 @@ jobs:
         with:
           name: player-libs
           path: build/player-libs
+      - name: Play with the player files
+        shell: bash
+        env:
+          THYSTTV_NATIVE_SMOKE: "1"
+        run: ./gradlew test --tests '*SoundAndCaptionsTest' --tests '*FixturePlaybackTest' --console=plain
       # Also starts the packaged app once.
       - name: Build the ZIP
         shell: bash

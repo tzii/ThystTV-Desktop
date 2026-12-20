@@ -123,7 +123,7 @@ class LocalVideoTest {
             val store = LocalResumeStore(dir.resolve("resume.txt"))
             runBlocking {
                 withContext(Dispatchers.Main) {
-                    MpvMediampPlayer.prepareLibraries()
+                    preparePlayer()
                     val player = MpvMediampPlayer(Any(), coroutineContext) { it.option("ao", "null") }
                     try {
                         withTimeout(15_000) {

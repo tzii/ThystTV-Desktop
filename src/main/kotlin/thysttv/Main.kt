@@ -133,7 +133,7 @@ fun main() {
             LaunchedEffect(wantLocalPlayer) {
                 if (!wantLocalPlayer) return@LaunchedEffect
                 val prepared = runCatching {
-                    MpvMediampPlayer.prepareLibraries()
+                    preparePlayer()
                     if (System.getProperty("thysttv.mpv.logs") == "true") {
                         MPVHandle.setLogHandler { m ->
                             if (m.level <= 40) println("[mpv/${m.prefix}] ${m.line.trim()}")
@@ -485,6 +485,10 @@ fun main() {
                 hardware.setPropertyBoolean("mute", settings.muted)
             }
 
+            LaunchedEffect(hardware, settings.evenSound) {
+                if (hardware?.setPropertyString("af", if (settings.evenSound) EVEN_SOUND else "") == false) System.err.println("[thysttv] Could not change the sound filter")
+            }
+
             LaunchedEffect(twitchAccount.nativePlay) {
                 val play = twitchAccount.nativePlay ?: return@LaunchedEffect
                 twitchAccount.nativePlay = null
@@ -521,6 +525,14 @@ fun main() {
                 sharedOffer = sharedProgress.offer(maxOf(positions?.value ?: 0, current.startMillis), length)
             }
 
+            LaunchedEffect(hardware, twitch, loadedRequestId, settings.captions) {
+                if (hardware == null || loadedRequestId != current?.requestId) return@LaunchedEffect
+                while (true) {
+                    val found = showCaptions(hardware, settings.captions)
+                    twitch?.captioned = found
+                    delay(500)
+                }
+            }
             // Follow the live position, and keep a video's resume point current in case the PC loses power.
             LaunchedEffect(twitch, loadedRequestId) {
                 if (twitch == null || player == null || hardware == null || loadedRequestId != current?.requestId) return@LaunchedEffect
@@ -1006,6 +1018,8 @@ fun main() {
                                         },
                                         chapters = if (shielded) emptyList() else media.chapters,
                                         onChapter = { seekVideo(it) },
+                                        evenSound = settings.evenSound, onEvenSound = { saveSettings(settings.copy(evenSound = !settings.evenSound)) },
+                                        captions = settings.captions, onCaptions = { saveSettings(settings.copy(captions = !settings.captions)) },
                                         channel = {
                                             ChannelControls(twitchAccount, media.play, settings, onPage = {
                                                 goBack()

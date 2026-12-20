@@ -44,7 +44,7 @@ class UpdatesTest {
 
     private fun package_(version: String, vararg without: String) = java.io.ByteArrayOutputStream().also { bytes ->
         ZipOutputStream(bytes).use { out ->
-            val files = mapOf("runtime/bin/javaw.exe" to "java $version", "app/app.jar" to "jar $version", "player-host/host.exe" to "host $version",
+            val files = mapOf("runtime/bin/javaw.exe" to "java $version", "app/app.jar" to "jar $version", "player-host/host.exe" to "host $version", "player/mpv.dll" to "player $version",
                 "README.md" to "readme $version", "Start-ThystTV.cmd" to "@echo started $version> started.txt\r\n",
                 "app/install-update.cmd" to Path.of("packaging/install-update.cmd").readText())
             for ((name, text) in files) if (name !in without) {
@@ -62,7 +62,7 @@ class UpdatesTest {
     private fun sha(bytes: ByteArray) = MessageDigest.getInstance("SHA-256").digest(bytes).joinToString("") { "%02x".format(it) }
 
     private fun installed(version: String) {
-        for (name in listOf("runtime/bin/javaw.exe", "app/app.jar", "player-host/host.exe", "README.md"))
+        for (name in listOf("runtime/bin/javaw.exe", "app/app.jar", "player-host/host.exe", "player/mpv.dll", "README.md"))
             app.resolve(name).createParentDirectories().writeText("old $version")
         app.resolve("Start-ThystTV.cmd").writeText("@echo started $version> started.txt\r\n")
         app.resolve("my notes.txt").writeText("mine")
@@ -143,6 +143,7 @@ class UpdatesTest {
     @Test fun replacesTheFilesOnceTheAppHasClosed() {
         if (!System.getProperty("os.name").startsWith("Windows")) return
         installed("0.5.0")
+        app.resolve("player").toFile().deleteRecursively() // The first versions had none.
         val folder = prepare("0.6.0")
         // Windows keeps a folder in place while one of its files is in use, as Java's are until the app has closed.
         val inUse = java.io.RandomAccessFile(app.resolve("runtime/bin/javaw.exe").toFile(), "r")
@@ -151,8 +152,8 @@ class UpdatesTest {
         assertEquals("old 0.5.0", app.resolve("runtime/bin/javaw.exe").readText())
         inUse.close()
         assertEquals("started 0.6.0", waitForStart())
-        assertEquals(listOf("java 0.6.0", "jar 0.6.0", "host 0.6.0", "readme 0.6.0", "mine"),
-            listOf("runtime/bin/javaw.exe", "app/app.jar", "player-host/host.exe", "README.md", "my notes.txt").map { app.resolve(it).readText() })
+        assertEquals(listOf("java 0.6.0", "jar 0.6.0", "host 0.6.0", "player 0.6.0", "readme 0.6.0", "mine"),
+            listOf("runtime/bin/javaw.exe", "app/app.jar", "player-host/host.exe", "player/mpv.dll", "README.md", "my notes.txt").map { app.resolve(it).readText() })
         assertFalse(folder.failed())
         app.resolve("update/old/runtime/bin/javaw.exe").toFile().setReadOnly()
         clear(folder)
@@ -165,8 +166,8 @@ class UpdatesTest {
         Files.delete(app.resolve("update/new/runtime/bin/javaw.exe"))
         folder.install()
         assertEquals("started 0.5.0", waitForStart())
-        assertEquals(listOf("old 0.5.0", "old 0.5.0", "old 0.5.0", "old 0.5.0"),
-            listOf("runtime/bin/javaw.exe", "app/app.jar", "player-host/host.exe", "README.md").map { app.resolve(it).readText() })
+        assertEquals(listOf("old 0.5.0", "old 0.5.0", "old 0.5.0", "old 0.5.0", "old 0.5.0"),
+            listOf("runtime/bin/javaw.exe", "app/app.jar", "player-host/host.exe", "player/mpv.dll", "README.md").map { app.resolve(it).readText() })
         assertTrue(folder.failed())
         assertFalse(folder.failed(), "Says so once")
     }
@@ -174,20 +175,20 @@ class UpdatesTest {
     @Test fun finishesAnUpdateThatWasCutOff() {
         if (!System.getProperty("os.name").startsWith("Windows")) return
         // As left behind after the first and after the second folder had been moved, and with only one new one in place.
-        for ((saved, placed) in listOf(1 to 0, 2 to 0, 3 to 1)) {
+        for ((saved, placed) in listOf(1 to 0, 2 to 0, 4 to 1, 4 to 3)) {
             installed("0.5.0")
             Files.copy(Path.of("packaging/Start-ThystTV.cmd"), app.resolve("Start-ThystTV.cmd"), java.nio.file.StandardCopyOption.REPLACE_EXISTING)
             app.resolve("started.txt").deleteIfExists()
             val folder = prepare("0.6.0")
-            val parts = listOf("runtime", "player-host", "app")
+            val parts = listOf("runtime", "player", "player-host", "app")
             app.resolve("update/old").createDirectories()
             for (part in parts.take(saved)) Files.move(app.resolve(part), app.resolve("update/old/$part"))
             for (part in parts.take(placed)) Files.move(app.resolve("update/new/$part"), app.resolve(part))
             app.resolve("update/installing").writeText("installing")
             runScript(app, "Start-ThystTV.cmd")
             assertEquals("started 0.6.0", waitForStart())
-            assertEquals(listOf("java 0.6.0", "jar 0.6.0", "host 0.6.0", "old 0.5.0", "old 0.5.0"),
-                listOf("runtime/bin/javaw.exe", "app/app.jar", "player-host/host.exe", "update/old/runtime/bin/javaw.exe", "update/old/app/app.jar").map { app.resolve(it).readText() })
+            assertEquals(listOf("java 0.6.0", "jar 0.6.0", "host 0.6.0", "player 0.6.0", "old 0.5.0", "old 0.5.0"),
+                listOf("runtime/bin/javaw.exe", "app/app.jar", "player-host/host.exe", "player/mpv.dll", "update/old/runtime/bin/javaw.exe", "update/old/app/app.jar").map { app.resolve(it).readText() })
             assertFalse(folder.interrupted() || folder.failed())
             clear(folder)
         }
@@ -199,7 +200,7 @@ class UpdatesTest {
         val folder = prepare("0.6.0")
         // The old version was being put back: part of the new one is already deleted, and nothing has been moved yet.
         app.resolve("update/old").createDirectories()
-        for (part in listOf("runtime", "player-host", "app")) {
+        for (part in listOf("runtime", "player", "player-host", "app")) {
             Files.move(app.resolve(part), app.resolve("update/old/$part"))
             Files.move(app.resolve("update/new/$part"), app.resolve(part))
         }
@@ -210,7 +211,7 @@ class UpdatesTest {
         app.resolve("update/failed").writeText("failed")
         runScript(app, "Start-ThystTV.cmd")
         assertEquals("started 0.5.0", waitForStart())
-        assertEquals(listOf("old 0.5.0", "old 0.5.0", "old 0.5.0"), listOf("runtime/bin/javaw.exe", "app/app.jar", "player-host/host.exe").map { app.resolve(it).readText() })
+        assertEquals(listOf("old 0.5.0", "old 0.5.0", "old 0.5.0", "old 0.5.0"), listOf("runtime/bin/javaw.exe", "app/app.jar", "player-host/host.exe", "player/mpv.dll").map { app.resolve(it).readText() })
         assertTrue(folder.failed())
         assertFalse(folder.interrupted())
     }

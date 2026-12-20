@@ -157,7 +157,7 @@ class AuthorizedHlsDvrTest {
                 val replay = assertNotNull(dvr.rewind(14_000))
                 runBlocking {
                     withContext(Dispatchers.Main) {
-                        MpvMediampPlayer.prepareLibraries()
+                        preparePlayer()
                         val player = MpvMediampPlayer(Any(), coroutineContext) { it.option("ao", "null") }
                         try {
                             withTimeout(12_000) {

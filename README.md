@@ -15,6 +15,7 @@ ThystTV for Windows x64. Watch Twitch streams, recordings and clips in a native 
 - **Finding something:** sort and filter streams by language and tag, and keep filters you use often. Search channels, live streams, videos or games. Channel pages have videos, clips, the channel's panels and its team; categories have live streams, videos and clips. **New videos** lists the latest from everyone you follow.
 - **Recordings and clips:** resume where you stopped, chapters, speed, and the recorded chat in time with the video.
 - **Floating chat:** drag and resize it on the video; Clear, Shade or Solid background. Badges, animated emotes, 7TV, BTTV and FFZ, and 7TV name colors. Click a message to see who wrote it. Signed in, you can write, reply and pick emotes from a list. Polls and predictions show above it. To vote or use Channel Points, open **Twitch chat** next to the player.
+- **Sound and captions:** **Even sound** makes quiet parts louder and loud parts quieter. **CC** appears when a channel sends captions.
 - **Spoiler Shield:** hides titles, previews, chapters and video length, everywhere or per channel and category, with a time limit if you like.
 - **Downloads:** save a recording, part of one, or a clip, or record a live stream, also by waiting until a channel goes live. Chat is saved next to it and plays back in the app.
 - **The rest:** audio-only and chat-only modes, mini player, channel switcher, sleep timer, saved items, history, watch stats, and notices when followed channels go live (off by default, only while the app is open).
@@ -65,7 +66,7 @@ Browsing and playback use the same undocumented Twitch interface as Twitch's web
 
 ## Build
 
-Use JDK 21.
+Use JDK 21. The player's mpv and FFmpeg come from MediaMP, except for two FFmpeg files that this project builds itself, for captions and **Even sound**. Put them in `build/player-libs` first: build them with [`player-libs/build.sh`](player-libs/build.sh), or take `player-libs` from a CI run. Without them the app still runs from source, but leave these two off.
 
 ```text
 gradlew.bat run                         start from source
