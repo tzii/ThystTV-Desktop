@@ -213,9 +213,16 @@ fun main() {
                 }
             }
 
+            // In a recording with gaps the player's clock is ahead of the recording.
+            val positions = if (twitch?.play?.recording == true) twitch.position else player?.currentPositionMillis
+            LaunchedEffect(twitch, loadedRequestId, playerState?.mediaStatus == MediaStatus.Ready) {
+                if (twitch?.play?.recording == true && player != null && loadedRequestId == current?.requestId &&
+                    playerState?.mediaStatus == MediaStatus.Ready) player.currentPositionMillis.collect { twitch.reached(it) }
+            }
+
             fun saveCheckpoint() {
                 if (player == null || current == null || current.dvr != null || loadedRequestId != current.requestId) return
-                val position = player.currentPositionMillis.value
+                val position = positions?.value ?: return
                 val local = current.local
                 if (twitch != null) {
                     if (!twitch.play.keepsPosition) return
@@ -335,7 +342,7 @@ fun main() {
             fun reloadTwitch(fresh: Boolean) {
                 val playing = open ?: return
                 val media = playing.twitch ?: return
-                val position = player?.currentPositionMillis?.value?.takeIf { loadedRequestId == playing.requestId && it > 0 } ?: playing.startMillis
+                val position = positions?.value?.takeIf { loadedRequestId == playing.requestId && it > 0 } ?: playing.startMillis
                 if (fresh) media.expire()
                 open = playing.copy(startMillis = if (media.play.live) 0 else position, requestId = nextRequestId++)
             }
@@ -414,7 +421,7 @@ fun main() {
                     playbackMode == "Chat only" || player.state.value.mediaStatus != MediaStatus.Ready) return false
                 val known = player.mediaProperties.value?.durationMillis
                 val duration = twitch?.duration(known) ?: if (current.local != null) known ?: 0L else current.item.durationMillis
-                seekVideo(skipTarget(player.currentPositionMillis.value, duration, forward) ?: return false)
+                seekVideo(skipTarget(positions?.value ?: 0, duration, forward) ?: return false)
                 return true
             }
 
@@ -511,7 +518,7 @@ fun main() {
                 if (sharedProgress == null || twitch == null || player == null || twitch.play.startMillis != null ||
                     loadedRequestId != current?.requestId || playerState?.mediaStatus != MediaStatus.Ready) return@LaunchedEffect
                 val length = twitch.duration(player.mediaProperties.value?.durationMillis)
-                sharedOffer = sharedProgress.offer(maxOf(player.currentPositionMillis.value, current.startMillis), length)
+                sharedOffer = sharedProgress.offer(maxOf(positions?.value ?: 0, current.startMillis), length)
             }
 
             // Follow the live position, and keep a video's resume point current in case the PC loses power.
@@ -618,6 +625,7 @@ fun main() {
                         val source = twitch?.source(settings.quality) ?: current.local?.uri ?: current.replay?.uri ?: current.dvr?.liveUri ?: withContext(Dispatchers.IO) {
                             fixture.uriFor(current.item.playlistName)
                         }
+                        twitch?.opened(current.startMillis)
                         player.playUri(source, startPositionMillis = current.startMillis)
                         loadedRequestId = current.requestId
                         twitch?.notice?.let { modeNotice = it }
@@ -921,7 +929,7 @@ fun main() {
                                 } else emptyList()) + listOfNotNull(diagnostics.ifEmpty { null })).joinToString(" · ")
                             // Read fast-moving progress in the player subtree, not while browsing.
                             val position = if (vod && !shielded && active && playbackMode != "Chat only") {
-                                player?.currentPositionMillis?.collectAsState()?.value ?: 0L
+                                positions?.collectAsState()?.value ?: 0L
                             } else 0L
                             var savedChatLayout by remember(current.item.channel) {
                                 mutableStateOf(chatLayoutStore.load(current.item.channel))
@@ -930,7 +938,7 @@ fun main() {
                             val playerChat: (@Composable (Modifier) -> Unit)? = when {
                                 twitch != null -> { modifier ->
                                     NativeTwitchChat(twitch.play, twitchAccount.session,
-                                        player?.currentPositionMillis?.takeIf { active }, settings.copy(spoilerShield = shielded), modifier,
+                                        positions?.takeIf { active }, settings.copy(spoilerShield = shielded), modifier,
                                         channelNow, onTwitchChat = { twitchChat.show(twitch.play.item.login) }) { twitchAccount.play(it.target()) }
                                 }
                                 replay != null -> { modifier ->
@@ -994,7 +1002,7 @@ fun main() {
                                             val offer = sharedOffer
                                             sharedOffer = null
                                             // Playback may have passed it since it was offered.
-                                            if (offer?.usable(player?.currentPositionMillis?.value ?: 0, duration) == true) seekVideo(offer.position)
+                                            if (offer?.usable(positions?.value ?: 0, duration) == true) seekVideo(offer.position)
                                         },
                                         chapters = if (shielded) emptyList() else media.chapters,
                                         onChapter = { seekVideo(it) },

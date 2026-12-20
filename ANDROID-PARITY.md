@@ -56,6 +56,7 @@ Compared with ThystTV for Android 1.8.0. "Seen" means it was used in the running
 | Twitch's captions in a video | Tried. The same FFmpeg has no decoder for them. Few channels send any |
 | Covering the picture, or using the proxy, only while an ad plays | The player loads the video itself and doesn't report which part is an ad. The app would have to pass the playlist through itself. Not planned without a decision on what Twitch allows |
 | Chat translation | Android uses Google’s ML Kit, which doesn’t run on Windows. Firefox's offline translation models could replace it |
+| Jumping past 26½ hours in a recording | The video's clock starts over there, and the player can't look up a time after it. Recordings that long are rare |
 | Cast | Google's Cast kit is for phones and Chrome. The app would need its own version of the protocol |
 | Gestures, TV and tablet layouts | Specific to Android devices |
 

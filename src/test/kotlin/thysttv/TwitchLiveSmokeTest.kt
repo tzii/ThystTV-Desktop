@@ -45,6 +45,7 @@ abstract class TwitchPlayback {
         val handle = player.impl as MPVHandle
         val media = TwitchMedia(play)
         val began = System.nanoTime()
+        media.opened(start)
         configureMediaSource(handle, bundled = true)
         configureNetworkPlayback(handle, play)
         player.playUri(media.source(quality), startPositionMillis = start)
@@ -180,21 +181,26 @@ class TwitchVideoTest : TwitchPlayback() {
         val duration = assertNotNull(video.vodDurationMillis)
         val start = duration / 3
         val media = open(player, TwitchPlay(video), start = start)
-        assertTrue(abs(player.currentPositionMillis.value - start) < 15_000)
+        // Some recordings have gaps, so the player's own clock can be minutes ahead.
+        val reaching = launch { player.currentPositionMillis.collect { media.reached(it) } }
+        delay(1_000)
+        println("[smoke] video of $duration ms opened at ${media.position.value} for $start, player at ${player.currentPositionMillis.value} of ${player.mediaProperties.value?.durationMillis}")
+        assertTrue(media.position.value in start..start + 15_000)
         assertTrue(abs((player.mediaProperties.value?.durationMillis ?: 0) - duration) < 60_000)
         val chat = VodChat { offset, cursor -> gql.comments(video.id, offset, cursor) }
-        val following = launch { chat.follow { player.currentPositionMillis.value } }
+        val following = launch { chat.follow { media.position.value } }
         chat.state.first { it.online }
         val target = duration / 2
         media.seek(player.impl as MPVHandle, target)
-        player.currentPositionMillis.first { it in target..target + 15_000 }
+        media.position.first { it in target + 300..target + 15_000 }
         delay(3_000)
-        val now = player.currentPositionMillis.value
+        val now = media.position.value
         val lines = chat.state.value.lines
         println("[smoke] video chat after seeking: ${lines.size} messages, status ${chat.state.value.status}")
         assertTrue(lines.all { (it.replayPositionMs ?: 0) <= now + 500 }, "No message from later in the video")
         assertEquals(lines.size, lines.map { it.id }.distinct().size)
         following.cancel()
+        reaching.cancel()
     }
 
     /** Skip subscriber-only and still running recordings. */

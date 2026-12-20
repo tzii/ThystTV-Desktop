@@ -15,6 +15,7 @@ import androidx.compose.ui.text.font.FontWeight
 import androidx.compose.ui.unit.dp
 import androidx.compose.ui.unit.sp
 import kotlinx.coroutines.coroutineScope
+import kotlinx.coroutines.flow.MutableStateFlow
 import kotlinx.coroutines.flow.StateFlow
 import kotlinx.coroutines.launch
 import kotlinx.serialization.json.*
@@ -32,6 +33,7 @@ internal data class TwitchPlay(
 ) {
     val live get() = item.kind == HelixKind.STREAM || item.kind == HelixKind.CHANNEL
     val clip get() = item.kind == HelixKind.CLIP
+    val recording get() = item.kind == HelixKind.VIDEO
 
     /** Only an ordinary video keeps a resume point. A rewound live stream would leave a misleading one. */
     val keepsPosition get() = item.kind == HelixKind.VIDEO && returnLive == null
@@ -155,6 +157,10 @@ internal class TwitchMedia(
     var window by mutableStateOf(LiveWindow())
     var chapters by mutableStateOf<List<TwitchChapter>>(emptyList())
     private val timeline = LiveTimeline()
+    private val recording = RecordingClock(clock)
+    private val reached = MutableStateFlow(0L)
+    /** Where a recording is, on Twitch's timeline rather than the player's. */
+    val position: StateFlow<Long> get() = reached
     /** Consecutive reconnects without healthy playback in between. */
     var failures by mutableIntStateOf(0)
     /** Something the viewer should know about how this was opened. */
@@ -196,9 +202,23 @@ internal class TwitchMedia(
     fun duration(playerMillis: Long?): Long =
         maxOf(playerMillis ?: 0, (play.item.vodDurationMillis ?: 0) + if (play.returnLive != null) clock() - openedAt else 0)
 
+    fun opened(startMillis: Long) { recording.sent(startMillis); reached.value = startMillis }
+
+    fun reached(playerMillis: Long) { reached.value = recording.update(playerMillis) }
+
     /** Not MediaMP's own seek, which stops at the length the player knows about. */
     fun seek(handle: MPVHandle, targetMillis: Long) {
-        handle.command("seek", String.format(Locale.ROOT, "%.3f", targetMillis / 1000.0), "absolute")
+        var target = targetMillis
+        if (recording.ahead != 0L) {
+            val loaded = handle.getPropertyString("demuxer-cache-state")
+            val known = inMemory(loaded, targetMillis + recording.ahead)
+            if (known) target += recording.ahead
+            // The player would look the target up on its own clock and land somewhere else.
+            else if (inMemory(loaded, targetMillis)) handle.command("drop-buffers")
+            recording.sent(targetMillis, known)
+        } else recording.sent(targetMillis)
+        if (!play.live) reached.value = targetMillis
+        handle.command("seek", String.format(Locale.ROOT, "%.3f", target / 1000.0), "absolute")
     }
 }
 
