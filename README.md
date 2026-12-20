@@ -38,14 +38,11 @@ ThystTV for Windows x64. Watch Twitch streams, recordings and clips in a native 
 
 ## Signing in
 
-Signing in adds your Twitch follows, sending chat messages and creating clips. Choose **Sign in**, then one of two ways:
-
-- **Sign in with a code:** confirm the code on twitch.tv. Twitch ends this sign-in after about four hours, because it renews sign-ins only for some kinds of registered apps.
-- **Sign in for longer:** approve ThystTV in your browser, then copy the address it ends on into the app. Treat that address like a password.
+Signing in adds your Twitch follows, sending chat messages and creating clips. Choose **Sign in**, then **Sign in with a code**, and confirm the code on twitch.tv. The sign-in is renewed by itself; Twitch ends it when ThystTV hasn't been used for 30 days.
 
 The app never sees your password. What it may do is limited to what you tick: reading chat and sending chat are separate choices. The sign-in is stored encrypted for your Windows user; **Sign out** removes it and tells Twitch to cancel it.
 
-Your own Client ID works too, and its sign-ins are renewed: register a **Public** application in the [Twitch developer console](https://dev.twitch.tv/console/apps) with the redirect `http://localhost:37417/callback`, or set `THYSTTV_TWITCH_CLIENT_ID`.
+Your own Client ID works too: register a **Public** application in the [Twitch developer console](https://dev.twitch.tv/console/apps) with the redirect `http://localhost:37417/callback`, or set `THYSTTV_TWITCH_CLIENT_ID`.
 
 Voting, predictions and Channel Points exist only on Twitch's own pages. **Twitch chat** opens that page in a window of its own, where you sign in to Twitch itself. This is separate from the sign-in above. The window stays signed in until you choose **Forget it** in **Settings**; the app doesn't read or use that sign-in, except to open Twitch's own pages.
 

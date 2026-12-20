@@ -42,7 +42,7 @@ Compared with ThystTV for Android 1.8.0. "Seen" means it was used in the running
 | Forgetting searches, history and saved positions | On the History page and under **Recent** next to the search | Seen, tested |
 | Notices when followed channels go live | Only while the app is open | Tested; see [WINDOWS-QA.md](WINDOWS-QA.md) |
 | Position shared through a folder you sync | Needs a sign-in to the same account on both devices | Only tested with sample files |
-| Sign in with a code, or in the browser by copying an address | Twitch ends a sign-in by code after about four hours | Code seen, tested; the address way only tested with sample answers; signing out only tested |
+| Sign in with a code | Renewed by itself, until the app isn’t used for 30 days | Seen with a real account: signing in, renewing, restarting and signing out; tested |
 | Playlist proxy: an address of your own, or an HTTP proxy | For looking up live streams. Saved encrypted and not part of a backup | Seen, tested with a proxy on the same PC |
 | Themes: like Windows, dark, black, light | The player stays dark in the light theme | Seen, tested |
 | Backup and restore | One file with follows, history, progress and settings. It can't be exchanged with Android's | Seen, tested |

@@ -25,8 +25,6 @@ import androidx.compose.ui.semantics.contentDescription
 import androidx.compose.ui.semantics.semantics
 import androidx.compose.ui.text.TextStyle
 import androidx.compose.ui.text.font.FontWeight
-import androidx.compose.ui.text.input.PasswordVisualTransformation
-import androidx.compose.ui.text.input.VisualTransformation
 import androidx.compose.ui.text.style.TextOverflow
 import androidx.compose.ui.unit.dp
 import androidx.compose.ui.unit.sp
@@ -73,8 +71,6 @@ internal interface TwitchGateway {
     suspend fun login(client: String, readChat: Boolean, writeChat: Boolean): TwitchSession
     /** Sign in by confirming a code on twitch.tv, without a Client ID of one's own. */
     suspend fun deviceLogin(readChat: Boolean, writeChat: Boolean, show: (TwitchDevicePrompt) -> Unit): TwitchSession = login(THYSTTV_CLIENT_ID, readChat, writeChat)
-    /** Sign in through the browser and an address copied from it, which Twitch lets last much longer. */
-    suspend fun addressLogin(readChat: Boolean, writeChat: Boolean, show: (TwitchAddressPrompt) -> Unit): TwitchSession = login(THYSTTV_CLIENT_ID, readChat, writeChat)
     suspend fun validate(session: TwitchSession): TwitchSession
     suspend fun revoke(session: TwitchSession)
     /** What only the account knows: the channels it follows, or those of them that are live. */
@@ -94,8 +90,6 @@ private class RealTwitchGateway : TwitchGateway {
     override suspend fun login(client: String, readChat: Boolean, writeChat: Boolean) = oauth.signIn(client, readChat, writeChat)
     override suspend fun deviceLogin(readChat: Boolean, writeChat: Boolean, show: (TwitchDevicePrompt) -> Unit) =
         oauth.deviceSignIn(THYSTTV_CLIENT_ID, signInScopes(readChat, writeChat), show)
-    override suspend fun addressLogin(readChat: Boolean, writeChat: Boolean, show: (TwitchAddressPrompt) -> Unit) =
-        oauth.addressSignIn(THYSTTV_CLIENT_ID, signInScopes(readChat, writeChat), show)
     override suspend fun validate(session: TwitchSession) = oauth.validate(session)
     override suspend fun revoke(session: TwitchSession) { oauth.revoke(session) }
     override suspend fun liveArchive(session: TwitchSession, item: HelixItem): TwitchLiveArchive? =
@@ -235,8 +229,6 @@ internal class TwitchAccountState(
     /** Use the viewer's own Twitch app instead of a code. */
     var ownApp by mutableStateOf(initialClientId.isNotBlank())
     var devicePrompt by mutableStateOf<TwitchDevicePrompt?>(null)
-        private set
-    var addressPrompt by mutableStateOf<TwitchAddressPrompt?>(null)
         private set
     var restoring by mutableStateOf(false)
         private set
@@ -404,11 +396,6 @@ internal class TwitchAccountState(
         gateway.deviceLogin(wantChat, wantChat && wantChatWrite) { if (epoch == run) devicePrompt = it }
     }
 
-    /** Sign in through the browser, for longer than a code allows. */
-    fun signInForLonger() = start { run ->
-        gateway.addressLogin(wantChat, wantChat && wantChatWrite) { if (epoch == run) addressPrompt = it }
-    }
-
     /** Sign in through the viewer's own Twitch app. */
     fun signIn() {
         val id = clientId.trim()
@@ -423,7 +410,6 @@ internal class TwitchAccountState(
         if (signingIn || session != null) return
         accountError = null
         devicePrompt = null
-        addressPrompt = null
         signingIn = true
         liveJob?.cancel()
         loadingLive = false
@@ -445,7 +431,7 @@ internal class TwitchAccountState(
                 if (epoch == run) accountError = (e as? TwitchAuthException)?.message
                     ?: "Sign-in failed. Check your network, then retry."
             } finally {
-                if (epoch == run) { signingIn = false; devicePrompt = null; addressPrompt = null }
+                if (epoch == run) { signingIn = false; devicePrompt = null }
             }
         }
     }
@@ -533,7 +519,6 @@ internal class TwitchAccountState(
         stopWatching()
         signingIn = false
         devicePrompt = null
-        addressPrompt = null
         loading = false
         pageError = null
         accountError = message
@@ -945,9 +930,7 @@ private fun LoginView(account: TwitchAccountState, modifier: Modifier) {
             Text("See the channels you follow on Twitch, write in chat and create clips. Watching and browsing work without an account.",
                 fontSize = 15.sp, lineHeight = 22.sp, color = MainText)
             val prompt = account.devicePrompt
-            val address = account.addressPrompt
             if (prompt != null) DeviceCodeView(prompt) { account.disconnect() }
-            else if (address != null) AddressView(address) { account.disconnect() }
             else if (account.signingIn) {
                 LinearProgressIndicator(Modifier.fillMaxWidth(), color = Accent)
                 Text(if (account.ownApp) "Finish signing in in your browser. This window will update automatically." else "Asking Twitch for a sign-in code…", color = Quiet)
@@ -972,15 +955,10 @@ private fun LoginView(account: TwitchAccountState, modifier: Modifier) {
                 account.accountError?.let { Text(it, color = Warning, fontSize = 14.sp) }
                 FlowRow(horizontalArrangement = Arrangement.spacedBy(8.dp), verticalArrangement = Arrangement.spacedBy(8.dp)) {
                     if (account.ownApp) LibraryAction("Sign in with Twitch", true, account::signIn)
-                    else {
-                        LibraryAction("Sign in with a code", true) { account.signInWithCode() }
-                        LibraryAction("Sign in for longer", false) { account.signInForLonger() }
-                    }
+                    else LibraryAction("Sign in with a code", true) { account.signInWithCode() }
                     LibraryAction("Not now", false) { account.showLogin = false }
                     LibraryAction(if (account.ownApp) "Use a code instead" else "Use your own Twitch app", false) { account.ownApp = !account.ownApp }
                 }
-                if (!account.ownApp) Text("Twitch ends a sign-in by code after about four hours. Signing in for longer takes one more step: copying an address from your browser.",
-                    color = Quiet, fontSize = 13.sp, lineHeight = 19.sp)
                 Text("Your password stays with Twitch." + if (account.canStaySignedIn) "" else " The sign-in is kept in memory until you quit.",
                     color = Quiet, fontSize = 12.sp, lineHeight = 18.sp)
             }
@@ -1012,35 +990,6 @@ private fun DeviceCodeView(prompt: TwitchDevicePrompt, cancel: () -> Unit) {
     }
 }
 
-/** The browser ends on a page that can't load; its address is the sign-in. */
-@Composable
-private fun AddressView(prompt: TwitchAddressPrompt, cancel: () -> Unit) {
-    var text by remember(prompt) { mutableStateOf("") }
-    var problem by remember(prompt) { mutableStateOf<String?>(null) }
-    var accepted by remember(prompt) { mutableStateOf(false) }
-    fun finish() {
-        if (prompt.paste(text)) { text = ""; accepted = true } else problem = "That isn’t the address of this sign-in. It starts with https://localhost/# and is very long."
-    }
-    Text("Finish in your browser", color = MainText, fontSize = 16.sp, fontWeight = FontWeight.SemiBold)
-    Text("1.  Approve ThystTV on the Twitch page that opened.\n2.  The browser then says it can’t reach localhost. That is expected.\n3.  Copy the whole address from the address bar and paste it here.",
-        color = MainText, fontSize = 14.sp, lineHeight = 21.sp)
-    if (accepted) Text("Checking your sign-in with Twitch…", color = Quiet, fontSize = 14.sp)
-    else {
-        TwitchInput(text, "Address from your browser", Modifier.fillMaxWidth(), hidden = true, onChange = { text = it.take(8192); problem = null }, submit = { finish() })
-        Text("The address is your sign-in. Don’t share it with anyone.", color = Quiet, fontSize = 13.sp)
-    }
-    problem?.let { Text(it, color = Warning, fontSize = 13.sp) }
-    FlowRow(horizontalArrangement = Arrangement.spacedBy(8.dp), verticalArrangement = Arrangement.spacedBy(8.dp)) {
-        if (!accepted) {
-            LibraryAction("Finish sign-in", true) { finish() }
-            LibraryAction("Open twitch.tv again", false) {
-                if (runCatching { java.awt.Desktop.getDesktop().browse(prompt.url) }.isFailure) problem = "Couldn’t open your browser."
-            }
-        }
-        LibraryAction("Cancel sign-in", false, cancel)
-    }
-}
-
 @Composable
 private fun LoginOption(label: String, checked: Boolean, detail: String? = null, change: (Boolean) -> Unit) {
     Row(verticalAlignment = Alignment.CenterVertically) {
@@ -1055,15 +1004,12 @@ private fun LoginOption(label: String, checked: Boolean, detail: String? = null,
 @Composable
 private fun TwitchInput(
     value: String, hint: String, modifier: Modifier = Modifier,
-    /** For what nobody should read off the screen. */
-    hidden: Boolean = false,
     onChange: (String) -> Unit, submit: () -> Unit,
 ) {
     var focused by remember { mutableStateOf(false) }
     val shape = RoundedCornerShape(10.dp)
     BasicTextField(
         value = value, onValueChange = onChange, singleLine = true,
-        visualTransformation = if (hidden) PasswordVisualTransformation() else VisualTransformation.None,
         cursorBrush = SolidColor(Accent), textStyle = TextStyle(color = MainText, fontSize = 14.sp),
         modifier = modifier.height(42.dp).keepTyping().onFocusChanged { focused = it.isFocused }
             .semantics { contentDescription = hint }
