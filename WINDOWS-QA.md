@@ -18,6 +18,12 @@ Use the exact ZIP that will be shared. Note its SHA-256, the Windows version, GP
 
 These name the steps by the numbers above.
 
+**20 December 2026, 0.5.0 ZIP with the window for Twitch's own chat**, Windows 11 (26300), 150% scale, one monitor:
+
+- Step 8: **Twitch chat** opens one window next to a live stream, closing the app closes it, and **Forget it** deletes its data. Twitch's sign-in opens inside it, and Google's, Apple's and Amazon's sign-in pages open next to it. Nobody signed in, so voting and Channel Points are still open.
+- A recording resumes, and skips forward and back. In a recording with gaps of up to 200 seconds, resuming and skipping land where asked; that was checked with the player from source.
+- The other steps were not repeated.
+
 **20 December 2026, 0.5.0 ZIP with sorting, filters, channel pages and waiting recordings**, Windows 11 (26300), 150% scale, one monitor:
 
 - With the ZIP: it starts, Popular loads, a live stream plays, Escape goes back, and a saved recording says how many days are left.
