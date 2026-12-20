@@ -1,6 +1,10 @@
 package thysttv
 
+import androidx.compose.foundation.background
+import androidx.compose.foundation.border
+import androidx.compose.foundation.clickable
 import androidx.compose.foundation.layout.*
+import androidx.compose.foundation.shape.CircleShape
 import androidx.compose.material3.DropdownMenu
 import androidx.compose.material3.DropdownMenuItem
 import androidx.compose.material3.Slider
@@ -8,7 +12,11 @@ import androidx.compose.material3.Text
 import androidx.compose.runtime.*
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
+import androidx.compose.ui.draw.clip
 import androidx.compose.ui.graphics.Color
+import androidx.compose.ui.input.pointer.PointerIcon
+import androidx.compose.ui.input.pointer.pointerHoverIcon
+import androidx.compose.ui.semantics.Role
 import androidx.compose.ui.semantics.contentDescription
 import androidx.compose.ui.semantics.semantics
 import androidx.compose.ui.text.font.FontWeight
@@ -322,10 +330,10 @@ internal class TwitchMedia(
 internal fun RowScope.LiveRewind(media: TwitchMedia, onLiveSeek: (Long) -> Unit) {
     val window = media.window
     var pending by remember { mutableStateOf<Float?>(null) }
-    val length = window.availableMillis.toFloat()
-    Choice("−30s", false, "Back 30 seconds") { onLiveSeek(window.target(window.behindMillis + 30_000)) }
-    Choice("−10s", false, "Back 10 seconds") { onLiveSeek(window.target(window.behindMillis + 10_000)) }
-    Slider(
+    val length = window.availableMillis.toFloat().coerceAtLeast(1f)
+    RewindStepChip("−30s", "Back 30 seconds") { onLiveSeek(window.target(window.behindMillis + 30_000)) }
+    RewindStepChip("−10s", "Back 10 seconds") { onLiveSeek(window.target(window.behindMillis + 10_000)) }
+    TSlider(
         value = pending ?: (1f - window.behindMillis / length).coerceIn(0f, 1f),
         onValueChange = { pending = it },
         onValueChangeFinished = {
@@ -333,19 +341,111 @@ internal fun RowScope.LiveRewind(media: TwitchMedia, onLiveSeek: (Long) -> Unit)
             pending = null
         },
         modifier = Modifier.weight(1f).semantics { contentDescription = "Live rewind" },
+        activeColor = if (window.atLive) LocalLook.current.live else LocalLook.current.accent,
+        trackColor = Color.White.copy(alpha = 0.25f),
     )
-    if (!window.atLive) Choice("+10s", false, "Forward 10 seconds") { onLiveSeek(window.target(window.behindMillis - 10_000)) }
+    if (!window.atLive) {
+        RewindStepChip("+10s", "Forward 10 seconds") { onLiveSeek(window.target(window.behindMillis - 10_000)) }
+    }
     LiveNow(window, onLiveSeek)
 }
 
 @Composable
-private fun LiveNow(window: LiveWindow, onLiveSeek: (Long) -> Unit) {
-    val seconds = window.behindMillis / 1000
-    if (window.atLive) Text("LIVE", Modifier.padding(horizontal = 6.dp), color = LocalLook.current.good, fontSize = 12.sp, fontWeight = FontWeight.Bold)
-    else Choice("Go live  −${seconds / 60}:${(seconds % 60).toString().padStart(2, '0')}", true, "Go live") { onLiveSeek(window.target(0)) }
+private fun RewindStepChip(label: String, description: String, onClick: () -> Unit) {
+    val look = LocalLook.current
+    Box(
+        Modifier
+            .clip(ThystShape.xs)
+            .background(look.card)
+            .border(1.dp, look.line, ThystShape.xs)
+            .semantics { contentDescription = description }
+            .pointerHoverIcon(PointerIcon.Hand)
+            .clickable(role = Role.Button, onClick = onClick)
+            .padding(horizontal = 7.dp, vertical = 3.dp),
+        contentAlignment = Alignment.Center,
+    ) {
+        Text(label, color = look.text, style = ThystType.tabular)
+    }
 }
 
-/** Quality, sound, recording and channel controls shown under the video. */
+@Composable
+private fun LiveNow(window: LiveWindow, onLiveSeek: (Long) -> Unit) {
+    val look = LocalLook.current
+    val seconds = window.behindMillis / 1000
+    if (window.atLive) TLiveBadge("LIVE")
+    else {
+        // Restrained tonal chip with red indicator dot so solid crimson stays exclusively for LIVE status badges
+        val behind = "−${seconds / 60}:${(seconds % 60).toString().padStart(2, '0')}"
+        Row(
+            Modifier
+                .clip(ThystShape.sm)
+                .background(look.control)
+                .border(1.dp, look.live.copy(alpha = 0.55f), ThystShape.sm)
+                .semantics { contentDescription = "Go live ($behind behind)" }
+                .pointerHoverIcon(PointerIcon.Hand)
+                .clickable(role = Role.Button) { onLiveSeek(window.target(0)) }
+                .padding(horizontal = 9.dp, vertical = 5.dp),
+            verticalAlignment = Alignment.CenterVertically,
+            horizontalArrangement = Arrangement.spacedBy(6.dp),
+        ) {
+            Box(Modifier.size(6.dp).background(look.live, CircleShape))
+            Text(behind, color = look.quiet, style = ThystType.tabular)
+            Text("Go live", color = look.text, style = ThystType.caption.copy(fontWeight = FontWeight.SemiBold))
+        }
+    }
+}
+
+/** Consolidated playback settings menu items placed inside the single transport gear button. */
+@Composable
+internal fun ColumnScope.TwitchSettingsMenuItems(
+    media: TwitchMedia,
+    onQuality: (String) -> Unit,
+    chapters: List<TwitchChapter> = emptyList(),
+    onChapter: (Long) -> Unit = {},
+    evenSound: Boolean = false,
+    onEvenSound: () -> Unit = {},
+    captions: Boolean = false,
+    onCaptions: () -> Unit = {},
+    dismiss: () -> Unit,
+) {
+    val look = LocalLook.current
+    Text("Audio & captions", Modifier.padding(horizontal = 12.dp, vertical = 6.dp), color = look.quiet, style = ThystType.caption)
+    DropdownMenuItem(
+        text = { Text(if (evenSound) "✓ Even sound (on)" else "Even sound", fontWeight = if (evenSound) FontWeight.SemiBold else null) },
+        onClick = { dismiss(); onEvenSound() },
+    )
+    if (media.captioned) {
+        DropdownMenuItem(
+            text = { Text(if (captions) "✓ Captions (CC on)" else "Captions (CC)", fontWeight = if (captions) FontWeight.SemiBold else null) },
+            onClick = { dismiss(); onCaptions() },
+        )
+    }
+    val videoQualities = media.qualities.filterNot { it.audioOnly }
+    if (videoQualities.isNotEmpty()) {
+        androidx.compose.material3.HorizontalDivider()
+        Text("Video quality", Modifier.padding(horizontal = 12.dp, vertical = 6.dp), color = look.quiet, style = ThystType.caption)
+        DropdownMenuItem(text = { Text("Best available") }, onClick = { dismiss(); onQuality("") })
+        for (option in videoQualities) {
+            val active = media.quality?.name == option.name
+            DropdownMenuItem(
+                text = { Text((if (active) "✓ " else "") + option.name + if (option.source) " · source" else "", fontWeight = if (active) FontWeight.SemiBold else null) },
+                onClick = { dismiss(); onQuality(option.name) },
+            )
+        }
+    }
+    if (chapters.isNotEmpty()) {
+        androidx.compose.material3.HorizontalDivider()
+        Text("Chapters", Modifier.padding(horizontal = 12.dp, vertical = 6.dp), color = look.quiet, style = ThystType.caption)
+        for (chapter in chapters) {
+            DropdownMenuItem(
+                text = { Text("${clockText(chapter.positionMillis)}  ${chapter.title}", style = ThystType.bodySmall) },
+                onClick = { dismiss(); onChapter(chapter.positionMillis) },
+            )
+        }
+    }
+}
+
+/** Quality, sound, recording and channel controls shown in the slim strip under the video. */
 @Composable
 internal fun RowScope.TwitchControls(
     media: TwitchMedia,
@@ -367,8 +467,15 @@ internal fun RowScope.TwitchControls(
     channel: @Composable () -> Unit = {},
 ) {
     var choosing by remember { mutableStateOf(false) }
+    var streamMenu by remember { mutableStateOf(false) }
     Box {
-        Choice(media.quality?.let { if (it.source) "${it.name} source" else it.name } ?: "Quality", false, "Video quality") { choosing = true }
+        TButton(
+            label = media.quality?.let { if (it.source) "${it.name} (Source)" else it.name } ?: "Quality",
+            variant = ButtonVariant.Subtle,
+            trailingIcon = TIcon.ChevronDown,
+            compact = true,
+            description = "Video quality",
+        ) { choosing = true }
         DropdownMenu(choosing, { choosing = false }) {
             val video = media.qualities.filterNot { it.audioOnly }
             DropdownMenuItem(text = { Text("Best available") }, onClick = { choosing = false; onQuality("") })
@@ -378,24 +485,53 @@ internal fun RowScope.TwitchControls(
             )
         }
     }
-    Choice("Even sound", evenSound, if (evenSound) "Stop evening out the sound" else "Make quiet parts louder and loud parts quieter", onEvenSound)
-    if (media.captioned) Choice("CC", captions, if (captions) "Hide captions" else "Show captions", onCaptions)
+    TButton(
+        label = "Even sound",
+        variant = ButtonVariant.Subtle,
+        icon = TIcon.EvenSound,
+        active = evenSound,
+        compact = true,
+        description = if (evenSound) "Stop evening out the sound" else "Make quiet parts louder and loud parts quieter",
+        onClick = onEvenSound,
+    )
+    if (media.captioned) {
+        TButton(
+            label = "CC",
+            variant = ButtonVariant.Subtle,
+            icon = TIcon.Captions,
+            active = captions,
+            compact = true,
+            description = if (captions) "Hide captions" else "Show captions",
+            onClick = onCaptions,
+        )
+    }
     if (media.play.live && !media.rewinds) Box(Modifier.align(Alignment.CenterVertically)) { LiveNow(media.window, onLiveSeek) }
     if (chapters.isNotEmpty()) Box {
         var listing by remember { mutableStateOf(false) }
-        Choice("Chapters", false, "Jump to a chapter") { listing = true }
+        TButton("Chapters", ButtonVariant.Subtle, trailingIcon = TIcon.ChevronDown, compact = true, description = "Jump to a chapter") { listing = true }
         DropdownMenu(listing, { listing = false }) {
             for (chapter in chapters) DropdownMenuItem(
-                text = { Text("${clockText(chapter.positionMillis)}   ${chapter.title}", fontSize = 13.sp) },
+                text = { Text("${clockText(chapter.positionMillis)}   ${chapter.title}", style = ThystType.bodySmall) },
                 onClick = { listing = false; onChapter(chapter.positionMillis) },
             )
         }
     }
-    sharedMillis?.let { Choice("Continue at ${clockText(it)}", true, "Continue where you left off on another device", onShared) }
-    onGoLive?.let { Choice("Go live", true, click = it) }
-    onFromStart?.let { Choice("From the beginning", false, click = it) }
+    sharedMillis?.let {
+        TButton("Continue ${clockText(it)}", ButtonVariant.Primary, compact = true, description = "Continue where you left off on another device", onClick = onShared)
+    }
+    onGoLive?.let { TButton("Go live", ButtonVariant.Primary, compact = true, onClick = it) }
+
     channel()
-    onTwitchPlayer?.let { Choice("Twitch’s player", false, "Open in Twitch’s own player", click = it) }
+
+    if (onFromStart != null || onTwitchPlayer != null) {
+        Box {
+            TButton("Stream", ButtonVariant.Ghost, trailingIcon = TIcon.ChevronDown, compact = true, description = "Stream options") { streamMenu = true }
+            DropdownMenu(streamMenu, { streamMenu = false }) {
+                onFromStart?.let { DropdownMenuItem({ Text("Watch from the beginning") }, { streamMenu = false; it() }) }
+                onTwitchPlayer?.let { DropdownMenuItem({ Text("Open in Twitch’s player") }, { streamMenu = false; it() }) }
+            }
+        }
+    }
 }
 
 /** Chat for whatever is playing: live, or the recorded messages at the current position. */

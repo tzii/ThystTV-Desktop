@@ -207,7 +207,7 @@ class NativeChatTest {
         try {
             scene.setContent { TwitchChatComposer("viewer", true, listOf(EmoteGroup("Others", mapOf("catJAM" to ChatEmote("offline"))))) { sent += it; ChatSendResult.Sent } }
             scene.render(0).close()
-            scene.click(80f, 65f)
+            scene.click(80f, 29f)
             scene.render(16_000_000).close()
             scene.write("so :ca")
             scene.render(32_000_000).close()
@@ -215,7 +215,7 @@ class NativeChatTest {
             scene.render(48_000_000).close()
             scene.write("wow")
             scene.render(64_000_000).close()
-            scene.click(365f, 65f)
+            scene.click(382f, 29f)
             scene.render(80_000_000).close()
             assertEquals(listOf("so catJAM wow"), sent)
         } finally { scene.close() }
@@ -227,7 +227,7 @@ class NativeChatTest {
         val scene = ImageComposeScene(400, 240)
         fun click(x: Float) {
             for (type in listOf(PointerEventType.Press, PointerEventType.Release))
-                scene.sendPointerEvent(type, Offset(x, 65f), button = androidx.compose.ui.input.pointer.PointerButton.Primary)
+                scene.sendPointerEvent(type, Offset(x, 29f), button = androidx.compose.ui.input.pointer.PointerButton.Primary)
         }
         try {
             scene.setContent { TwitchChatComposer("viewer", true) {
@@ -243,7 +243,7 @@ class NativeChatTest {
             fun enter(step: Int) { scene.sendKeyEvent(KeyEvent(Key.Enter, KeyEventType.KeyDown)); scene.render(step * 16_000_000L).close() }
             for (step in 3..5) enter(step)
             assertEquals(listOf("x"), sent, "Enter sends, but holding it doesn't repeat an unconfirmed message")
-            for (step in 6..8) { click(365f); scene.render(step * 16_000_000L).close() }
+            for (step in 6..8) { click(382f); scene.render(step * 16_000_000L).close() }
             assertEquals(listOf("x", "x"), sent, "Sent again once, and the field is empty after that")
         } finally { scene.close() }
     }
@@ -257,7 +257,7 @@ class NativeChatTest {
             scene.render(0).close()
             assertFalse(scene.press(Key.F), "Nothing is being written yet")
             for (type in listOf(PointerEventType.Press, PointerEventType.Release))
-                scene.sendPointerEvent(type, Offset(80f, 65f), button = androidx.compose.ui.input.pointer.PointerButton.Primary)
+                scene.sendPointerEvent(type, Offset(80f, 29f), button = androidx.compose.ui.input.pointer.PointerButton.Primary)
             scene.render(16_000_000).close()
             for (key in listOf(Key.F, Key.M, Key.K, Key.J, Key.L, Key.Spacebar)) assertTrue(scene.press(key), "$key stays in the text field")
             assertFalse(scene.press(Key.Escape))

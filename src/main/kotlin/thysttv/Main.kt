@@ -184,6 +184,7 @@ fun main() {
             val twitchLogStore = remember { TwitchWatchLogStore() }
             var twitchLog by remember { mutableStateOf(twitchLogStore.load()) }
             var activeDialog by remember { mutableStateOf<LibraryDialog?>(null) }
+            var shellView by remember { mutableStateOf(ShellView.Browse) }
             var settingProxy by remember { mutableStateOf(false) }
             var playbackMode by remember { mutableStateOf("Video") }
             var modeNotice by remember { mutableStateOf<String?>(null) }
@@ -685,7 +686,7 @@ fun main() {
                 runBlocking { withTimeoutOrNull(2_000) { sharedProgress?.settle() } }
                 exitApplication()
             }
-            val dialogOpen = activeDialog != null || updates.showing || restoring != null || twitchAccount.downloading != null || twitchAccount.showDownloads || confirmClose
+            val dialogOpen = activeDialog != null || shellView != ShellView.Browse || updates.showing || restoring != null || twitchAccount.downloading != null || twitchAccount.showDownloads || confirmClose
             val handleKey by rememberUpdatedState<(KeyEvent) -> Boolean> { event ->
                 if (event.type != KeyEventType.KeyDown || event.isAltPressed || event.isMetaPressed ||
                     event.isShiftPressed || dialogOpen || pickingFile || pickingChat || pickingFeed || pickingFolder || fileError || chatFileError || feedError) false
@@ -906,14 +907,41 @@ fun main() {
                                     },
                                     onBookmark = { saveState(library.toggleBookmark(it)) },
                                     spoilerShield = settings.spoilerShield,
-                                    onSettings = { activeDialog = LibraryDialog.Settings },
-                                    onStats = { activeDialog = LibraryDialog.Stats },
+                                    onSettings = { if (twitchAccount.showingTwitch) shellView = ShellView.Settings else activeDialog = LibraryDialog.Settings },
+                                    onStats = { if (twitchAccount.showingTwitch) shellView = ShellView.Stats else activeDialog = LibraryDialog.Stats },
                                     onTwitch = { activeDialog = LibraryDialog.Twitch },
                                     twitchAccount = twitchAccount,
                                     settings = settings,
                                     onOpenFile = { pickingFile = true },
                                     onOpenFeed = { pickingFeed = true },
                                     onChangeSettings = { saveSettings(it) },
+                                    activeShellView = shellView,
+                                    onSelectShellView = {
+                                        shellView = it
+                                        if (it != ShellView.Settings) backupResult = null
+                                    },
+                                    shellViewContent = { destination ->
+                                        when (destination) {
+                                            ShellView.Settings -> DesktopSettingsView(settings, { saveSettings(it) }) {
+                                                BackupSection(backupResult, onSave = { savingBackup = true }, onRestore = { pickingBackup = true })
+                                                ProxySection { settingProxy = true }
+                                                TwitchChatSection(twitchChat)
+                                                UpdateSection(updates)
+                                            }
+                                            ShellView.Stats -> WatchStatsView(stats, twitchLog, onClear = {
+                                                flushWatchTime()
+                                                stats = WatchStats()
+                                                twitchLog = TwitchWatchLog()
+                                                if (!statsStore.save(stats) || !twitchLogStore.save(twitchLog)) System.err.println("[thysttv] Could not clear watch time")
+                                            })
+                                            ShellView.Downloads -> DownloadsView(
+                                                twitchAccount.downloads, twitchAccount.shield, settings,
+                                                onPlay = { shellView = ShellView.Browse; openingDownload = it },
+                                                onFolder = { pickingFolder = true },
+                                            )
+                                            ShellView.Browse -> Unit
+                                        }
+                                    },
                                 )
                             }
                         } else {
@@ -964,11 +992,32 @@ fun main() {
                                 }
                                 else -> null
                             }
+                            val currentTwitchItem = twitch?.let { channelNow.current(it.play.returnLive ?: it.play.item) }
+                            val playerChannelName = currentTwitchItem?.let {
+                                if (it.kind == HelixKind.STREAM || it.kind == HelixKind.CHANNEL) it.title else it.login
+                            }?.takeIf { it.isNotBlank() }
+                            val playerMediaTitle = when {
+                                twitch == null -> null
+                                shielded -> "Title hidden"
+                                twitch.play.live -> currentTwitchItem?.subtitle?.ifBlank { null }
+                                else -> current.item.title
+                            }
+                            val playerMediaMeta = when {
+                                twitch == null || shielded -> null
+                                twitch.play.live -> currentTwitchItem?.let {
+                                    listOfNotNull(
+                                        it.viewers?.let { n -> "${counted(n)} viewers" },
+                                        uptime(it.startedAt)?.let { time -> "live for $time" },
+                                    ).joinToString(" · ")
+                                }?.ifBlank { null }
+                                else -> listOfNotNull(
+                                    currentTwitchItem?.gameName?.ifBlank { null },
+                                    duration.takeIf { it > 0 }?.let(::timeLabel),
+                                ).joinToString(" · ").ifBlank { null }
+                            }
                             CompositionLocalProvider(LocalLook provides LocalLook.current.forVideo) { SpikeUi(
                                 status = status, playing = active && playerState?.playWhenReady == true,
                                 muted = settings.muted, fullscreen = isFull,
-                                // Not function references: those count as unchanged even when what they capture has changed,
-                                // so a button that isn’t drawn again would act on the previous video.
                                 onPlayPause = { togglePlayback() },
                                 onMute = { toggleMute() }, onFullscreen = { toggleFullscreen() }, onRestart = { restart() },
                                 onBack = { goBack() },
@@ -976,7 +1025,6 @@ fun main() {
                                 onSeek = if (vod && active && playbackMode != "Chat only") ({ seekVideo(it) }) else null,
                                 spoilerShield = shielded,
                                 onToggleSpoilers = if (vod) ({
-                                    // A covered Twitch video is revealed by itself; anything else switches the shield for everything.
                                     if (twitch != null && spoilers?.covered == true) twitchAccount.shield.toggleReveal(twitch.play.item)
                                     else saveSettings(settings.copy(spoilerShield = !settings.spoilerShield))
                                 }) else null,
@@ -987,11 +1035,21 @@ fun main() {
                                 }) else null,
                                 rewind = twitch?.takeIf { it.rewinds }?.let { media -> { LiveRewind(media) { seekTwitchLive(it) } } },
                                 localFile = local != null || activeDvr != null || twitch != null, videoAspect = aspect,
-                                sourceName = if (twitch != null) "TWITCH" else null,
-                                extraControls = twitch?.let { media -> {
-                                    TwitchControls(media,
-                                        onQuality = { saveSettings(settings.copy(quality = it)); reloadTwitch(fresh = false) },
-                                        onLiveSeek = { seekTwitchLive(it) },
+                                sourceName = if (twitch != null) (if (twitch.play.live) "LIVE" else "VOD") else null,
+                                channelName = playerChannelName,
+                                mediaTitle = playerMediaTitle,
+                                mediaMeta = playerMediaMeta,
+                                isLive = twitch?.play?.live == true,
+                                headerActions = twitch?.let { media -> {
+                                    PlayerHeaderActions(
+                                        account = twitchAccount,
+                                        play = media.play,
+                                        settings = settings,
+                                        onPage = {
+                                            goBack()
+                                            twitchAccount.drill(TwitchSection.Videos, media.play.returnLive ?: media.play.item)
+                                        },
+                                        onTwitchChat = { twitchChat.show(media.play.item.login) },
                                         onFromStart = if (media.play.live) ({
                                             playerScope.launch {
                                                 val found = try {
@@ -1015,21 +1073,26 @@ fun main() {
                                         onShared = {
                                             val offer = sharedOffer
                                             sharedOffer = null
-                                            // Playback may have passed it since it was offered.
                                             if (offer?.usable(positions?.value ?: 0, duration) == true) seekVideo(offer.position)
                                         },
+                                    )
+                                } },
+                                settingsMenu = twitch?.let { media -> { dismiss ->
+                                    TwitchSettingsMenuItems(
+                                        media = media,
+                                        onQuality = { saveSettings(settings.copy(quality = it)); reloadTwitch(fresh = false) },
                                         chapters = if (shielded) emptyList() else media.chapters,
                                         onChapter = { seekVideo(it) },
-                                        evenSound = settings.evenSound, onEvenSound = { saveSettings(settings.copy(evenSound = !settings.evenSound)) },
-                                        captions = settings.captions, onCaptions = { saveSettings(settings.copy(captions = !settings.captions)) },
-                                        channel = {
-                                            ChannelControls(twitchAccount, media.play, settings, onPage = {
-                                                goBack()
-                                                // The stream knows the channel's full name, a video only its login.
-                                                twitchAccount.drill(TwitchSection.Videos, media.play.returnLive ?: media.play.item)
-                                            }, onTwitchChat = { twitchChat.show(media.play.item.login) })
-                                        })
+                                        evenSound = settings.evenSound,
+                                        onEvenSound = { saveSettings(settings.copy(evenSound = !settings.evenSound)) },
+                                        captions = settings.captions,
+                                        onCaptions = { saveSettings(settings.copy(captions = !settings.captions)) },
+                                        dismiss = dismiss,
+                                    )
                                 } },
+                                chatFooterText = if (twitch != null && !twitch.play.live && !shielded && duration > 0) "Synced to ${timeLabel(position)}" else null,
+                                chapters = if (twitch != null && !shielded) twitch.chapters.map { it.title to it.positionMillis } else emptyList(),
+                                onChapter = if (twitch != null) ({ seekVideo(it) }) else null,
                                 onDvrRewind = if (activeDvr != null && current.replay == null && !rewinding && active)
                                     ({ rewindLocalFeed() }) else null,
                                 onDvrLive = if (activeDvr != null && current.replay != null)
@@ -1062,6 +1125,7 @@ fun main() {
                                     if (!chatLayoutStore.save(current.item.channel, it)) System.err.println("[thysttv] Could not save chat layout")
                                 },
                                 showSleepTimer = active, onSleepTimer = { sleepDeadline = if (it == 0) 0 else System.nanoTime() + it * 60_000_000_000L }, sleepLabel = sleepLabel,
+                                defaultDocked = twitch != null,
                                 video = { modifier ->
                                     // Keep the same native surface attached when changing tracks.
                                     Box(modifier.fillMaxSize().background(Color.Black), contentAlignment = Alignment.Center) {
@@ -1083,7 +1147,13 @@ fun main() {
                             key(item.kind, item.id) {
                                 DownloadDialog(item, twitchAccount.downloads, settings, twitchAccount.shield.view(item, settings.spoilerShield).title,
                                     onFolder = { pickingFolder = true },
-                                    onStarted = { twitchAccount.downloading = null; if (current == null) twitchAccount.showDownloads = true },
+                                    onStarted = {
+                                        twitchAccount.downloading = null
+                                        if (current == null) {
+                                            if (twitchAccount.showingTwitch) shellView = ShellView.Downloads
+                                            else twitchAccount.showDownloads = true
+                                        }
+                                    },
                                     onDismiss = { twitchAccount.downloading = null })
                             }
                         }

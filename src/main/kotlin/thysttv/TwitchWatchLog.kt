@@ -102,16 +102,19 @@ internal class TwitchWatchLogStore(private val file: Path = LocalData.path("twit
 }
 
 @Composable
-internal fun WatchRanking(title: String, rows: List<Pair<String, Long>>) {
+internal fun WatchRanking(title: String, rows: List<Pair<String, Long>>, showAvatars: Boolean = false) {
     if (rows.isEmpty()) return
-    val colors = MaterialTheme.colorScheme
-    Text(title, style = MaterialTheme.typography.labelLarge)
+    val look = LocalLook.current
+    if (title.isNotBlank()) Text(title, color = look.text, style = ThystType.title)
     val most = rows.first().second.coerceAtLeast(1)
-    for ((name, millis) in rows) Column(verticalArrangement = Arrangement.spacedBy(3.dp)) {
-        Row(Modifier.fillMaxWidth()) {
-            Text(name, Modifier.weight(1f).padding(end = 8.dp), maxLines = 1, overflow = TextOverflow.Ellipsis)
-            Text(watchDuration(millis), fontWeight = FontWeight.SemiBold)
+    for ((name, millis) in rows) Column(verticalArrangement = Arrangement.spacedBy(5.dp)) {
+        Row(Modifier.fillMaxWidth(), verticalAlignment = androidx.compose.ui.Alignment.CenterVertically, horizontalArrangement = Arrangement.spacedBy(8.dp)) {
+            if (showAvatars) TChannelAvatar(name, size = 22.dp)
+            Text(name, Modifier.weight(1f), color = look.text, style = ThystType.bodySmall, maxLines = 1, overflow = TextOverflow.Ellipsis)
+            Text(watchDurationClean(millis), color = look.text, style = ThystType.tabular.copy(fontWeight = FontWeight.SemiBold))
         }
-        Box(Modifier.fillMaxWidth((millis.toFloat() / most).coerceIn(.01f, 1f)).height(5.dp).background(colors.primary, RoundedCornerShape(3.dp)))
+        Box(Modifier.fillMaxWidth().height(5.dp).background(look.control, ThystShape.pill)) {
+            Box(Modifier.fillMaxWidth((millis.toFloat() / most).coerceIn(.02f, 1f)).fillMaxHeight().background(look.accent, ThystShape.pill))
+        }
     }
 }

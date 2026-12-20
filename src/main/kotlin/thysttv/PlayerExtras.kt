@@ -3,46 +3,217 @@ package thysttv
 import androidx.compose.foundation.layout.*
 import androidx.compose.material3.DropdownMenu
 import androidx.compose.material3.DropdownMenuItem
+import androidx.compose.material3.HorizontalDivider
 import androidx.compose.material3.Text
 import androidx.compose.runtime.*
 import androidx.compose.ui.Modifier
-import androidx.compose.ui.graphics.Color
 import androidx.compose.ui.text.font.FontWeight
 import androidx.compose.ui.text.style.TextOverflow
 import androidx.compose.ui.unit.dp
-import androidx.compose.ui.unit.sp
 
-/** Controls that concern the channel rather than the picture: other live channels, following, saving, clips and spoilers. */
+/** Clean, uniform channel & stream header actions: Follow, Record/Download, and one unified overflow menu. */
+@Composable
+internal fun PlayerHeaderActions(
+    account: TwitchAccountState,
+    play: TwitchPlay,
+    settings: DesktopSettings,
+    onPage: () -> Unit,
+    onTwitchChat: () -> Unit,
+    onFromStart: (() -> Unit)? = null,
+    onGoLive: (() -> Unit)? = null,
+    onTwitchPlayer: (() -> Unit)? = null,
+    sharedMillis: Long? = null,
+    onShared: () -> Unit = {},
+) {
+    val item = play.item
+    var listingViewers by remember { mutableStateOf(false) }
+    var clipping by remember { mutableStateOf(false) }
+    var switchingLive by remember { mutableStateOf(false) }
+    var moreOpen by remember { mutableStateOf(false) }
+    var spoilers by remember { mutableStateOf(false) }
+
+    if (listingViewers) ViewerListDialog(item.login) { listingViewers = false }
+    val session = account.session
+    val canClip = play.live && session != null && CLIP_SCOPE in session.scopes && item.broadcasterId.isNotBlank()
+    if (clipping && session != null) ClipDialog(session, item) { clipping = false }
+
+    sharedMillis?.let {
+        TButton("Continue ${clockText(it)}", ButtonVariant.Primary, compact = true, onClick = onShared)
+    }
+    onGoLive?.let {
+        TButton("Go live", ButtonVariant.Danger, compact = true, onClick = it)
+    }
+
+    if (item.broadcasterId.isNotBlank()) {
+        val following = account.shelf.isFollowing(item)
+        TButton(
+            label = if (following) "Following" else "Follow",
+            variant = ButtonVariant.Subtle,
+            icon = if (following) TIcon.HeartFilled else TIcon.Heart,
+            active = following,
+            compact = true,
+            description = if (following) "Stop following on this PC" else "Follow on this PC",
+        ) { account.toggleFollow(item) }
+    }
+
+    val recording = if (play.live) account.downloads.all.firstOrNull { it.live && it.active && it.item.login == item.login } else null
+    if (recording != null) {
+        TButton("Stop recording", ButtonVariant.Danger, icon = TIcon.Record, compact = true) { account.downloads.stop(recording) }
+    } else {
+        TButton(
+            label = if (play.live) "Record" else "Download",
+            variant = ButtonVariant.Subtle,
+            icon = if (play.live) TIcon.Record else TIcon.Downloads,
+            compact = true,
+            description = if (play.live) "Record this stream" else "Download this video",
+        ) { account.downloading = item }
+    }
+
+    val view = account.shield.view(item, settings.spoilerShield)
+    Box {
+        TIconButton(
+            icon = TIcon.More,
+            contentDescription = "More channel and stream actions",
+            active = view.covered,
+            size = 32.dp,
+            iconSize = 16.dp,
+        ) { moreOpen = true }
+        DropdownMenu(moreOpen, { moreOpen = false }) {
+            if (play.live || play.returnLive != null) {
+                DropdownMenuItem({ Text("Switch live channel…") }, { moreOpen = false; account.refreshLive(); switchingLive = true })
+            }
+            if (item.kind == HelixKind.VIDEO && play.returnLive == null || play.clip) {
+                val saved = account.shelf.isSaved(item)
+                DropdownMenuItem({ Text(if (saved) "Remove from Saved" else "Save for later") }, { moreOpen = false; account.toggleSaved(item) })
+            }
+            if (item.broadcasterId.isNotBlank() && item.login.isNotBlank()) {
+                DropdownMenuItem({ Text("Open channel page") }, { moreOpen = false; onPage() })
+            }
+            if (play.live) {
+                DropdownMenuItem({ Text("Viewers in chat") }, { moreOpen = false; listingViewers = true })
+                if (item.login.isNotBlank()) DropdownMenuItem({ Text("Open Twitch chat (voting / points)") }, { moreOpen = false; onTwitchChat() })
+            }
+            if (canClip) {
+                DropdownMenuItem({ Text("Create clip…") }, { moreOpen = false; clipping = true })
+            }
+            onFromStart?.let { DropdownMenuItem({ Text("Watch from beginning") }, { moreOpen = false; it() }) }
+            onTwitchPlayer?.let { DropdownMenuItem({ Text("Open in Twitch’s player") }, { moreOpen = false; it() }) }
+            HorizontalDivider()
+            DropdownMenuItem(
+                text = { Text(if (view.covered) "Spoiler Shield active…" else "Spoiler Shield for channel…") },
+                onClick = { moreOpen = false; spoilers = true },
+            )
+        }
+        SpoilerMenu(account.shield, item, view, spoilers) { spoilers = false }
+        DropdownMenu(switchingLive, { switchingLive = false }, Modifier.widthIn(min = 260.dp, max = 340.dp).heightIn(max = 420.dp)) {
+            val rows = account.liveNow.filter { it.broadcasterId != item.broadcasterId }
+            Text(
+                when {
+                    account.loadingLive && rows.isEmpty() -> "Loading live channels…"
+                    rows.isEmpty() -> "No other channels are live right now."
+                    account.livePopular -> "Popular now"
+                    else -> "Live channels you follow"
+                },
+                Modifier.padding(horizontal = 12.dp, vertical = 8.dp),
+                color = LocalLook.current.quiet,
+                style = ThystType.caption,
+            )
+            for (liveItem in rows) DropdownMenuItem({
+                Column {
+                    Text(liveItem.title, style = ThystType.cardTitle, maxLines = 1, overflow = TextOverflow.Ellipsis)
+                    val viewers = liveItem.viewers?.takeUnless { account.shield.view(liveItem, settings.spoilerShield).title }?.let { "${compactCount(it)} viewers" }
+                    Text(
+                        listOfNotNull(liveItem.gameName.ifBlank { null }, viewers).joinToString(" · "),
+                        color = LocalLook.current.quiet,
+                        style = ThystType.caption,
+                        maxLines = 1,
+                        overflow = TextOverflow.Ellipsis,
+                    )
+                }
+            }, { switchingLive = false; account.play(liveItem) })
+        }
+    }
+}
+
+/** Controls that concern the channel rather than the picture: primary Follow/Record + clean More menu. */
 @Composable
 internal fun ChannelControls(account: TwitchAccountState, play: TwitchPlay, settings: DesktopSettings, onPage: () -> Unit, onTwitchChat: () -> Unit) {
     val item = play.item
+    var listingViewers by remember { mutableStateOf(false) }
+    var clipping by remember { mutableStateOf(false) }
+    var moreOpen by remember { mutableStateOf(false) }
+    var spoilers by remember { mutableStateOf(false) }
+
+    if (listingViewers) ViewerListDialog(item.login) { listingViewers = false }
+    val session = account.session
+    val canClip = play.live && session != null && CLIP_SCOPE in session.scopes && item.broadcasterId.isNotBlank()
+    if (clipping && session != null) ClipDialog(session, item) { clipping = false }
+
     if (play.live || play.returnLive != null) LiveSwitcher(account, item, settings)
+
     if (item.broadcasterId.isNotBlank()) {
         val following = account.shelf.isFollowing(item)
-        Choice(if (following) "Following ✓" else "Follow", false, if (following) "Stop following on this PC" else "Follow on this PC") { account.toggleFollow(item) }
-        if (item.login.isNotBlank()) Choice("Channel page", false, "Close the player and open this channel’s videos, clips and details", onPage)
+        TButton(
+            label = if (following) "Following" else "Follow",
+            variant = ButtonVariant.Subtle,
+            icon = if (following) TIcon.HeartFilled else TIcon.Heart,
+            active = following,
+            compact = true,
+            description = if (following) "Stop following on this PC" else "Follow on this PC",
+        ) { account.toggleFollow(item) }
     }
-    if (item.kind == HelixKind.VIDEO && play.returnLive == null || play.clip)
-        Choice(if (account.shelf.isSaved(item)) "Saved ✓" else "Save", false) { account.toggleSaved(item) }
+
+    if (item.kind == HelixKind.VIDEO && play.returnLive == null || play.clip) {
+        val saved = account.shelf.isSaved(item)
+        TButton(
+            label = if (saved) "Saved" else "Save",
+            variant = ButtonVariant.Subtle,
+            icon = TIcon.Saved,
+            active = saved,
+            compact = true,
+        ) { account.toggleSaved(item) }
+    }
+
     val recording = if (play.live) account.downloads.all.firstOrNull { it.live && it.active && it.item.login == item.login } else null
-    if (recording != null) Choice("Stop recording", true) { account.downloads.stop(recording) }
-    else Choice(if (play.live) "Record" else "Download", false, if (play.live) "Record this stream" else "Download this video") { account.downloading = item }
-    if (play.live) {
-        var listing by remember { mutableStateOf(false) }
-        Choice("Viewers", false, "See who is in the chat") { listing = true }
-        if (listing) ViewerListDialog(item.login) { listing = false }
-        if (item.login.isNotBlank()) Choice("Twitch chat", false, "Open Twitch’s own chat, for voting and Channel Points", onTwitchChat)
+    if (recording != null) {
+        TButton("Stop recording", ButtonVariant.Danger, icon = TIcon.Record, compact = true) { account.downloads.stop(recording) }
+    } else {
+        TButton(
+            label = if (play.live) "Record" else "Download",
+            variant = ButtonVariant.Subtle,
+            icon = if (play.live) TIcon.Record else TIcon.Downloads,
+            compact = true,
+            description = if (play.live) "Record this stream" else "Download this video",
+        ) { account.downloading = item }
     }
-    val session = account.session
-    if (play.live && session != null && CLIP_SCOPE in session.scopes && item.broadcasterId.isNotBlank()) {
-        var clipping by remember { mutableStateOf(false) }
-        Choice("Clip", false, "Create a clip") { clipping = true }
-        if (clipping) ClipDialog(session, item) { clipping = false }
-    }
-    var spoilers by remember { mutableStateOf(false) }
+
+    val view = account.shield.view(item, settings.spoilerShield)
     Box {
-        val view = account.shield.view(item, settings.spoilerShield)
-        Choice("Spoilers", view.covered, "Spoiler choices for this channel") { spoilers = true }
+        TButton(
+            label = "Channel",
+            variant = ButtonVariant.Ghost,
+            icon = TIcon.More,
+            active = view.covered,
+            compact = true,
+            description = "More channel actions",
+        ) { moreOpen = true }
+        DropdownMenu(moreOpen, { moreOpen = false }) {
+            if (item.broadcasterId.isNotBlank() && item.login.isNotBlank()) {
+                DropdownMenuItem({ Text("Open channel page") }, { moreOpen = false; onPage() })
+            }
+            if (play.live) {
+                DropdownMenuItem({ Text("Viewers in chat") }, { moreOpen = false; listingViewers = true })
+                if (item.login.isNotBlank()) DropdownMenuItem({ Text("Open Twitch chat (voting / points)") }, { moreOpen = false; onTwitchChat() })
+            }
+            if (canClip) {
+                DropdownMenuItem({ Text("Create clip…") }, { moreOpen = false; clipping = true })
+            }
+            HorizontalDivider()
+            DropdownMenuItem(
+                text = { Text(if (view.covered) "Spoiler Shield active…" else "Spoiler Shield for channel…") },
+                onClick = { moreOpen = false; spoilers = true },
+            )
+        }
         SpoilerMenu(account.shield, item, view, spoilers) { spoilers = false }
     }
 }
@@ -52,21 +223,34 @@ internal fun ChannelControls(account: TwitchAccountState, play: TwitchPlay, sett
 private fun LiveSwitcher(account: TwitchAccountState, current: HelixItem, settings: DesktopSettings) {
     var open by remember { mutableStateOf(false) }
     Box {
-        Choice("Channels", false, "Switch to another live channel") { account.refreshLive(); open = true }
+        TButton("Channels", ButtonVariant.Subtle, icon = TIcon.Channels, trailingIcon = TIcon.ChevronDown, compact = true, description = "Switch to another live channel") {
+            account.refreshLive()
+            open = true
+        }
         DropdownMenu(open, { open = false }, Modifier.widthIn(min = 260.dp, max = 340.dp).heightIn(max = 420.dp)) {
             val rows = account.liveNow.filter { it.broadcasterId != current.broadcasterId }
-            Text(when {
-                account.loadingLive && rows.isEmpty() -> "Loading live channels…"
-                rows.isEmpty() -> "No other channels are live right now."
-                account.livePopular -> "Popular now"
-                else -> "Live channels you follow"
-            }, Modifier.padding(horizontal = 12.dp, vertical = 8.dp), fontSize = 12.sp)
+            Text(
+                when {
+                    account.loadingLive && rows.isEmpty() -> "Loading live channels…"
+                    rows.isEmpty() -> "No other channels are live right now."
+                    account.livePopular -> "Popular now"
+                    else -> "Live channels you follow"
+                },
+                Modifier.padding(horizontal = 12.dp, vertical = 8.dp),
+                color = LocalLook.current.quiet,
+                style = ThystType.caption,
+            )
             for (item in rows) DropdownMenuItem({
                 Column {
-                    Text(item.title, fontSize = 14.sp, fontWeight = FontWeight.SemiBold, maxLines = 1, overflow = TextOverflow.Ellipsis)
-                    val viewers = item.viewers?.takeUnless { account.shield.view(item, settings.spoilerShield).title }?.let { "$it viewers" }
-                    Text(listOfNotNull(item.gameName.ifBlank { null }, viewers).joinToString(" · "), color = LocalLook.current.quiet, fontSize = 12.sp,
-                        maxLines = 1, overflow = TextOverflow.Ellipsis)
+                    Text(item.title, style = ThystType.cardTitle, maxLines = 1, overflow = TextOverflow.Ellipsis)
+                    val viewers = item.viewers?.takeUnless { account.shield.view(item, settings.spoilerShield).title }?.let { "${compactCount(it)} viewers" }
+                    Text(
+                        listOfNotNull(item.gameName.ifBlank { null }, viewers).joinToString(" · "),
+                        color = LocalLook.current.quiet,
+                        style = ThystType.caption,
+                        maxLines = 1,
+                        overflow = TextOverflow.Ellipsis,
+                    )
                 }
             }, { open = false; account.play(item) })
         }

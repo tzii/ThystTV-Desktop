@@ -19,10 +19,11 @@ class LookTest {
 
     @Test fun textCanBeReadInEveryTheme() {
         for ((name, look) in looks) {
-            for (back in listOf(look.page, look.card, look.control, look.highlight, look.glow))
+            for (back in listOf(look.page, look.sidebar, look.card, look.cardHover, look.control, look.highlight, look.glow, look.accentSubtle))
                 for ((what, color) in listOf("text" to look.text, "quiet" to look.quiet, "accent" to look.accent, "good" to look.good, "warning" to look.warning))
                     assertTrue(contrast(color, back) >= 4.5f, "$name: $what on $back is ${contrast(color, back)}")
-            assertTrue(contrast(look.onAccent, look.accent) >= 4.5f, name)
+            assertTrue(contrast(look.onAccent, look.accent) >= 4.5f, "$name: onAccent on accent")
+            assertTrue(contrast(look.onLive, look.live) >= 4.5f, "$name: onLive on live")
             // The colors Twitch gives to names, from one end to the other.
             for (chat in listOf(0xFFFF0000, 0xFF0000FF, 0xFF008000, 0xFFB22222, 0xFFFF7F50, 0xFF9ACD32, 0xFFFF4500, 0xFF2E8B57, 0xFFDAA520, 0xFFD2691E,
                 0xFF5F9EA0, 0xFF1E90FF, 0xFFFF69B4, 0xFF8A2BE2, 0xFF00FF7F, 0xFFFFFFFF, 0xFF000000, 0xFFFFFF00))

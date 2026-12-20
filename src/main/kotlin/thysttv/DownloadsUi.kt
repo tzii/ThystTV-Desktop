@@ -1,5 +1,6 @@
 package thysttv
 
+import androidx.compose.foundation.background
 import androidx.compose.foundation.layout.*
 import androidx.compose.foundation.rememberScrollState
 import androidx.compose.foundation.verticalScroll
@@ -147,6 +148,48 @@ internal fun DownloadDialog(
     )
 }
 
+/** Full-page Downloads & Recordings queue rendered inside the Amethyst Stage shell. */
+@Composable
+internal fun DownloadsView(
+    downloads: TwitchDownloads,
+    shield: SpoilerShield,
+    settings: DesktopSettings,
+    onPlay: (TwitchDownload) -> Unit,
+    onFolder: () -> Unit,
+    onClose: (() -> Unit)? = null,
+) {
+    val look = LocalLook.current
+    val scope = rememberCoroutineScope()
+    val folder = downloadFolder(settings)
+    BoxWithConstraints(Modifier.fillMaxSize().background(look.page)) {
+        val gutter = if (maxWidth < 640.dp) 14.dp else 28.dp
+        Column(Modifier.fillMaxSize()) {
+            Row(
+                Modifier.fillMaxWidth().height(48.dp).padding(horizontal = gutter),
+                verticalAlignment = Alignment.CenterVertically,
+                horizontalArrangement = Arrangement.spacedBy(8.dp),
+            ) {
+                Column(Modifier.weight(1f)) {
+                    Text("Downloads", color = look.text, style = ThystType.heading)
+                }
+                TButton("Open folder", ButtonVariant.Subtle, icon = TIcon.Folder, compact = true) {
+                    scope.launch(Dispatchers.IO) { runCatching { Files.createDirectories(folder); java.awt.Desktop.getDesktop().open(folder.toFile()) } }
+                }
+                TButton("Change folder", ButtonVariant.Subtle, compact = true, onClick = onFolder)
+                onClose?.let { TButton("Done", ButtonVariant.Secondary, compact = true, onClick = it) }
+            }
+            HorizontalDivider(color = look.line)
+            Column(
+                Modifier.fillMaxSize().verticalScroll(rememberScrollState()).padding(horizontal = gutter, vertical = 20.dp),
+                verticalArrangement = Arrangement.spacedBy(12.dp),
+            ) {
+                Text("Saving to $folder", color = look.quiet, style = ThystType.caption, maxLines = 1, overflow = TextOverflow.Ellipsis)
+                DownloadsContent(downloads, shield, settings, onPlay)
+            }
+        }
+    }
+}
+
 @Composable
 internal fun DownloadsDialog(
     downloads: TwitchDownloads, shield: SpoilerShield, settings: DesktopSettings,
@@ -156,7 +199,7 @@ internal fun DownloadsDialog(
     val folder = downloadFolder(settings)
     AlertDialog(
         onDismissRequest = onDismiss,
-        title = { Text("Downloads") },
+        title = { Text("Downloads", style = ThystType.heading) },
         confirmButton = { TextButton(onDismiss) { Text("Done") } },
         dismissButton = {
             Row {
@@ -170,28 +213,45 @@ internal fun DownloadsDialog(
 
 @Composable
 internal fun DownloadsContent(downloads: TwitchDownloads, shield: SpoilerShield, settings: DesktopSettings, onPlay: (TwitchDownload) -> Unit) {
-    Column(Modifier.fillMaxWidth().verticalScroll(rememberScrollState()), verticalArrangement = Arrangement.spacedBy(14.dp)) {
-        if (downloads.all.isEmpty()) Text("Nothing here yet. Use Download on a video or clip, or Record on a live stream or a channel’s page.")
+    val look = LocalLook.current
+    Column(Modifier.fillMaxWidth(), verticalArrangement = Arrangement.spacedBy(12.dp)) {
+        if (downloads.all.isEmpty()) {
+            TSectionCard(
+                title = "No downloads or recordings yet",
+                subtitle = "Use the overflow menu (⋯) on any video, clip, or live stream to download or record it locally.",
+            ) {}
+        }
         for (download in downloads.all) key(download.id) {
             val item = download.item
             val hidden = shield.view(item, settings.spoilerShield).title
-            Column(Modifier.fillMaxWidth(), verticalArrangement = Arrangement.spacedBy(4.dp)) {
-                Text(if (hidden || download.live) "@${item.login}" else item.title, maxLines = 1, overflow = TextOverflow.Ellipsis, fontWeight = FontWeight.SemiBold)
-                Text(downloadState(download), fontSize = 13.sp, color = MaterialTheme.colorScheme.onSurfaceVariant)
-                download.message?.let { Text(it, fontSize = 13.sp, color = if (download.status == DownloadStatus.Failed) MaterialTheme.colorScheme.error else MaterialTheme.colorScheme.onSurfaceVariant) }
-                if (download.active) download.fraction?.let { LinearProgressIndicator({ it }, Modifier.fillMaxWidth()) } ?: LinearProgressIndicator(Modifier.fillMaxWidth())
-                Row {
+            TSectionCard {
+                Row(Modifier.fillMaxWidth(), verticalAlignment = Alignment.CenterVertically, horizontalArrangement = Arrangement.spacedBy(10.dp)) {
+                    TChannelAvatar(item.login.ifBlank { item.title }, size = 32.dp, live = download.live && download.active)
+                    Column(Modifier.weight(1f), verticalArrangement = Arrangement.spacedBy(2.dp)) {
+                        Text(if (hidden || download.live) "@${item.login}" else item.title, color = look.text, style = ThystType.title, maxLines = 1, overflow = TextOverflow.Ellipsis)
+                        Text(downloadState(download), color = look.quiet, style = ThystType.caption)
+                    }
                     when (download.status) {
-                        DownloadStatus.Done -> TextButton({ onPlay(download) }) { Text("Play") }
-                        DownloadStatus.Waiting, DownloadStatus.Running -> TextButton({ downloads.stop(download) }) {
-                            Text(if (!download.live) "Pause" else if (download.idle) "Stop waiting" else "Stop recording")
+                        DownloadStatus.Done -> TButton("Play", ButtonVariant.Primary, icon = TIcon.Play, compact = true) { onPlay(download) }
+                        DownloadStatus.Waiting, DownloadStatus.Running -> TButton(
+                            label = if (!download.live) "Pause" else if (download.idle) "Stop waiting" else "Stop",
+                            variant = ButtonVariant.Danger,
+                            compact = true,
+                        ) { downloads.stop(download) }
+                        else -> if (!download.live) TButton("Resume", ButtonVariant.Primary, compact = true) { downloads.resume(download) }
+                    }
+                    if (!(download.live && download.active)) {
+                        TButton(if (download.status == DownloadStatus.Done) "Remove" else "Delete", ButtonVariant.Ghost, compact = true) {
+                            downloads.remove(download)
                         }
-                        else -> if (!download.live) TextButton({ downloads.resume(download) }) { Text("Resume") }
                     }
-                    // A recording is stopped first, so it can't be thrown away by mistake.
-                    if (!(download.live && download.active)) TextButton({ downloads.remove(download) }) {
-                        Text(if (download.status == DownloadStatus.Done) "Remove from list" else "Delete")
-                    }
+                }
+                download.message?.let {
+                    Text(it, style = ThystType.caption, color = if (download.status == DownloadStatus.Failed) look.warning else look.quiet)
+                }
+                if (download.active) {
+                    download.fraction?.let { LinearProgressIndicator({ it }, Modifier.fillMaxWidth(), color = look.accent) }
+                        ?: LinearProgressIndicator(Modifier.fillMaxWidth(), color = look.accent)
                 }
             }
         }

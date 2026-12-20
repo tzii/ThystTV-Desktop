@@ -1,18 +1,16 @@
 package thysttv
 
 import androidx.compose.foundation.background
+import androidx.compose.foundation.border
 import androidx.compose.foundation.layout.*
 import androidx.compose.foundation.rememberScrollState
-import androidx.compose.foundation.selection.selectable
-import androidx.compose.foundation.selection.selectableGroup
 import androidx.compose.foundation.selection.toggleable
-import androidx.compose.foundation.shape.RoundedCornerShape
 import androidx.compose.foundation.verticalScroll
 import androidx.compose.material3.AlertDialog
 import androidx.compose.material3.Button
-import androidx.compose.material3.MaterialTheme
-import androidx.compose.material3.Slider
+import androidx.compose.material3.HorizontalDivider
 import androidx.compose.material3.Switch
+import androidx.compose.material3.SwitchDefaults
 import androidx.compose.material3.Text
 import androidx.compose.material3.TextButton
 import androidx.compose.runtime.*
@@ -113,7 +111,6 @@ class DesktopSettingsStore(private val path: Path = defaultPath()) {
                 quality = fields["quality"] ?: defaults.quality,
                 animatedEmotes = fields["animatedEmotes"]?.toBooleanStrictOrNull() ?: defaults.animatedEmotes,
                 emoteServices = fields["emoteServices"]?.split(',')?.let { names -> EmoteService.entries.filter { it.name in names }.toSet() }
-                    // Earlier versions had one switch for all of them.
                     ?: if (fields["thirdPartyEmotes"] == "false") emptySet() else defaults.emoteServices,
                 sevenTvStyles = fields["sevenTvStyles"]?.toBooleanStrictOrNull() ?: defaults.sevenTvStyles,
                 recentMessages = fields["recentMessages"]?.toBooleanStrictOrNull() ?: defaults.recentMessages,
@@ -194,6 +191,231 @@ class DesktopSettingsStore(private val path: Path = defaultPath()) {
     }
 }
 
+/** Full-page categorized desktop Settings screen rendered directly inside the Amethyst Stage shell. */
+@Composable
+internal fun DesktopSettingsView(
+    settings: DesktopSettings,
+    onChange: (DesktopSettings) -> Unit,
+    onClose: (() -> Unit)? = null,
+    more: @Composable ColumnScope.() -> Unit = {},
+) {
+    val look = LocalLook.current
+    var draft by remember(settings) { mutableStateOf(settings.normalized()) }
+    val dirty = draft != settings.normalized()
+
+    BoxWithConstraints(Modifier.fillMaxSize().background(look.page)) {
+        val wide = maxWidth >= 820.dp
+        val gutter = if (maxWidth < 640.dp) 14.dp else 28.dp
+        Column(Modifier.fillMaxSize()) {
+            // Crisp 48dp top header bar aligned pixel-for-pixel with the sidebar and browse header
+            Row(
+                Modifier.fillMaxWidth().height(48.dp).padding(horizontal = gutter),
+                verticalAlignment = Alignment.CenterVertically,
+                horizontalArrangement = Arrangement.spacedBy(10.dp),
+            ) {
+                Text("Settings", Modifier.weight(1f), color = look.text, style = ThystType.heading)
+                if (dirty) {
+                    TButton("Discard", ButtonVariant.Ghost, compact = true) { draft = settings.normalized() }
+                    TButton(
+                        label = "Save changes",
+                        variant = ButtonVariant.Primary,
+                        icon = TIcon.Check,
+                        compact = true,
+                    ) { onChange(draft.normalized()) }
+                } else {
+                    Row(
+                        verticalAlignment = Alignment.CenterVertically,
+                        horizontalArrangement = Arrangement.spacedBy(6.dp),
+                        modifier = Modifier.padding(horizontal = 6.dp),
+                    ) {
+                        TIconGlyph(TIcon.Check, look.good, size = 14.dp)
+                        Text("All changes saved", color = look.quiet, style = ThystType.caption)
+                    }
+                }
+                onClose?.let {
+                    TButton("Done", ButtonVariant.Secondary, compact = true, onClick = {
+                        if (dirty) onChange(draft.normalized())
+                        it()
+                    })
+                }
+            }
+            HorizontalDivider(color = look.line)
+
+            Column(
+                Modifier
+                    .fillMaxSize()
+                    .verticalScroll(rememberScrollState())
+                    .padding(horizontal = gutter, vertical = 16.dp),
+                verticalArrangement = Arrangement.spacedBy(14.dp),
+            ) {
+                if (wide) {
+                    Row(Modifier.fillMaxWidth(), horizontalArrangement = Arrangement.spacedBy(14.dp)) {
+                        Column(Modifier.weight(1f), verticalArrangement = Arrangement.spacedBy(14.dp)) {
+                            PlaybackSettingsCard(draft) { draft = it }
+                            SpoilerShieldSettingsCard(draft) { draft = it }
+                            AppearanceSettingsCard(draft) { draft = it }
+                        }
+                        Column(Modifier.weight(1f), verticalArrangement = Arrangement.spacedBy(14.dp)) {
+                            ChatSettingsCard(draft) { draft = it }
+                            EmotesSettingsCard(draft) { draft = it }
+                            SystemSettingsCard(draft, more) { draft = it }
+                        }
+                    }
+                } else {
+                    PlaybackSettingsCard(draft) { draft = it }
+                    SpoilerShieldSettingsCard(draft) { draft = it }
+                    AppearanceSettingsCard(draft) { draft = it }
+                    ChatSettingsCard(draft) { draft = it }
+                    EmotesSettingsCard(draft) { draft = it }
+                    SystemSettingsCard(draft, more) { draft = it }
+                }
+            }
+        }
+    }
+}
+
+@Composable
+private fun PlaybackSettingsCard(draft: DesktopSettings, update: (DesktopSettings) -> Unit) {
+    val look = LocalLook.current
+    TSectionCard(title = "Playback & Audio", subtitle = "Stream volume, sound leveling, and captions") {
+        Row(Modifier.fillMaxWidth(), verticalAlignment = Alignment.CenterVertically, horizontalArrangement = Arrangement.spacedBy(10.dp)) {
+            Text("Stream volume", color = look.text, style = ThystType.label, modifier = Modifier.weight(1f))
+            Text(if (draft.muted) "Muted" else "${draft.volume}%", color = look.accent, style = ThystType.tabular)
+            TButton(
+                label = if (draft.muted) "Restore ${draft.lastNonZeroVolume}%" else "Mute",
+                variant = ButtonVariant.Subtle,
+                icon = if (draft.muted) TIcon.VolumeMute else TIcon.VolumeHigh,
+                compact = true,
+            ) { update(draft.toggleMute()) }
+        }
+        TSlider(
+            value = draft.volume.toFloat(),
+            valueRange = 0f..100f,
+            onValueChange = { update(draft.withVolume(it.roundToInt())) },
+            modifier = Modifier.fillMaxWidth().semantics {
+                contentDescription = "Stream volume"
+                stateDescription = if (draft.muted) "Muted" else "${draft.volume}%"
+            },
+        )
+        HorizontalDivider(color = look.line)
+        SettingSwitch("Even sound", draft.evenSound, "Make quiet dialogue louder and sudden peaks quieter") {
+            update(draft.copy(evenSound = it))
+        }
+        SettingSwitch("Captions", draft.captions, "Show closed captions automatically when available") {
+            update(draft.copy(captions = it))
+        }
+        SettingSwitch("Follow raids automatically", draft.followRaids, "Move to the raided channel when watching live") {
+            update(draft.copy(followRaids = it))
+        }
+    }
+}
+
+@Composable
+private fun AppearanceSettingsCard(draft: DesktopSettings, update: (DesktopSettings) -> Unit) {
+    val look = LocalLook.current
+    TSectionCard(title = "Appearance & Alerts", subtitle = "Theme palette and desktop notifications") {
+        Column(verticalArrangement = Arrangement.spacedBy(6.dp)) {
+            Text("Theme", color = look.text, style = ThystType.label)
+            TSegmentedControl(
+                options = ThemeChoice.entries,
+                selected = draft.theme,
+                label = { it.name },
+                fillWidth = true,
+                onSelect = { update(draft.copy(theme = it)) },
+            )
+        }
+        HorizontalDivider(color = look.line)
+        SettingSwitch("Live channel notifications", draft.liveNotices, "Send a Windows notification when a followed channel goes live") {
+            update(draft.copy(liveNotices = it))
+        }
+    }
+}
+
+@Composable
+private fun ChatSettingsCard(draft: DesktopSettings, update: (DesktopSettings) -> Unit) {
+    val look = LocalLook.current
+    TSectionCard(title = "Chat Experience", subtitle = "Overlay style, readability, and moderation display") {
+        Column(verticalArrangement = Arrangement.spacedBy(6.dp)) {
+            Text("Floating chat backdrop", color = look.text, style = ThystType.label)
+            TSegmentedControl(
+                options = ChatMode.entries,
+                selected = draft.chatMode,
+                label = { it.name },
+                fillWidth = true,
+                onSelect = { update(draft.copy(chatMode = it)) },
+            )
+        }
+        Column(verticalArrangement = Arrangement.spacedBy(6.dp)) {
+            Row(Modifier.fillMaxWidth(), verticalAlignment = Alignment.CenterVertically) {
+                Text("Chat text size", color = look.text, style = ThystType.label, modifier = Modifier.weight(1f))
+                Text("${draft.chatFontSize.spSize} pt", color = look.quiet, style = ThystType.tabular)
+            }
+            TSegmentedControl(
+                options = ChatFontSize.entries,
+                selected = draft.chatFontSize,
+                label = { it.name },
+                fillWidth = true,
+                onSelect = { update(draft.copy(chatFontSize = it)) },
+            )
+        }
+        HorizontalDivider(color = look.line)
+        SettingSwitch("Chat timestamps", draft.timestamps, "Show message times next to usernames") {
+            update(draft.copy(timestamps = it))
+        }
+        SettingSwitch("Load recent messages", draft.recentMessages, "Show messages sent just before you joined") {
+            update(draft.copy(recentMessages = it))
+        }
+        SettingSwitch("Show removed messages", draft.removedMessages, "Keep moderator-deleted lines visible with strikethrough") {
+            update(draft.copy(removedMessages = it))
+        }
+        SettingSwitch("Show polls and predictions", draft.voteCards, "Display active channel vote cards above chat") {
+            update(draft.copy(voteCards = it))
+        }
+    }
+}
+
+@Composable
+private fun EmotesSettingsCard(draft: DesktopSettings, update: (DesktopSettings) -> Unit) {
+    val look = LocalLook.current
+    TSectionCard(title = "Emotes & Cosmetics", subtitle = "Third-party emote providers and 7TV name styles") {
+        SettingSwitch("Animated emotes", draft.animatedEmotes, "Play animated GIF and WebP emotes in chat") {
+            update(draft.copy(animatedEmotes = it))
+        }
+        HorizontalDivider(color = look.line)
+        for (service in EmoteService.entries) {
+            SettingSwitch("${service.label} emotes", service in draft.emoteServices) { on ->
+                update(draft.copy(emoteServices = if (on) draft.emoteServices + service else draft.emoteServices - service))
+            }
+        }
+        SettingSwitch("7TV paints, badges & personal emotes", draft.sevenTvStyles, "Displays custom 7TV user cosmetics") {
+            update(draft.copy(sevenTvStyles = it))
+        }
+    }
+}
+
+@Composable
+private fun SpoilerShieldSettingsCard(draft: DesktopSettings, update: (DesktopSettings) -> Unit) {
+    TSectionCard(title = "Spoiler Shield", subtitle = "Hide match results and broadcast details across the app") {
+        SettingSwitch("Hide spoilers everywhere", draft.spoilerShield, "Masks stream titles, thumbnails, and durations") {
+            update(draft.copy(spoilerShield = it))
+        }
+    }
+}
+
+@Composable
+private fun SystemSettingsCard(
+    draft: DesktopSettings,
+    more: @Composable ColumnScope.() -> Unit,
+    update: (DesktopSettings) -> Unit,
+) {
+    TSectionCard(title = "Updates & Data", subtitle = "Version checks, backups, and connection settings") {
+        SettingSwitch("Weekly update checks", draft.updateCheck, "Check GitHub releases once a week for new versions") {
+            update(draft.copy(updateCheck = it))
+        }
+        more()
+    }
+}
+
 @Composable
 fun DesktopSettingsDialog(
     settings: DesktopSettings,
@@ -205,50 +427,18 @@ fun DesktopSettingsDialog(
     var draft by remember(settings) { mutableStateOf(settings.normalized()) }
     AlertDialog(
         onDismissRequest = onDismiss,
-        title = { Text(text = "Settings") },
+        title = { Text(text = "Settings", style = ThystType.heading) },
         text = {
             Column(
                 modifier = Modifier.fillMaxWidth().verticalScroll(rememberScrollState()),
-                verticalArrangement = Arrangement.spacedBy(10.dp),
+                verticalArrangement = Arrangement.spacedBy(12.dp),
             ) {
-                Row(verticalAlignment = Alignment.CenterVertically) {
-                    Text(text = "Stream volume  " + draft.volume + "%", modifier = Modifier.weight(1f))
-                    TextButton(onClick = { draft = draft.toggleMute() }) {
-                        Text(text = if (draft.muted) "Restore " + draft.lastNonZeroVolume + "%" else "Mute")
-                    }
-                }
-                Slider(
-                    value = draft.volume.toFloat(),
-                    onValueChange = { draft = draft.withVolume(it.roundToInt()) },
-                    valueRange = 0f..100f,
-                    steps = 99,
-                    modifier = Modifier.semantics {
-                        contentDescription = "Stream volume"
-                        stateDescription = if (draft.muted) "Muted" else draft.volume.toString() + "%"
-                    },
-                )
-                SettingSwitch("Even sound: quiet parts louder, loud parts quieter", draft.evenSound) { draft = draft.copy(evenSound = it) }
-                SettingSwitch("Captions, when a stream or video has them", draft.captions) { draft = draft.copy(captions = it) }
-                Text(text = "Theme")
-                SettingChoices(ThemeChoice.entries, draft.theme) { draft = draft.copy(theme = it) }
-                SettingSwitch("Notify when followed channels go live", draft.liveNotices) { draft = draft.copy(liveNotices = it) }
-                Text(text = "Floating chat")
-                SettingChoices(ChatMode.entries, draft.chatMode) { draft = draft.copy(chatMode = it) }
-                Text(text = "Chat text size", fontSize = draft.chatFontSize.spSize.sp)
-                SettingChoices(ChatFontSize.entries, draft.chatFontSize) { draft = draft.copy(chatFontSize = it) }
-                SettingSwitch("Chat timestamps", draft.timestamps) { draft = draft.copy(timestamps = it) }
-                SettingSwitch("Animated emotes", draft.animatedEmotes) { draft = draft.copy(animatedEmotes = it) }
-                for (service in EmoteService.entries) SettingSwitch("${service.label} emotes", service in draft.emoteServices) { on ->
-                    draft = draft.copy(emoteServices = if (on) draft.emoteServices + service else draft.emoteServices - service)
-                }
-                SettingSwitch("7TV name colors, badges and personal emotes", draft.sevenTvStyles) { draft = draft.copy(sevenTvStyles = it) }
-                SettingSwitch("Show messages from before you joined", draft.recentMessages) { draft = draft.copy(recentMessages = it) }
-                SettingSwitch("Show what moderators remove, crossed out", draft.removedMessages) { draft = draft.copy(removedMessages = it) }
-                SettingSwitch("Show polls and predictions", draft.voteCards) { draft = draft.copy(voteCards = it) }
-                SettingSwitch("Follow raids to the next channel", draft.followRaids) { draft = draft.copy(followRaids = it) }
-                SettingSwitch("Hide spoilers everywhere", draft.spoilerShield) { draft = draft.copy(spoilerShield = it) }
-                SettingSwitch("Look for a new version every week", draft.updateCheck) { draft = draft.copy(updateCheck = it) }
-                more()
+                PlaybackSettingsCard(draft) { draft = it }
+                SpoilerShieldSettingsCard(draft) { draft = it }
+                AppearanceSettingsCard(draft) { draft = it }
+                ChatSettingsCard(draft) { draft = it }
+                EmotesSettingsCard(draft) { draft = it }
+                SystemSettingsCard(draft, more) { draft = it }
             }
         },
         confirmButton = {
@@ -259,31 +449,25 @@ fun DesktopSettingsDialog(
 }
 
 @Composable
-private fun <T : Enum<T>> SettingChoices(values: List<T>, selected: T, pick: (T) -> Unit) {
-    val colors = MaterialTheme.colorScheme
-    Row(modifier = Modifier.fillMaxWidth().selectableGroup(), horizontalArrangement = Arrangement.spacedBy(6.dp)) {
-        values.forEach { value ->
-            val active = selected == value
-            Box(
-                modifier = Modifier.weight(1f).clip(RoundedCornerShape(12.dp))
-                    .background(if (active) colors.primary else colors.surfaceVariant)
-                    .selectable(selected = active, role = Role.RadioButton, onClick = { pick(value) })
-                    .heightIn(min = 40.dp),
-                contentAlignment = Alignment.Center,
-            ) {
-                Text(text = value.name, fontSize = 13.sp, color = if (active) colors.onPrimary else colors.onSurfaceVariant)
-            }
-        }
-    }
-}
+internal fun SettingSwitch(label: String, enabled: Boolean, change: (Boolean) -> Unit) =
+    SettingSwitch(label, enabled, detail = null, change = change)
 
 @Composable
-internal fun SettingSwitch(label: String, enabled: Boolean, change: (Boolean) -> Unit) {
+internal fun SettingSwitch(label: String, enabled: Boolean, detail: String?, change: (Boolean) -> Unit) {
+    val look = LocalLook.current
     Row(
-        modifier = Modifier.fillMaxWidth().toggleable(value = enabled, role = Role.Switch, onValueChange = change),
+        modifier = Modifier
+            .fillMaxWidth()
+            .clip(ThystShape.sm)
+            .toggleable(value = enabled, role = Role.Switch, onValueChange = change)
+            .padding(vertical = 3.dp),
         verticalAlignment = Alignment.CenterVertically,
+        horizontalArrangement = Arrangement.spacedBy(12.dp),
     ) {
-        Text(text = label, modifier = Modifier.weight(1f))
-        Switch(checked = enabled, onCheckedChange = null)
+        Column(Modifier.weight(1f), verticalArrangement = Arrangement.spacedBy(2.dp)) {
+            Text(text = label, color = look.text, style = ThystType.body)
+            detail?.let { Text(text = it, color = look.quiet, style = ThystType.caption) }
+        }
+        TSwitch(checked = enabled)
     }
 }

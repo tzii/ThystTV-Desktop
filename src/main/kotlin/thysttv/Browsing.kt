@@ -2,7 +2,6 @@ package thysttv
 
 import androidx.compose.foundation.*
 import androidx.compose.foundation.layout.*
-import androidx.compose.foundation.shape.RoundedCornerShape
 import androidx.compose.foundation.text.selection.SelectionContainer
 import androidx.compose.material3.*
 import androidx.compose.runtime.*
@@ -19,7 +18,6 @@ import androidx.compose.ui.text.buildAnnotatedString
 import androidx.compose.ui.text.font.FontWeight
 import androidx.compose.ui.text.style.TextDecoration
 import androidx.compose.ui.unit.dp
-import androidx.compose.ui.unit.sp
 import kotlinx.coroutines.delay
 import java.net.URI
 import java.text.NumberFormat
@@ -96,13 +94,16 @@ internal fun keptFor(expiresAt: Long, now: Long = System.currentTimeMillis()): S
     return if (expiresAt <= now) "deleted by Twitch" else if (days == 0L) "less than a day left" else if (days == 1L) "1 day left" else "$days days left"
 }
 
+internal val LocalClockMillis = staticCompositionLocalOf<() -> Long> { System::currentTimeMillis }
+
 /** How long a stream has been running, like 3 h 5 min. Null while its start isn't known. */
 @Composable
 internal fun uptime(startedAt: Long?): String? {
     if (startedAt == null) return null
-    val minutes by produceState((System.currentTimeMillis() - startedAt) / 60_000, startedAt) {
+    val clock = LocalClockMillis.current
+    val minutes by produceState((clock() - startedAt) / 60_000, startedAt, clock) {
         while (true) {
-            val passed = System.currentTimeMillis() - startedAt
+            val passed = clock() - startedAt
             value = passed / 60_000
             delay(60_000 - passed.mod(60_000L))
         }
@@ -118,7 +119,7 @@ private val channelTabs = listOf(TwitchSection.Videos, TwitchSection.Clips, Twit
 internal val TwitchSection.tabs: List<TwitchSection> get() =
     listOf(searchTabs, gameTabs, channelTabs, listOf(TwitchSection.Games, TwitchSection.MyGames)).find { this in it }.orEmpty()
 
-/** Tabs, sorting and filters of the page shown. */
+/** Compact tabs, sorting, and filters row rendered only when the active section has sub-controls. */
 @Composable
 internal fun BrowseBar(account: TwitchAccountState) {
     val page = account.page
@@ -128,9 +129,21 @@ internal fun BrowseBar(account: TwitchAccountState) {
     fun use(next: BrowseOptions) = account.arrange(next)
     val filters = if (page.section == TwitchSection.Popular) account.shelf.filters else emptyList()
     if (page.section.tabs.isEmpty() && page.section != TwitchSection.Popular && page.section != TwitchSection.Channels) return
-    FlowRow(Modifier.fillMaxWidth().padding(bottom = 12.dp), horizontalArrangement = Arrangement.spacedBy(6.dp), verticalArrangement = Arrangement.spacedBy(6.dp)) {
-        page.section.tabs.forEach { LibraryAction(it.tab, it == page.section) { account.show(it) } }
-        if (page.section.tabs.isNotEmpty() && page.section !in searchTabs) Spacer(Modifier.width(10.dp))
+    FlowRow(
+        Modifier.fillMaxWidth().padding(bottom = 12.dp),
+        horizontalArrangement = Arrangement.spacedBy(8.dp),
+        verticalArrangement = Arrangement.spacedBy(8.dp),
+        itemVerticalAlignment = Alignment.CenterVertically,
+    ) {
+        if (page.section.tabs.isNotEmpty()) {
+            TSegmentedControl(
+                options = page.section.tabs,
+                selected = page.section,
+                label = { it.tab },
+                compact = true,
+                onSelect = { account.show(it) },
+            )
+        }
         when (page.section) {
             TwitchSection.Popular, TwitchSection.Streams -> Picker(StreamOrder.entries, options.streams) { use(options.copy(streams = it)) }
             TwitchSection.Videos, TwitchSection.GameVideos -> {
@@ -143,9 +156,22 @@ internal fun BrowseBar(account: TwitchAccountState) {
         }
         if (page.section in setOf(TwitchSection.Popular, TwitchSection.Streams, TwitchSection.GameVideos, TwitchSection.GameClips)) {
             val active = options.languages.size + options.tags.size
-            LibraryAction(if (active == 0) "Filter" else "Filter  $active", active > 0) { filtering = true }
+            TButton(
+                label = if (active == 0) "Filter" else "Filter ($active)",
+                variant = ButtonVariant.Subtle,
+                icon = TIcon.Filter,
+                active = active > 0,
+                compact = true,
+            ) { filtering = true }
         }
-        filters.forEach { filter -> LibraryAction(filter.name, filter.page == page) { account.load(filter.page) } }
+        filters.forEach { filter ->
+            TButton(
+                label = filter.name,
+                variant = ButtonVariant.Subtle,
+                active = filter.page == page,
+                compact = true,
+            ) { account.load(filter.page) }
+        }
     }
 }
 
@@ -153,24 +179,34 @@ internal fun BrowseBar(account: TwitchAccountState) {
 private fun <T : BrowseChoice> Picker(choices: List<T>, chosen: T, choose: (T) -> Unit) {
     var open by remember { mutableStateOf(false) }
     Box {
-        LibraryAction("${chosen.label}  ▾", false) { open = true }
+        TButton(
+            label = chosen.label,
+            variant = ButtonVariant.Subtle,
+            trailingIcon = TIcon.ChevronDown,
+            compact = true,
+        ) { open = true }
         DropdownMenu(open, { open = false }) {
             choices.forEach { choice ->
-                DropdownMenuItem({ Text(choice.label, fontWeight = if (choice == chosen) FontWeight.Bold else null) }, { open = false; if (choice != chosen) choose(choice) })
+                DropdownMenuItem(
+                    text = { Text(choice.label, fontWeight = if (choice == chosen) FontWeight.Bold else null) },
+                    onClick = { open = false; if (choice != chosen) choose(choice) },
+                )
             }
         }
     }
 }
 
-/** Earlier searches. */
+/** Earlier searches dropdown button. */
 @Composable
 internal fun RecentSearches(account: TwitchAccountState) {
     var open by remember { mutableStateOf(false) }
     if (account.shelf.searches.isEmpty()) return
     Box {
-        LibraryAction("Recent  ▾", false) { open = true }
+        TIconButton(TIcon.History, "Recent searches", size = 30.dp, iconSize = 15.dp) { open = true }
         DropdownMenu(open, { open = false }, Modifier.heightIn(max = 420.dp)) {
-            account.shelf.searches.forEach { text -> DropdownMenuItem({ Text(text) }, { open = false; account.query = text; account.search() }) }
+            account.shelf.searches.forEach { text ->
+                DropdownMenuItem({ Text(text) }, { open = false; account.query = text; account.search() })
+            }
             HorizontalDivider()
             DropdownMenuItem({ Text("Clear recent searches") }, { open = false; account.clearSearches() })
         }
@@ -210,21 +246,23 @@ internal fun FilterDialog(account: TwitchAccountState, findTags: suspend (String
                     if (it.type == KeyEventType.KeyDown && (it.key == Key.Enter || it.key == Key.NumPadEnter) && typed.isNotEmpty()) { add(typed); true } else false
                 }, singleLine = true, placeholder = { Text("Add a tag, such as Speedrun") })
                 if (tags.isNotEmpty() || found.isNotEmpty()) FlowRow(horizontalArrangement = Arrangement.spacedBy(6.dp), verticalArrangement = Arrangement.spacedBy(6.dp)) {
-                    tags.forEach { tag -> LibraryAction("$tag  ✕", true) { tags = tags - tag } }
-                    found.filter { tag -> tags.none { it.equals(tag, true) } }.forEach { tag -> LibraryAction(tag, false) { add(tag) } }
+                    tags.forEach { tag -> TButton("$tag ✕", ButtonVariant.Subtle, active = true, compact = true) { tags = tags - tag } }
+                    found.filter { tag -> tags.none { it.equals(tag, true) } }.forEach { tag -> TButton(tag, ButtonVariant.Subtle, compact = true) { add(tag) } }
                 }
-                if (tags.size > 1) Text("Streams with all of these tags are shown.", color = LocalLook.current.quiet, fontSize = 12.sp)
+                if (tags.size > 1) Text("Streams with all of these tags are shown.", color = LocalLook.current.quiet, style = ThystType.caption)
             }
-            Text("Languages", fontWeight = FontWeight.SemiBold, fontSize = 14.sp)
+            Text("Languages", style = ThystType.label)
             FlowRow(horizontalArrangement = Arrangement.spacedBy(6.dp), verticalArrangement = Arrangement.spacedBy(6.dp)) {
                 streamLanguages.forEach { (code, name) ->
-                    LibraryAction(name, code in languages) { languages = if (code in languages) languages - code else languages + code }
+                    TButton(name, ButtonVariant.Subtle, active = code in languages, compact = true) {
+                        languages = if (code in languages) languages - code else languages + code
+                    }
                 }
             }
             if (streams) {
-                if (saved != null) LibraryAction("Delete the saved filter “${saved.name}”", false) { account.forget(saved) }
+                if (saved != null) TButton("Delete saved filter “${saved.name}”", ButtonVariant.Ghost, compact = true) { account.forget(saved) }
                 else if (chosen().let { it.languages.isNotEmpty() || it.tags.isNotEmpty() })
-                    LibraryAction("Save this filter", false) { account.keepFilter(chosen()) }
+                    TButton("Save this filter", ButtonVariant.Subtle, compact = true) { account.keepFilter(chosen()) }
             }
         }
     }, confirmButton = { TextButton({ onClose(); account.arrange(chosen()) }) { Text("Show") } }, dismissButton = {
@@ -249,7 +287,7 @@ private fun LinkedText(text: String, modifier: Modifier = Modifier) {
         for ((range, url) in chatLinks(text)) addLink(LinkAnnotation.Url(url, TextLinkStyles(SpanStyle(color = accent, textDecoration = TextDecoration.Underline))) {
             openInBrowser(url)
         }, range.first, range.last + 1)
-    }, modifier, color = LocalLook.current.text, fontSize = 14.sp, lineHeight = 20.sp)
+    }, modifier, color = LocalLook.current.text, style = ThystType.body)
 }
 
 /** What a channel tells about itself on Twitch. */
@@ -257,27 +295,44 @@ private fun LinkedText(text: String, modifier: Modifier = Modifier) {
 internal fun AboutPage(about: ChannelAbout, openTeam: (String, String) -> Unit, modifier: Modifier) {
     val look = LocalLook.current
     Column(modifier.verticalScroll(rememberScrollState()).padding(bottom = 22.dp), verticalArrangement = Arrangement.spacedBy(14.dp)) {
-        Row(Modifier.fillMaxWidth().clip(RoundedCornerShape(14.dp)).background(look.card).padding(18.dp), horizontalArrangement = Arrangement.spacedBy(18.dp)) {
-            Picture(about.channel.thumbnail, Modifier.size(92.dp).clip(RoundedCornerShape(46.dp)))
+        Row(
+            Modifier.fillMaxWidth().clip(ThystShape.lg).background(look.card).border(1.dp, look.line, ThystShape.lg).padding(18.dp),
+            horizontalArrangement = Arrangement.spacedBy(18.dp),
+        ) {
+            Picture(about.channel.thumbnail, Modifier.size(84.dp).clip(ThystShape.pill))
             Column(Modifier.weight(1f), verticalArrangement = Arrangement.spacedBy(6.dp)) {
-                Text(listOfNotNull(about.role, about.followers?.let { "${counted(it)} followers" }).joinToString("  ·  "), color = look.text, fontSize = 15.sp, fontWeight = FontWeight.SemiBold)
-                Text(listOfNotNull(about.created?.let { "On Twitch since ${shownDay(it)}" },
-                    if (about.channel.live) "Live now" else about.lastLive?.let { "Last live on ${shownDay(it)}" }).joinToString("  ·  "), color = look.quiet, fontSize = 13.sp)
+                Text(
+                    listOfNotNull(about.role, about.followers?.let { "${counted(it)} followers" }).joinToString("  ·  "),
+                    color = look.text, style = ThystType.title,
+                )
+                Text(
+                    listOfNotNull(
+                        about.created?.let { "On Twitch since ${shownDay(it)}" },
+                        if (about.channel.live) "Live now" else about.lastLive?.let { "Last live on ${shownDay(it)}" },
+                    ).joinToString("  ·  "),
+                    color = look.quiet, style = ThystType.bodySmall,
+                )
                 if (about.description.isNotEmpty()) SelectionContainer { LinkedText(about.description) }
                 FlowRow(horizontalArrangement = Arrangement.spacedBy(6.dp), verticalArrangement = Arrangement.spacedBy(6.dp)) {
-                    about.team?.let { (name, label) -> LibraryAction("Team: $label", false) { openTeam(name, label) } }
-                    about.links.forEach { (title, url) -> LibraryAction("$title ↗", false) { openInBrowser(url) } }
+                    about.team?.let { (name, label) -> TButton("Team: $label", ButtonVariant.Subtle, compact = true) { openTeam(name, label) } }
+                    about.links.forEach { (title, url) -> TButton(title, ButtonVariant.Subtle, trailingIcon = TIcon.ExternalLink, compact = true) { openInBrowser(url) } }
                 }
             }
         }
         FlowRow(horizontalArrangement = Arrangement.spacedBy(14.dp), verticalArrangement = Arrangement.spacedBy(14.dp)) {
             about.panels.forEach { panel ->
-                Column(Modifier.width(344.dp).clip(RoundedCornerShape(14.dp)).background(look.card).padding(12.dp), verticalArrangement = Arrangement.spacedBy(8.dp)) {
-                    if (panel.title.isNotEmpty()) Text(panel.title, color = look.text, fontSize = 16.sp, fontWeight = FontWeight.Bold)
+                Column(
+                    Modifier.width(340.dp).clip(ThystShape.lg).background(look.card).border(1.dp, look.line, ThystShape.lg).padding(14.dp),
+                    verticalArrangement = Arrangement.spacedBy(8.dp),
+                ) {
+                    if (panel.title.isNotEmpty()) Text(panel.title, color = look.text, style = ThystType.title)
                     val open = panel.link?.let { { openInBrowser(it) } }
-                    Picture(panel.picture, if (open == null) Modifier.fillMaxWidth() else Modifier.fillMaxWidth().clickable(onClickLabel = "Open the link", onClick = open),
-                        panel.title.ifEmpty { panel.link?.let { URI(it).host } }) {
-                        if (open != null) LibraryAction("${panel.link.let { URI(it).host.removePrefix("www.") }} ↗", false, open)
+                    Picture(
+                        panel.picture,
+                        if (open == null) Modifier.fillMaxWidth() else Modifier.fillMaxWidth().clickable(onClickLabel = "Open the link", onClick = open),
+                        panel.title.ifEmpty { panel.link?.let { URI(it).host } },
+                    ) {
+                        if (open != null) TButton(panel.link.let { URI(it).host.removePrefix("www.") }, ButtonVariant.Subtle, trailingIcon = TIcon.ExternalLink, compact = true, onClick = open)
                     }
                     val text = remember(panel) { plainPanel(panel.text) }
                     if (text.isNotEmpty()) SelectionContainer { LinkedText(text) }
@@ -289,6 +344,9 @@ internal fun AboutPage(about: ChannelAbout, openTeam: (String, String) -> Unit, 
 
 @Composable
 private fun Picture(url: String, modifier: Modifier, label: String? = null, without: @Composable () -> Unit = { Spacer(modifier) }) {
-    val picture by produceState<ImageBitmap?>(null, url) { if (url.isNotEmpty()) value = fetchThumbnail(url) }
+    val loader = LocalThumbnailLoader.current
+    val picture by produceState<ImageBitmap?>(loader.peek(url), url, loader) {
+        value = loader.peek(url) ?: if (url.isNotEmpty()) loader.load(url) else null
+    }
     picture?.let { Image(it, label, modifier, contentScale = ContentScale.FillWidth) } ?: without()
 }

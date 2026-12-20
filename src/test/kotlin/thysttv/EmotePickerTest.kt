@@ -114,13 +114,13 @@ class EmotePickerTest {
                 }
             }
             draw("ThystTV-Desktop-emotes-closed.png")
-            click(80f, 472f)
+            click(80f, 479f)
             write("hey")
-            click(287f, 472f)
+            click(338f, 479f)
             draw("ThystTV-Desktop-emotes-open.png")
             write("kap")
             draw("ThystTV-Desktop-emotes-search.png")
-            click(32f, 210f)
+            click(48f, 223f)
             scene.sendKeyEvent(KeyEvent(Key.Enter, KeyEventType.KeyDown))
             scene.sendKeyEvent(KeyEvent(Key.Escape, KeyEventType.KeyDown))
             draw()

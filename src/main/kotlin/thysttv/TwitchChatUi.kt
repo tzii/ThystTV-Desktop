@@ -2,6 +2,8 @@ package thysttv
 
 import androidx.compose.foundation.Canvas
 import androidx.compose.foundation.background
+import androidx.compose.foundation.border
+import androidx.compose.foundation.text.BasicTextField
 import androidx.compose.foundation.text.InlineTextContent
 import androidx.compose.foundation.text.appendInlineContent
 import androidx.compose.foundation.clickable
@@ -288,29 +290,31 @@ internal fun TwitchChatComposer(
             }
         }
     }
-    Column(Modifier.fillMaxWidth().padding(top = 8.dp), verticalArrangement = Arrangement.spacedBy(4.dp)) {
+    Column(Modifier.fillMaxWidth().padding(top = 6.dp, bottom = 4.dp), verticalArrangement = Arrangement.spacedBy(5.dp)) {
         Box(Modifier.fillMaxWidth().height(1.dp).background(LocalLook.current.line))
-        Text("Posting as @$login. Shared Chat can include other rooms.",
-            color = chatQuiet, fontSize = 11.sp, lineHeight = 14.sp)
-        if (rules.isNotEmpty()) Text(rules.joinToString("  ·  "), color = chatPaper, fontSize = 11.sp, lineHeight = 14.sp)
+        if (rules.isNotEmpty()) {
+            Text(rules.joinToString("  ·  "), color = chatQuiet, style = ThystType.caption, maxLines = 1, overflow = TextOverflow.Ellipsis)
+        }
         composing.reply?.let { answered ->
             Row(Modifier.fillMaxWidth(), verticalAlignment = Alignment.CenterVertically, horizontalArrangement = Arrangement.spacedBy(6.dp)) {
-                Text("Replying to ${answered.author}: ${answered.text}", Modifier.weight(1f), color = chatLilac, fontSize = 12.sp, maxLines = 1, overflow = TextOverflow.Ellipsis)
-                ChatAction("Don’t reply") { if (!sending) composing.reply = null }
+                Text("Replying to ${answered.author}: ${answered.text}", Modifier.weight(1f), color = chatLilac, style = ThystType.caption, maxLines = 1, overflow = TextOverflow.Ellipsis)
+                ChatAction("Cancel") { if (!sending) composing.reply = null }
             }
         }
         if (completions.isNotEmpty()) Row(Modifier.fillMaxWidth().horizontalScroll(rememberScrollState()), horizontalArrangement = Arrangement.spacedBy(4.dp)) {
             val ticker = rememberChatTicker()
             for (choice in completions) ChatAction(choice, known[choice]?.let { emote -> { EmotePicture(emote, animate, ticker, Modifier.height(18.dp).width(22.dp)) } }) { complete(choice) }
         }
-        Row(Modifier.fillMaxWidth(), verticalAlignment = Alignment.CenterVertically,
-            horizontalArrangement = Arrangement.spacedBy(8.dp)) {
-            OutlinedTextField(
+        Row(
+            Modifier.fillMaxWidth(),
+            verticalAlignment = Alignment.CenterVertically,
+            horizontalArrangement = Arrangement.spacedBy(6.dp),
+        ) {
+            val look = LocalLook.current
+            BasicTextField(
                 value = field,
                 onValueChange = { next ->
                     val value = next.text
-                    // Keep the text a single line and reject oversize clipboard input
-                    // without silently cutting it into a different outgoing message.
                     if (value.length <= CHAT_DRAFT_LIMIT && value.none { it.isISOControl() ||
                             it == '\u2028' || it == '\u2029' }) {
                         if (value != draft) result = null
@@ -320,40 +324,56 @@ internal fun TwitchChatComposer(
                             else "Chat messages must fit on one line."
                     }
                 },
-                modifier = Modifier.weight(1f).focusRequester(typing).onPreviewKeyEvent { event ->
-                    val pressed = event.type == KeyEventType.KeyDown
-                    when (event.key) {
-                        // Tab takes the first suggestion instead of leaving the field.
-                        Key.Tab -> completions.isNotEmpty().also { if (it && pressed) complete(completions.first()) }
-                        // Holding Enter must not send an unconfirmed message again; that takes the button.
-                        Key.Enter, Key.NumPadEnter -> true.also { if (pressed && message != unconfirmed) submit() }
-                        // Escape leaves the reply first, and only then does what it does elsewhere.
-                        Key.Escape -> (composing.reply != null && !sending).also { if (it && pressed) composing.reply = null }
-                        else -> false
-                    }
-                }.keepTyping(),
+                modifier = Modifier
+                    .weight(1f)
+                    .height(34.dp)
+                    .focusRequester(typing)
+                    .clip(ThystShape.sm)
+                    .background(look.card)
+                    .border(1.dp, look.line, ThystShape.sm)
+                    .semantics { contentDescription = "Send a chat message as @$login" }
+                    .onPreviewKeyEvent { event ->
+                        val pressed = event.type == KeyEventType.KeyDown
+                        when (event.key) {
+                            Key.Tab -> completions.isNotEmpty().also { if (it && pressed) complete(completions.first()) }
+                            Key.Enter, Key.NumPadEnter -> true.also { if (pressed && message != unconfirmed) submit() }
+                            Key.Escape -> (composing.reply != null && !sending).also { if (it && pressed) composing.reply = null }
+                            else -> false
+                        }
+                    }.keepTyping(),
                 singleLine = true,
                 readOnly = sending,
-                placeholder = { Text("Message", color = chatQuiet, fontSize = 13.sp) },
-                // Nothing can be added while a message is on its way, because the field is emptied after that.
-                trailingIcon = if (emotes.isEmpty() || sending) null else { {
-                    Box {
-                        EmoteButton(chatQuiet) { picking = true }
-                        if (picking) EmotePicker(emotes, recent?.names.orEmpty(), animate, { add(it) }) { picking = false; typing.requestFocus() }
+                cursorBrush = androidx.compose.ui.graphics.SolidColor(chatLilac),
+                textStyle = ThystType.bodySmall.copy(color = chatPaper),
+                decorationBox = { input ->
+                    Row(
+                        Modifier.fillMaxSize().padding(horizontal = 10.dp),
+                        verticalAlignment = Alignment.CenterVertically,
+                        horizontalArrangement = Arrangement.spacedBy(6.dp),
+                    ) {
+                        Box(Modifier.weight(1f), contentAlignment = Alignment.CenterStart) {
+                            if (draft.isEmpty()) Text("Message as @$login…", color = chatQuiet, style = ThystType.bodySmall, maxLines = 1, overflow = TextOverflow.Ellipsis)
+                            input()
+                        }
+                        if (emotes.isNotEmpty() && !sending) {
+                            Box {
+                                EmoteButton(chatQuiet) { picking = true }
+                                if (picking) EmotePicker(emotes, recent?.names.orEmpty(), animate, { add(it) }) { picking = false; typing.requestFocus() }
+                            }
+                        }
                     }
-                } },
-                textStyle = androidx.compose.ui.text.TextStyle(fontSize = 13.sp),
-                colors = OutlinedTextFieldDefaults.colors(
-                    focusedTextColor = chatPaper, unfocusedTextColor = chatPaper,
-                    cursorColor = chatLilac, focusedBorderColor = chatLilac,
-                    unfocusedBorderColor = LocalLook.current.outline,
-                ),
+                },
             )
-            Button(
-                enabled = canSend,
-                colors = ButtonDefaults.buttonColors(containerColor = chatLilac, contentColor = LocalLook.current.onAccent),
-                onClick = { submit() },
-            ) { Text(if (message.isNotEmpty() && message == unconfirmed) "Send again" else "Send") }
+            TIconButton(
+                icon = TIcon.Send,
+                contentDescription = if (message.isNotEmpty() && message == unconfirmed) "Send message again" else "Send message",
+                highlight = canSend,
+                tint = if (canSend) null else chatQuiet.copy(alpha = 0.7f),
+                size = 34.dp,
+                iconSize = 16.dp,
+                strokeWidth = 2.0f,
+                onClick = { if (canSend) submit() },
+            )
         }
         val notice = result ?: when {
             unconfirmed != null && message == unconfirmed -> "Check chat before resending this message."
@@ -361,7 +381,7 @@ internal fun TwitchChatComposer(
             else -> null
         }
         if (notice != null) Text(notice, Modifier.semantics { liveRegion = LiveRegionMode.Polite },
-            color = chatQuiet, fontSize = 11.sp, lineHeight = 14.sp)
+            color = chatQuiet, style = ThystType.caption)
     }
 }
 
@@ -450,12 +470,35 @@ private fun ChatLineText(
     val click = if (onPick == null || row.notice || row.author.isEmpty() || row.userId.isEmpty() && row.login.isEmpty()) Modifier
         // Not clickable(), which would put every message between the buttons when moving with the Tab key.
         else Modifier.pointerHoverIcon(PointerIcon.Hand).pointerInput(row) { detectTapGestures { onPick() } }.semantics { onClick("Show ${row.author}") { onPick(); true } }
-    Column((if (marked) Modifier.clip(RoundedCornerShape(6.dp)).background(look.accent.copy(alpha = if (named) .3f else .14f)).padding(horizontal = 6.dp, vertical = 3.dp) else Modifier)
-        .fillMaxWidth().then(click).alpha(if (row.removed) .6f else 1f)) {
+    Column(
+        (if (marked) Modifier.clip(RoundedCornerShape(6.dp)).background(look.accent.copy(alpha = if (named) .3f else .14f)).padding(horizontal = 6.dp, vertical = 3.dp) else Modifier)
+            .fillMaxWidth().then(click).alpha(if (row.removed) .6f else 1f),
+        verticalArrangement = Arrangement.spacedBy(2.dp),
+    ) {
         (if (row.removed) "Removed by a moderator" else row.label)?.let {
             Text(it, color = look.accent, fontSize = (size - 3).sp, lineHeight = size.sp, fontWeight = FontWeight.SemiBold, style = shadow.copy(textDecoration = null))
         }
-        row.reply?.let { Text("↩ ${it.author}: ${it.text}", color = look.quiet, fontSize = (size - 2).sp, lineHeight = (size + 2).sp, maxLines = 1, overflow = TextOverflow.Ellipsis, style = shadow.copy(textDecoration = null)) }
+        row.reply?.let { reply ->
+            val parentColor = look.readable(Color(defaultNameColor(reply.author) or 0xff000000.toInt()))
+            Row(
+                Modifier.fillMaxWidth().height(IntrinsicSize.Min).padding(bottom = 1.dp),
+                horizontalArrangement = Arrangement.spacedBy(6.dp),
+                verticalAlignment = Alignment.CenterVertically,
+            ) {
+                Box(Modifier.width(2.dp).fillMaxHeight().clip(ThystShape.pill).background(parentColor.copy(alpha = 0.65f)))
+                Text(
+                    buildAnnotatedString {
+                        withStyle(SpanStyle(color = parentColor, fontWeight = FontWeight.SemiBold)) { append("↩ @${reply.author} ") }
+                        withStyle(SpanStyle(color = look.quiet)) { append(reply.text) }
+                    },
+                    fontSize = (size - 1).sp,
+                    lineHeight = (size + 2).sp,
+                    maxLines = 2,
+                    overflow = TextOverflow.Ellipsis,
+                    style = shadow.copy(textDecoration = null),
+                )
+            }
+        }
         Text(body, Modifier.fillMaxWidth(), inlineContent = inline, color = if (row.notice) chatMint else chatPaper, fontSize = size.sp, lineHeight = (size + 5).sp, style = shadow)
     }
 }
