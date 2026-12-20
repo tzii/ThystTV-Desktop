@@ -2,6 +2,7 @@ package thysttv
 
 import kotlinx.coroutines.CompletableDeferred
 import kotlinx.coroutines.cancelAndJoin
+import kotlinx.coroutines.channels.Channel
 import kotlinx.coroutines.flow.collect
 import kotlinx.coroutines.flow.first
 import kotlinx.coroutines.flow.toList
@@ -27,6 +28,7 @@ import kotlin.test.assertIs
 import kotlin.test.assertNotNull
 import kotlin.test.assertNull
 import kotlin.test.assertTrue
+import kotlin.test.fail
 
 class TwitchEmbedHostTest {
     private val video = HelixItem(
@@ -121,7 +123,7 @@ class TwitchEmbedHostTest {
     @Test fun chatFallsBackToTheBrowserAndForgetsItsSignIn() = runBlocking {
         val profile = Files.createTempDirectory("twitch-chat").resolve("twitch-browser")
         val opened = mutableListOf<String>()
-        fun page(child: Child) = TwitchChatPage(this, bridge(child), profile) { opened += it.toString() }
+        fun page(child: Child) = TwitchChatPage(this, bridge(child), profile, browser = { opened += it.toString() })
         suspend fun settle() = coroutineContext.job.children.forEach { it.join() }
 
         page(Child.frames("""{"event":"error","code":"runtime-missing"}""")).show("tester"); settle()
@@ -136,9 +138,51 @@ class TwitchEmbedHostTest {
         Files.createDirectories(profile.resolve("EBWebView/Default"))
         Files.writeString(profile.resolve("EBWebView/Default/Cookies"), "x")
         assertTrue(shown.kept())
-        assertTrue(shown.forget())
+        assertTrue(shown.forget().await())
         assertFalse(Files.exists(profile))
         assertTrue(Files.exists(profile.parent))
+        Files.delete(profile.parent)
+    }
+
+    /** Clicking quickly must never have two windows use the sign-in at once, or one while it is being deleted. */
+    @Test fun chatWindowsAndForgettingWaitForEachOther() = runBlocking<Unit> {
+        val profile = Files.createTempDirectory("twitch-chat").resolve("twitch-browser")
+        val open = AtomicInteger()
+        val signedInAtStart = mutableListOf<Boolean>()
+        val ready = Channel<Unit>(Channel.UNLIMITED)
+        val host = TwitchEmbedHost(locate = { path }, start = { _, _ ->
+            assertEquals(1, open.incrementAndGet(), "One window at a time")
+            signedInAtStart += Files.exists(profile)
+            Files.writeString(Files.createDirectories(profile).resolve("Cookies"), "x")
+            val writer = PipedOutputStream()
+            val child = Child(PipedInputStream(writer)) {
+                Thread.sleep(150) // The browser takes a moment to close, and writes to its files until then.
+                Files.writeString(profile.resolve("Cookies"), "y")
+                open.decrementAndGet()
+                writer.close()
+            }
+            writer.write("{\"event\":\"ready\"}\n".toByteArray())
+            writer.flush()
+            ready.trySend(Unit)
+            child
+        })
+        var recordingClosed = 0
+        val page = TwitchChatPage(this, host, profile, { recordingClosed++ }, browser = { fail("The browser wasn't needed") })
+        withTimeout(10_000) {
+            page.show("one")
+            ready.receive()
+            page.show("two")
+            page.show("three")
+            val forgotten = page.forget()
+            page.show("four")
+            ready.receive()
+            forgotten.join()
+            assertEquals(listOf(false, false), signedInAtStart, "Only the first and the last window opened, the last one signed out")
+            assertEquals(1, recordingClosed)
+            assertTrue(page.forget().await())
+        }
+        assertEquals(0, open.get())
+        assertFalse(Files.exists(profile))
         Files.delete(profile.parent)
     }
 

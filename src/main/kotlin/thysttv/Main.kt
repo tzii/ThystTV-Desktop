@@ -101,7 +101,7 @@ fun main() {
             val windowState = rememberWindowState(width = 1160.dp, height = 750.dp)
             val twitchAccount = rememberTwitchAccount()
             val twitchChatScope = rememberCoroutineScope()
-            val twitchChat = remember { TwitchChatPage(twitchChatScope) }
+            val twitchChat = remember { TwitchChatPage(twitchChatScope, closeRecording = twitchAccount::stopWatching) }
             val playerScope = rememberCoroutineScope()
             remember { PlaylistProxies.start(playerScope) }
             val localResume = remember { LocalResumeStore() }

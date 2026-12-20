@@ -14,7 +14,6 @@ internal sealed class TwitchChatWindow : Form
     private readonly WebView2 view = Empty();
     private readonly System.Windows.Forms.Timer timeout = new() { Interval = 25_000 };
     private CoreWebView2Environment? environment;
-    private Form? popup;
     private bool closed, shown;
     internal bool Failed { get; private set; }
 
@@ -77,7 +76,7 @@ internal sealed class TwitchChatWindow : Form
             if (allowed(e.Uri)) return;
             e.Cancel = true;
             // A popup that may not go anywhere would stay empty.
-            if (window != this && browser.Source == "about:blank") BeginInvoke(window.Close);
+            if (window != this && !closed && browser.Source == "about:blank") BeginInvoke(window.Close);
         };
         // A window that asks for a password should say whose page it is.
         browser.SourceChanged += (_, _) => window.Text = Uri.TryCreate(browser.Source, UriKind.Absolute, out var at)
@@ -108,17 +107,18 @@ internal sealed class TwitchChatWindow : Form
             return;
         }
         var later = request.GetDeferral();
+        Form? opened = null;
         try
         {
             // Twitch starts over when the viewer picks another way to sign in.
-            if (sender == view.CoreWebView2) popup?.Close();
-            var opened = popup = new Form { Text = "ThystTV · Twitch", ClientSize = new Size(520, 720), MinimumSize = new Size(340, 420),
+            if (sender == view.CoreWebView2) foreach (var old in OwnedForms) old.Close();
+            opened = new Form { Text = "ThystTV · Twitch", ClientSize = new Size(520, 720), MinimumSize = new Size(340, 420),
                 StartPosition = FormStartPosition.CenterScreen };
             var page = Empty();
             // Sign-in pages count on a browser's white background.
             page.DefaultBackgroundColor = Color.White;
             opened.Controls.Add(page);
-            opened.FormClosed += (_, _) => { if (popup == opened) popup = null; opened.Dispose(); };
+            opened.FormClosed += (_, _) => opened.Dispose();
             opened.Show(this);
             await page.EnsureCoreWebView2Async(environment);
             if (closed || opened.IsDisposed) return;
@@ -126,7 +126,7 @@ internal sealed class TwitchChatWindow : Form
             page.CoreWebView2.WindowCloseRequested += (_, _) => opened.Close();
             request.NewWindow = page.CoreWebView2;
         }
-        catch (Exception) { }
+        catch (Exception) { opened?.Close(); } // It would stay empty.
         finally { later.Complete(); }
     }
 
