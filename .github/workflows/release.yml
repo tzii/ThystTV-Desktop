@@ -9,7 +9,11 @@ permissions:
   contents: read
 
 jobs:
+  player-libs:
+    uses: ./.github/workflows/player-libs.yml
+
   release:
+    needs: player-libs
     runs-on: windows-latest
     timeout-minutes: 40
     permissions:
@@ -40,6 +44,10 @@ jobs:
           ./gradlew test --console=plain
           node windows-host/tests/resume-page.test.cjs
           (cd windows-host && dotnet run --project tests/HostTests.csproj)
+      - uses: actions/download-artifact@9000827ccba6bdab643e8b6fd33ac0654aef8333 # v8.0.2
+        with:
+          name: player-libs
+          path: build/player-libs
       - name: Build the ZIP
         run: bash tools/package-windows.sh
       - name: Prepare a draft release
