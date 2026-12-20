@@ -228,7 +228,7 @@ class TwitchOAuthTest {
                     issued
                 }
                 "revoke" -> {
-                    assertEquals(mapOf("client_id" to "desktop", "token" to "newPrivateAccess"), fields(form!!))
+                    assertEquals(mapOf("client_id" to "desktop", "token" to "rotatedToken"), fields(form!!))
                     revokes.incrementAndGet()
                     TwitchAuthReply(200, "")
                 }
@@ -242,6 +242,27 @@ class TwitchOAuthTest {
         auth.revoke(next.first())
         assertEquals(1, revokes.get())
         assertFailsWith<TwitchAuthException> { auth.validate(next.last()) }
+        Unit
+    }
+
+    @Test fun signingOutCancelsTheRenewalKeyAndElseTheAccess() = runBlocking {
+        suspend fun signOut(session: TwitchSession, vararg replies: Int): List<String?> {
+            val cancelled = mutableListOf<String?>()
+            TwitchOAuth(send = { endpoint, _, form ->
+                assertEquals("revoke", endpoint)
+                cancelled += fields(form!!)["token"]
+                TwitchAuthReply(replies[cancelled.size - 1], "{}")
+            }).revoke(session)
+            return cancelled
+        }
+        val s = session()
+        assertEquals(listOf(s.refreshToken), signOut(s, 200))
+        // A key that Twitch no longer knows says nothing about the access.
+        assertEquals(listOf(s.refreshToken, s.accessToken), signOut(session(), 400, 200))
+        assertEquals(listOf(s.refreshToken, s.accessToken), signOut(session(), 400, 400))
+        val old = TwitchSession(s.clientId, s.accessToken, s.userId, s.login, s.scopes, s.expiresAtMillis, null)
+        assertEquals<List<String?>>(listOf(s.accessToken), signOut(old, 200))
+        assertFailsWith<TwitchAuthException> { signOut(session(), 403) }
         Unit
     }
 

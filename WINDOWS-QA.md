@@ -23,7 +23,7 @@ These name the steps by the numbers above.
 - In a recording of 34 hours with 70 marked breaks, it plays across a gap without the time jumping, skips ten seconds back and forward over it, and resumes there. Before this, such a recording could show a time several seconds off, and skipping back over a gap could land after it. The test suite compares 14 jumps in a recording with a gap of 30 seconds, also from a slow server.
 - The launcher starts it, and nothing is left behind after closing it. With a stand-in for Java, it also starts from folders with `&`, `!`, `%` and accents in their name, and speaks up after a move to a folder where Java doesn't start.
 - The test suite finishes an update from a version without a `player` folder that was cut off at any step.
-- Step 7, in a run from source with a real account and the app's own Client ID: signing in with a code, still signed in after a restart, and signing out. Twitch renewed the sign-in three times in a row, as it has to after four hours; the four hours themselves were not waited for. Nothing was posted.
+- Step 7, in a run from source with a real account and the app's own Client ID: signing in with a code, still signed in after a restart, and signing out. Cancelling the renewal key, as **Sign out** does, ended both the renewal and the access at Twitch at once (tried with a script, not from the app). Twitch renewed the sign-in three times in a row, as it has to after four hours; the four hours themselves were not waited for. Nothing was posted.
 - The other steps were not repeated.
 
 **20 December 2026, 0.5.0 ZIP with captions and Even sound**, Windows 11 (26300), 150% scale, one monitor, in a folder with accented letters:

@@ -293,8 +293,13 @@ internal class TwitchOAuth(
         grant.signedOut = true
         grant.pending = null
         grant.latest = null
-        val response = request("revoke", form = encodeForm("client_id" to current.clientId, "token" to current.accessToken))
-        if (response.status != 200 && response.status != 400) throw TwitchAuthException("Twitch couldn’t confirm sign-out.")
+        // Cancelling the renewal key ends the access too. The other way round, the key would go on working.
+        for (token in listOfNotNull(current.refreshToken, current.accessToken)) {
+            val response = request("revoke", form = encodeForm("client_id" to current.clientId, "token" to token))
+            if (response.status == 200) return@withLock
+            // 400: Twitch no longer knows this one.
+            if (response.status != 400) throw TwitchAuthException("Twitch couldn’t confirm sign-out.")
+        }
     }
 
     private suspend fun exchange(
