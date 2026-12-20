@@ -10,12 +10,12 @@ import kotlinx.serialization.json.Json
 import kotlinx.serialization.json.JsonArray
 import kotlinx.serialization.json.JsonObject
 import kotlinx.serialization.json.JsonPrimitive
-import kotlinx.serialization.json.booleanOrNull
 import kotlinx.serialization.json.contentOrNull
 import kotlinx.serialization.json.intOrNull
 import java.net.URI
 import java.net.URLEncoder
 import java.nio.charset.StandardCharsets.UTF_8
+import java.time.Instant
 import javax.net.ssl.HttpsURLConnection
 
 internal enum class HelixKind { STREAM, GAME, CHANNEL, VIDEO, CLIP }
@@ -38,6 +38,8 @@ internal data class HelixItem(
     /** Where a clip was taken from, so its recorded chat can be shown. */
     val sourceVodId: String = "",
     val sourceOffsetMillis: Long = 0,
+    /** When the stream started, or the video or clip was made. */
+    val startedAt: Long? = null,
 )
 
 /** Only safe, local messages cross into the UI, never URLs, error bodies or credentials. */
@@ -48,7 +50,6 @@ internal class HelixReply(val status: Int, val body: String = "")
 private const val HELIX_MAX_PAGE_BYTES = 2 * 1024 * 1024
 private val numericId = Regex("[0-9]{1,20}")
 private val validLogin = Regex("[A-Za-z0-9_]{1,25}")
-private val validClip = Regex("[A-Za-z0-9_-]{1,160}")
 
 private fun invalidHelix(): Nothing = throw HelixException("Twitch returned an unreadable response. Try again.")
 private fun httpError(status: Int) = HelixException(
@@ -92,8 +93,7 @@ internal class TwitchEmote(val name: String, val emote: ChatEmote, val ownerId: 
 private const val MAX_EMOTE_PAGES = 40
 
 /**
- * Session-bound read-only Helix client. No on-disk cache or background requests.
- * Following fetches at most 3 × 100; discovery fetches at most 2 × 30.
+ * What only the account can see, read through Twitch's documented API. Everything public comes from [TwitchGql].
  * See https://dev.twitch.tv/docs/api/reference/
  */
 internal class TwitchHelix(
@@ -109,24 +109,9 @@ internal class TwitchHelix(
         }
     }
 
-    suspend fun following() = pages("streams/followed", mapOf("user_id" to userId), followed = true, parse = ::stream)
+    suspend fun following() = pages("streams/followed", mapOf("user_id" to userId), parse = ::stream)
 
-    suspend fun followedChannels() = pages("channels/followed", mapOf("user_id" to userId), true) {
-        channel(it, followed = true)
-    }
-
-    suspend fun popular(gameId: String? = null) =
-        pages("streams", gameId?.let { mapOf("game_id" to checkedId(it)) }.orEmpty(), parse = ::stream)
-
-    suspend fun games() = pages("games/top", parse = ::game)
-
-    suspend fun search(query: String) = searchPage("search/channels", query) { channel(it, followed = false) }
-
-    suspend fun searchGames(query: String) = searchPage("search/categories", query, ::game)
-
-    suspend fun videos(broadcasterId: String) = pages(
-        "videos", mapOf("user_id" to checkedId(broadcasterId), "sort" to "time"), parse = ::video
-    )
+    suspend fun followedChannels() = pages("channels/followed", mapOf("user_id" to userId), parse = ::channel)
 
     /** A manual check only; associate a public archive by exact stream and broadcaster IDs. */
     suspend fun liveArchive(selection: HelixItem): TwitchLiveArchive? {
@@ -171,17 +156,6 @@ internal class TwitchHelix(
         found.values.toList()
     } ?: throw HelixException("Twitch took too long to respond. Try again.")
 
-    suspend fun clips(broadcasterId: String) = pages(
-        "clips", mapOf("broadcaster_id" to checkedId(broadcasterId)), parse = ::clip
-    )
-
-    private suspend fun searchPage(path: String, query: String, parse: (JsonObject) -> HelixItem?): List<HelixItem> {
-        val text = query.trim()
-        if (text.isEmpty()) return emptyList()
-        if (text.length > 150) throw HelixException("Use a shorter search term.")
-        return pages(path, mapOf("query" to text), parse = parse)
-    }
-
     private fun checkedId(value: String): String {
         if (!numericId.matches(value)) throw HelixException("Choose a valid Twitch channel or category.")
         return value
@@ -218,20 +192,17 @@ internal class TwitchHelix(
 
     private suspend fun pages(
         path: String,
-        params: Map<String, String> = emptyMap(),
-        followed: Boolean = false,
-        first: Int? = null,
-        maxPages: Int? = null,
+        params: Map<String, String>,
+        first: Int = 100,
+        maxPages: Int = 3,
         parse: (JsonObject) -> HelixItem?,
     ): List<HelixItem> = withTimeoutOrNull(35_000) {
         val items = linkedMapOf<String, HelixItem>()
-        val pageSize = first ?: if (followed) 100 else 30
-        val pageCount = maxPages ?: if (followed) 3 else 2
         val seen = mutableSetOf<String>()
-        val query = params.toMutableMap().apply { put("first", pageSize.toString()) }
-        for (page in 1..pageCount) {
+        val query = params.toMutableMap().apply { put("first", first.toString()) }
+        for (page in 1..maxPages) {
             val (rows, cursor) = page(path, query)
-            if (rows.size > pageSize) invalidHelix()
+            if (rows.size > first) invalidHelix()
             for (row in rows) {
                 val item = parse(row as? JsonObject ?: continue) ?: continue
                 // Lists can shift underneath pagination (especially livestreams).
@@ -252,27 +223,15 @@ internal class TwitchHelix(
             HelixKind.STREAM, id, row.label("user_name").ifBlank { login },
             details(row.label("game_name"), row.label("title")),
             user, login, row.count("viewer_count"), row.thumbnail(), live = true, url = url,
-            gameId = row.id("game_id").orEmpty(), gameName = row.label("game_name")
+            gameId = row.id("game_id").orEmpty(), gameName = row.label("game_name"), startedAt = row.time("started_at")
         )
     }
 
-    private fun channel(row: JsonObject, followed: Boolean): HelixItem? {
-        val user = row.id(if (followed) "broadcaster_id" else "id") ?: return null
+    private fun channel(row: JsonObject): HelixItem? {
+        val user = row.id("broadcaster_id") ?: return null
         val login = row.login("broadcaster_login") ?: return null
         val url = TwitchLink.parse(login)?.url ?: return null
-        val name = row.label(if (followed) "broadcaster_name" else "display_name")
-        val subtitle = if (followed) "@$login" else details(row.label("game_name"), row.label("title"))
-        return HelixItem(
-            HelixKind.CHANNEL, user, name.ifBlank { login }, subtitle, user, login,
-            thumbnail = row.thumbnail(), live = !followed && row.primitive("is_live")?.booleanOrNull == true,
-            url = url
-        )
-    }
-
-    private fun game(row: JsonObject): HelixItem? {
-        val id = row.id("id") ?: return null
-        val name = row.label("name").ifBlank { return null }
-        return HelixItem(HelixKind.GAME, id, name, thumbnail = row.thumbnail(box = true))
+        return HelixItem(HelixKind.CHANNEL, user, row.label("broadcaster_name").ifBlank { login }, "@$login", user, login, url = url)
     }
 
     private fun video(row: JsonObject): HelixItem? {
@@ -284,18 +243,7 @@ internal class TwitchHelix(
             details(row.label("user_name").ifBlank { login }, row.label("created_at").take(10)),
             user, login, thumbnail = row.thumbnail(), url = "https://www.twitch.tv/videos/$id",
             archiveStreamId = row.id("stream_id").takeIf { row.str("type") == "archive" && row.str("viewable") == "public" },
-            vodDurationMillis = parseTwitchVodDuration(row.str("duration")),
-        )
-    }
-
-    private fun clip(row: JsonObject): HelixItem? {
-        val id = row.str("id")?.takeIf(validClip::matches) ?: return null
-        val user = row.id("broadcaster_id") ?: return null
-        val url = TwitchLink.parse("https://clips.twitch.tv/$id")?.url ?: return null
-        return HelixItem(
-            HelixKind.CLIP, id, row.label("title").ifBlank { "Clip" },
-            details(row.label("broadcaster_name"), row.label("created_at").take(10)),
-            user, thumbnail = row.thumbnail(), url = url
+            vodDurationMillis = parseTwitchVodDuration(row.str("duration")), startedAt = row.time("created_at"),
         )
     }
 }
@@ -306,13 +254,14 @@ private fun JsonObject.str(key: String) = primitive(key)?.takeIf { it.isString }
 private fun JsonObject.label(key: String) = str(key).orEmpty().take(500).filterNot(Char::isISOControl).trim()
 private fun JsonObject.id(key: String) = str(key)?.takeIf(numericId::matches)
 private fun JsonObject.login(key: String) = str(key)?.takeIf(validLogin::matches)?.lowercase()
+private fun JsonObject.time(key: String) = str(key)?.let { runCatching { Instant.parse(it).toEpochMilli() }.getOrNull() }
 private fun JsonObject.count(key: String) = primitive(key)?.intOrNull?.takeIf { it >= 0 }
 
-private fun JsonObject.thumbnail(box: Boolean = false): String {
-    val raw = str(if (box) "box_art_url" else "thumbnail_url") ?: return ""
+private fun JsonObject.thumbnail(): String {
+    val raw = str("thumbnail_url") ?: return ""
     if (raw.length !in 1..2048) return ""
     val value = raw.replace("%{width}", "320").replace("%{height}", "180")
-        .replace("{width}", if (box) "180" else "320").replace("{height}", if (box) "240" else "180")
+        .replace("{width}", "320").replace("{height}", "180")
     val uri = try { URI.create(value) } catch (_: IllegalArgumentException) { return "" }
     val host = uri.host?.lowercase() ?: return ""
     if (uri.scheme != "https" || uri.rawAuthority != host || uri.rawQuery != null || uri.rawFragment != null ||

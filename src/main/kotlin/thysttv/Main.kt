@@ -495,6 +495,11 @@ fun main() {
             LaunchedEffect(channelNow) {
                 if (twitch?.play?.live == true) channelEvents(twitch.play.item.broadcasterId).collect(channelNow::apply)
             }
+            LaunchedEffect(channelNow, channelNow.returns) {
+                val item = twitch?.play?.takeIf { it.live }?.item ?: return@LaunchedEffect
+                if (channelNow.returns == 0 && item.startedAt != null) return@LaunchedEffect
+                channelNow.startedAt = try { TwitchGql().channel(item.login)?.startedAt } catch (_: HelixException) { null }
+            }
             LaunchedEffect(channelNow.leaving) {
                 val raid = channelNow.leaving ?: return@LaunchedEffect
                 channelNow.leaving = null
@@ -920,7 +925,8 @@ fun main() {
                             val aspect = if (width > 0 && height > 0) width.toFloat() / height else 16f / 9f
                             val status = error ?: modeNotice ?: if (!active) "Preparing $shownTitle" else
                                 (listOf(shownTitle) + (if (twitch?.play?.live == true && !shielded) channelNow.current(twitch.play.item).let {
-                                    listOfNotNull(it.subtitle.ifBlank { null }, it.viewers?.let { n -> "${java.text.NumberFormat.getIntegerInstance().format(n)} viewers" })
+                                    listOfNotNull(it.subtitle.ifBlank { null }, it.viewers?.let { n -> "${counted(n)} viewers" },
+                                        uptime(it.startedAt)?.let { time -> "live for $time" })
                                 } else emptyList()) + listOfNotNull(diagnostics.ifEmpty { null })).joinToString(" · ")
                             // Read fast-moving progress in the player subtree, not while browsing.
                             val position = if (vod && !shielded && active && playbackMode != "Chat only") {
@@ -1001,7 +1007,13 @@ fun main() {
                                         },
                                         chapters = if (shielded) emptyList() else media.chapters,
                                         onChapter = { seekVideo(it) },
-                                        channel = { ChannelControls(twitchAccount, media.play, settings) })
+                                        channel = {
+                                            ChannelControls(twitchAccount, media.play, settings) {
+                                                goBack()
+                                                // The stream knows the channel's full name, a video only its login.
+                                                twitchAccount.drill(TwitchSection.Videos, media.play.returnLive ?: media.play.item)
+                                            }
+                                        })
                                 } },
                                 onDvrRewind = if (activeDvr != null && current.replay == null && !rewinding && active)
                                     ({ rewindLocalFeed() }) else null,

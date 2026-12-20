@@ -14,12 +14,13 @@ import androidx.compose.ui.unit.sp
 
 /** Controls that concern the channel rather than the picture: other live channels, following, saving, clips and spoilers. */
 @Composable
-internal fun ChannelControls(account: TwitchAccountState, play: TwitchPlay, settings: DesktopSettings) {
+internal fun ChannelControls(account: TwitchAccountState, play: TwitchPlay, settings: DesktopSettings, onPage: () -> Unit) {
     val item = play.item
     if (play.live || play.returnLive != null) LiveSwitcher(account, item, settings)
     if (item.broadcasterId.isNotBlank()) {
         val following = account.shelf.isFollowing(item)
         Choice(if (following) "Following ✓" else "Follow", false, if (following) "Stop following on this PC" else "Follow on this PC") { account.toggleFollow(item) }
+        if (item.login.isNotBlank()) Choice("Channel page", false, "Close the player and open this channel’s videos, clips and details", onPage)
     }
     if (item.kind == HelixKind.VIDEO && play.returnLive == null || play.clip)
         Choice(if (account.shelf.isSaved(item)) "Saved ✓" else "Save", false) { account.toggleSaved(item) }

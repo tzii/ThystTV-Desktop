@@ -33,6 +33,10 @@ private class SampleTwitchGateway : TwitchGateway {
     override suspend fun revoke(session: TwitchSession) { revoked.add(session.userId) }
     override suspend fun validate(session: TwitchSession) = verify(session)
     override suspend fun list(session: TwitchSession, page: CatalogPage) = fetch(session, page)
+    var last = emptyMap<String, Long>()
+    override suspend fun lastLive(channelIds: List<String>) = last
+    var public: suspend (CatalogPage, String?) -> CatalogRows = { _, _ -> CatalogRows(emptyList()) }
+    override suspend fun browse(page: CatalogPage, follows: List<HelixItem>, after: String?) = public(page, after)
 }
 
 @OptIn(ExperimentalComposeUiApi::class)
@@ -255,18 +259,90 @@ class TwitchAccountUiTest {
         assertNull(state.accountError)
     }
 
+    private fun numbered(range: IntRange) = range.map { first.copy(id = "$it", broadcasterId = "$it") }
+
+    @Test fun listsGrowWithoutRepeatingRowsAndCanBeRetried() = runBlocking {
+        val asked = mutableListOf<String?>()
+        val answers = ArrayDeque(listOf(
+            CatalogRows(numbered(1..3), "a"), CatalogRows(numbered(2..3), "b"), CatalogRows(numbered(3..5), "c"), null, CatalogRows(numbered(6..6), "c")))
+        backend.public = { _, after -> asked += after; answers.removeFirst() ?: throw HelixException("busy", 503) }
+        state.load(CatalogPage(TwitchSection.Popular))
+        state.loadMore()
+        assertEquals(listOf("1", "2", "3", "4", "5"), state.rows.map { it.id })
+        assertEquals(listOf(null, "a", "b"), asked, "A page with nothing new is skipped")
+        state.loadMore()
+        assertEquals("busy", state.moreError)
+        assertEquals(5, state.rows.size)
+        state.loadMore()
+        assertNull(state.moreError)
+        assertEquals(6, state.rows.size)
+        state.loadMore()
+        assertEquals(5, asked.size, "The same place again means the end")
+    }
+
+    @Test fun rowsOfAListLeftBehindAreDropped() = runBlocking {
+        val late = CompletableDeferred<CatalogRows>()
+        backend.public = { page, after ->
+            if (after != null) withContext(NonCancellable) { late.await() }
+            else CatalogRows(if (page.section == TwitchSection.Popular) numbered(1..2) else numbered(8..9), "next")
+        }
+        state.load(CatalogPage(TwitchSection.Popular))
+        state.loadMore()
+        assertTrue(state.loadingMore)
+        state.load(CatalogPage(TwitchSection.Games))
+        assertFalse(state.loadingMore)
+        late.complete(CatalogRows(numbered(3..4)))
+        yield()
+        assertEquals(listOf("8", "9"), state.rows.map { it.id })
+    }
+
+    @Test fun tabsKeepTheWayBackAndFiltersAreSaved() = runBlocking {
+        val game = HelixItem(HelixKind.GAME, "743", "Chess", viewers = 9)
+        state.load(CatalogPage(TwitchSection.Games))
+        state.drill(TwitchSection.Streams, game)
+        state.show(TwitchSection.GameClips)
+        assertEquals(ClipPeriod.Week, state.page.options.clips)
+        assertEquals("743", state.page.argument)
+        assertEquals(TwitchSection.Games, state.origin?.section)
+        state.show(TwitchSection.Streams)
+        state.arrange(state.page.options.copy(languages = setOf("DE")))
+        state.keepFilter(state.page.options)
+        val saved = state.shelf.filters.single()
+        assertEquals("Chess · German", saved.name)
+        assertEquals(saved.page, state.page, "The saved filter is shown as chosen")
+        // A video opens its channel, whose tabs stay on that channel.
+        state.drill(TwitchSection.Videos, HelixItem(HelixKind.VIDEO, "5", "A title", broadcasterId = "44", login = "sample"))
+        assertEquals("sample", state.page.heading)
+        state.show(TwitchSection.About)
+        assertEquals("44", state.page.argument)
+        assertNotNull(state.pageError, "This sample knows no channel")
+        assertEquals(TwitchSection.Streams, state.origin?.section)
+    }
+
+    @Test fun followedChannelsCanBeSorted() {
+        val names = listOf("b" to "1", "C" to "2", "a" to "3").map { (name, id) -> HelixItem(HelixKind.CHANNEL, id, name, broadcasterId = id, login = name.lowercase()) }
+        backend.fetch = { _, _ -> names }
+        backend.last = mapOf("2" to 5L, "3" to 9L)
+        state.signIn()
+        fun shown(order: ChannelOrder): String {
+            state.load(CatalogPage(TwitchSection.Channels, options = BrowseOptions(channels = order)))
+            return state.rows.joinToString("") { it.title }
+        }
+        assertEquals(listOf("bCa", "abC", "aCb"), ChannelOrder.entries.map(::shown))
+    }
+
     @Test fun staleSearchCantReplaceNewerCategory() = runBlocking {
-        val delayed = CompletableDeferred<List<HelixItem>>()
-        backend.fetch = { _, page ->
+        val delayed = CompletableDeferred<CatalogRows>()
+        backend.public = { page, _ ->
             if (page.section == TwitchSection.Search) withContext(NonCancellable) { delayed.await() }
-            else listOf(first)
+            else CatalogRows(listOf(first))
         }
         state.signIn()
         state.query = "   art  "
         state.search()
         assertEquals("art", state.page.argument)
-        state.search(games = true)
-        delayed.complete(emptyList())
+        state.show(TwitchSection.SearchGames)
+        delayed.complete(CatalogRows(emptyList()))
         yield()
         assertEquals(TwitchSection.SearchGames, state.page.section)
         assertEquals(listOf(first), state.rows)

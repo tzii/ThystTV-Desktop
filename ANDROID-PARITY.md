@@ -23,7 +23,13 @@ Compared with ThystTV for Android 1.8.0. "Seen" means it was used in the running
 | Sending chat, with `:emote` and `@name` suggestions | Needs a sign-in | Sending seen, tested |
 | Emote picker with recent, channel, Twitch and other emotes | Subscriber emotes need a sign-in made with this version or later | Seen with emotes for everyone, tested; subscriber emotes only tested with sample answers |
 | Polls, predictions and raids | Shown above chat. Voting opens Twitch | Predictions seen; the rest tested with sample messages |
-| Follows on this device, saved items, history, search, links | | Seen, tested |
+| Popular and category lists, sorted and filtered by language and tag, with saved filters | Several tags together mean streams with all of them | Seen, tested |
+| Videos and clips of a category or channel, by kind, order and time span | | Seen, tested |
+| Search for channels, live streams, videos and games, with recent searches | | Seen, tested |
+| Channel page with description, links, panels and team | Also from the player | Seen, tested |
+| New videos from followed channels, sorting followed channels, following categories | Categories are followed on this PC only. Twitch shows the ones an account follows only to its own apps' sign-in | Seen, tested |
+| Stream uptime in lists and in the player | | Seen, tested |
+| Follows on this device, saved items, history, links | | Seen, tested |
 | Spoiler Shield with channel, category and timed rules | | Seen, tested |
 | Downloads and live recording with chat | | Seen, tested |
 | Watch stats with channels, categories and streaks | | Seen, tested |

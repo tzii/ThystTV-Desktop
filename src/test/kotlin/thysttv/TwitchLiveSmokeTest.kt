@@ -55,10 +55,58 @@ abstract class TwitchPlayback {
 
 }
 
+class TwitchBrowsingTest {
+    /** Every list the app offers, with options, against the real service. Output names nobody. */
+    @Test fun everyListLoadsAndGoesOn() = runBlocking<Unit> {
+        requireTwitch()
+        val gql = TwitchGql()
+        val options = BrowseOptions(languages = setOf("EN"), tags = setOf("English"), videos = VideoOrder.Views, type = VideoType.Broadcasts, clips = ClipPeriod.Week)
+        val stream = gql.streams().items.first { it.gameId != null }
+        val game = assertNotNull(stream.gameId)
+        val channel = stream.broadcasterId
+        val lists = mapOf<String, suspend (String?) -> CatalogRows>(
+            "popular" to { gql.streams(after = it) },
+            "popular, filtered" to { gql.streams(options = options.copy(streams = StreamOrder.Recent), after = it) },
+            "categories" to { gql.games(it) },
+            "category live" to { gql.streams(game, options, it) },
+            "category videos" to { gql.gameVideos(game, options, it) },
+            "category clips" to { gql.gameClips(game, options, it) },
+            "found channels" to { gql.search("chess", it) },
+            "found categories" to { gql.searchGames("craft", it) },
+            "found streams" to { gql.searchStreams("chess", it) },
+            "found videos" to { gql.searchVideos("chess", it) },
+        )
+        lists.map { (name, load) ->
+            async {
+                val first = load(null)
+                assertTrue(first.items.isNotEmpty(), name)
+                val next = assertNotNull(first.next, name)
+                val second = load(next)
+                val fresh = second.items.map { it.id } - first.items.map { it.id }.toSet()
+                println("[smoke] $name: ${first.items.size}, then ${second.items.size}, of which ${fresh.size} are new")
+                assertTrue(fresh.isNotEmpty(), "$name goes on")
+            }
+        }.awaitAll()
+        // These can rightly be empty for one channel; they only have to be understood.
+        val videos = gql.videos(channel, options).items
+        val clips = gql.clips(channel, options).items
+        assertTrue(clips.all { it.broadcasterId == channel })
+        val about = assertNotNull(gql.about(channel))
+        val team = gql.streams().items.firstNotNullOfOrNull { gql.about(it.broadcasterId)?.team }
+        val members = team?.let { gql.team(it.first).items.size }
+        val followed = gql.streams().items.map { it.broadcasterId }
+        val fresh = gql.newVideos(followed)
+        assertEquals(fresh.sortedByDescending { it.startedAt ?: 0 }, fresh)
+        println("[smoke] channel: ${videos.size} videos, ${clips.size} clips, ${about.panels.size} panels, ${about.links.size} links; team of $members; " +
+            "${fresh.size} new videos, ${gql.lastLive(followed).size} of ${followed.size} last live, ${gql.searchTags("spe").size} tags")
+        assertTrue(fresh.isNotEmpty() && gql.lastLive(followed).isNotEmpty() && gql.searchTags("spe").isNotEmpty())
+    }
+}
+
 class TwitchLiveRewindTest : TwitchPlayback() {
     /** Ads come first and can last a minute, so several streams start at once and the first to finish decides. */
     @Test fun liveStreamPlaysAndRewinds() = play(limitMillis = 75_000, players = 4) { players ->
-        val streams = TwitchGql().popular()
+        val streams = TwitchGql().streams().items
         val done = CompletableDeferred<Unit>()
         val tries = players.mapIndexed { index, player -> launch { rewind(player, streams[index]); done.complete(Unit) } }
         done.await()
@@ -93,7 +141,7 @@ class TwitchLiveRewindTest : TwitchPlayback() {
 class TwitchLiveRecordingTest : TwitchPlayback() {
     @Test fun liveStreamContinuesFromTheStartOfItsRecording() = play { (player) ->
         val gql = TwitchGql()
-        val (stream, recording) = gql.popular().firstNotNullOf { item ->
+        val (stream, recording) = gql.streams().items.firstNotNullOf { item ->
             // Some channels keep their recordings for subscribers.
             gql.recording(item.login, item.id)?.takeIf {
                 it.lengthMillis > 600_000 && try { TwitchStreams(gql).video(it.videoId); true } catch (_: PlaybackUnavailable) { false }
@@ -126,7 +174,7 @@ class TwitchLiveRecordingTest : TwitchPlayback() {
 class TwitchVideoTest : TwitchPlayback() {
     @Test fun finishedVideoResumesSeeksAndShowsItsChat() = play { (player) ->
         val gql = TwitchGql()
-        val video = gql.popular().firstNotNullOf { stream -> finishedVideo(gql, stream.broadcasterId) }
+        val video = gql.streams().items.firstNotNullOf { stream -> finishedVideo(gql, stream.broadcasterId) }
         val duration = assertNotNull(video.vodDurationMillis)
         val start = duration / 3
         val media = open(player, TwitchPlay(video), start = start)
@@ -149,7 +197,7 @@ class TwitchVideoTest : TwitchPlayback() {
 
     /** Skip subscriber-only and still running recordings. */
     private suspend fun finishedVideo(gql: TwitchGql, channelId: String): HelixItem? {
-        val video = gql.videos(channelId).drop(1).firstOrNull { (it.vodDurationMillis ?: 0) > 30 * 60_000 } ?: return null
+        val video = gql.videos(channelId).items.drop(1).firstOrNull { (it.vodDurationMillis ?: 0) > 30 * 60_000 } ?: return null
         return try {
             TwitchStreams(gql).video(video.id)
             video.takeIf { gql.comments(it.id, 60).lines.isNotEmpty() }
@@ -160,7 +208,7 @@ class TwitchVideoTest : TwitchPlayback() {
 class TwitchClipTest : TwitchPlayback() {
     @Test fun clipPlays() = play { (player) ->
         val gql = TwitchGql()
-        val clip = gql.popular().firstNotNullOf { stream -> gql.clips(stream.broadcasterId).firstOrNull { (it.vodDurationMillis ?: 0) > 5_000 } }
+        val clip = gql.streams().items.firstNotNullOf { stream -> gql.clips(stream.broadcasterId).items.firstOrNull { (it.vodDurationMillis ?: 0) > 5_000 } }
         open(player, TwitchPlay(clip))
         assertTrue((player.mediaProperties.value?.durationMillis ?: 0) > 4_000)
     }
@@ -172,21 +220,21 @@ class TwitchLiveDataTest {
     private fun check(block: suspend CoroutineScope.() -> Unit) = runBlocking { requireTwitch(); withTimeout(40_000, block) }
 
     @Test fun everySignedOutListReturnsItems() = check {
-        val streams = gql.popular()
+        val streams = gql.streams().items
         assertTrue(streams.size > 10 && streams.all { it.live && it.login.isNotBlank() && it.thumbnail.isNotBlank() })
-        val games = gql.games()
+        val games = gql.games().items
         assertTrue(games.size > 10)
-        assertTrue(gql.popular(games.first().id).isNotEmpty())
+        assertTrue(gql.streams(games.first().id).items.isNotEmpty())
         val channel = streams.first()
-        assertTrue(gql.search(channel.login).any { it.login == channel.login })
-        assertTrue(gql.searchGames(games.first().title).isNotEmpty())
+        assertTrue(gql.search(channel.login).items.any { it.login == channel.login })
+        assertTrue(gql.searchGames(games.first().title).items.isNotEmpty())
         assertNotNull(gql.channel(channel.login))
         val live = gql.live(streams.take(3).map { it.broadcasterId })
         assertTrue(live.size >= 2, "Followed channels that are live: ${live.size}")
-        val videos = streams.take(6).flatMap { gql.videos(it.broadcasterId) }
+        val videos = streams.take(6).flatMap { gql.videos(it.broadcasterId).items }
         assertTrue(videos.isNotEmpty())
         assertEquals(videos.first().id, gql.video(videos.first().id)?.id)
-        val clips = streams.take(6).flatMap { gql.clips(it.broadcasterId) }
+        val clips = streams.take(6).flatMap { gql.clips(it.broadcasterId).items }
         assertTrue(clips.isNotEmpty())
         assertEquals(clips.first().id, gql.clip(clips.first().id)?.id)
         // Most videos keep to one category, so look at several at once.
@@ -197,7 +245,7 @@ class TwitchLiveDataTest {
     }
 
     @Test fun qualitiesArriveThroughAnHttpProxyWithAPassword() = check {
-        val login = gql.popular().first().login
+        val login = gql.streams().items.first().login
         TestProxy(connects = true).use { proxy ->
             val settings = PlaylistProxy(proxyToken = true, proxyPlaylist = true, host = "127.0.0.1", port = proxy.port, user = "viewer", password = "p:ss")
             assertTrue(TwitchStreams(proxy = { settings }) { error("Not asked directly") }.live(login).isNotEmpty())
@@ -207,14 +255,14 @@ class TwitchLiveDataTest {
     }
 
     @Test fun channelEventsArriveSignedOut() = check {
-        val stream = gql.popular().first()
+        val stream = gql.streams().items.first()
         val event = channelEvents(stream.broadcasterId).first { it is ChannelEvent.Viewers } as ChannelEvent.Viewers
         println("[smoke] channel events report ${event.count} viewers, the list said ${stream.viewers}")
         assertTrue(event.count > 0)
     }
 
     @Test fun liveChatConnectsAndEmotesDecode() = check {
-        val stream = gql.popular().first()
+        val stream = gql.streams().items.first()
         val assets = loadChatAssets(stream.broadcasterId, services = EmoteService.entries.toSet())
         println("[smoke] ${assets.emotes.size} third-party emotes, ${assets.badges.size} badges")
         assertTrue(assets.emotes.size > 50 && assets.badges.size > 50)
@@ -231,7 +279,7 @@ class TwitchLiveDataTest {
     }
 
     @Test fun sevenTvStylesAndLiveEmotes() = check {
-        val stream = gql.popular().first { channel -> loadChatAssets(channel.broadcasterId, services = EmoteService.entries.toSet()).sevenTv?.owner != null }
+        val stream = gql.streams().items.first { channel -> loadChatAssets(channel.broadcasterId, services = EmoteService.entries.toSet()).sevenTv?.owner != null }
         val set = sevenTvChannel(stream.broadcasterId, ::publicJson)!!
         // 7TV answers a subscription with an acknowledgement; closing the connection would make the flow try again.
         val socket = JdkChatSocket(chatClient, java.net.URI("wss://events.7tv.io/v3"))
@@ -265,7 +313,7 @@ class TwitchLiveDownloadTest : TwitchPlayback() {
         try {
             val gql = TwitchGql()
             val downloads = TwitchDownloads(work)
-            val popular = gql.popular()
+            val popular = gql.streams().items
             val videos = popular.take(6).mapNotNull { gql.recording(it.login, it.id)?.takeIf { found -> found.lengthMillis > 900_000 }?.let { found -> it to found.videoId } }
             val part = videos.take(3).map { (stream, id) ->
                 downloads.start(DownloadRequest(HelixItem(HelixKind.VIDEO, id, "Saved", broadcasterId = stream.broadcasterId, login = stream.login), "360p", 300_000, 420_000), folder)

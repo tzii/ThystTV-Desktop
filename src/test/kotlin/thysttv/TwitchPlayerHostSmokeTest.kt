@@ -23,7 +23,7 @@ class TwitchPlayerHostSmokeTest {
 
     private fun check(embedded: Boolean) = runBlocking {
         assumeTrue("Set THYSTTV_PLAYER_HOST to a built ThystTV.PlayerHost.exe to check it with Twitch", helper != null)
-        val target = assertNotNull(TwitchEmbedTarget.from(TwitchGql().popular().first()))
+        val target = assertNotNull(TwitchEmbedTarget.from(TwitchGql().streams().items.first()))
         val before = profiles()
         val canvas = Canvas()
         val frame = Frame("ThystTV player check")

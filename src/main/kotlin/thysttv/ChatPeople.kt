@@ -70,8 +70,7 @@ private val link = Regex("""(?i)(?<![\w@./:-])(?:https?://[^\s<>"]+|(?:[a-z0-9-]
 internal fun chatLinks(text: String): List<Pair<IntRange, String>> = link.findAll(text).mapNotNull { found ->
     val shown = found.value.trimEnd('.', ',', '!', '?', ';', ':', '\'', ')', ']')
     val url = if (shown.startsWith("http", true) && "://" in shown) shown else "https://$shown"
-    val valid = runCatching { URI(url).let { it.scheme.lowercase() in setOf("http", "https") && !it.host.isNullOrBlank() && it.rawUserInfo == null } }.getOrDefault(false)
-    if (valid) found.range.first until found.range.first + shown.length to url else null
+    if (isWebUrl(url)) found.range.first until found.range.first + shown.length to url else null
 }.toList()
 
 internal fun openInBrowser(url: String) { runCatching { Desktop.getDesktop().browse(URI(url)) } }

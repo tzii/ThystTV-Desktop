@@ -91,33 +91,112 @@ internal data class VodCommentPage(val lines: List<TwitchChatLine>, val next: St
  * No account token is ever sent here; account features stay on the documented Helix API.
  */
 internal class TwitchGql(private val post: suspend (String) -> HelixReply = { gqlPost(it) }) {
-    suspend fun popular(gameId: String? = null): List<HelixItem> {
-        if (gameId == null) return nodes(query("query(\$n:Int){streams(first:\$n){edges{node{$STREAM}}}}",
-            "n" to JsonPrimitive(PAGE)).obj("streams")).mapNotNull(::stream)
-        val data = query("query(\$id:ID!,\$n:Int){game(id:\$id){streams(first:\$n){edges{node{$STREAM}}}}}",
-            "id" to id(gameId), "n" to JsonPrimitive(PAGE))
-        return nodes(data.obj("game")?.obj("streams")).mapNotNull(::stream)
+    /** Live streams everywhere or in one category. */
+    suspend fun streams(gameId: String? = null, options: BrowseOptions = BrowseOptions(), after: String? = null): CatalogRows {
+        val chosen = "o" to buildJsonObject {
+            put("sort", options.streams.code)
+            if (options.languages.isNotEmpty()) putJsonArray("broadcasterLanguages") { options.languages.forEach { add(it) } }
+            if (options.tags.isNotEmpty()) putJsonArray("freeformTags") { options.tags.forEach { add(it) } }
+        }
+        if (gameId == null) return listing("query(\$n:Int,\$a:Cursor,\$o:StreamOptions){streams(first:\$n,after:\$a,options:\$o){${rows(STREAM)}}}",
+            listOf("streams"), after, chosen) { node, _ -> stream(node) }
+        return listing("query(\$id:ID!,\$n:Int,\$a:Cursor,\$o:GameStreamOptions){game(id:\$id){streams(first:\$n,after:\$a,options:\$o){${rows(STREAM)}}}}",
+            listOf("game", "streams"), after, "id" to id(gameId), chosen) { node, _ -> stream(node) }
     }
 
-    suspend fun games(): List<HelixItem> = nodes(query(
-        "query(\$n:Int){games(first:\$n){edges{node{id displayName viewersCount boxArtURL(width:180,height:240)}}}}",
-        "n" to JsonPrimitive(PAGE)).obj("games")).mapNotNull(::game)
+    suspend fun games(after: String? = null): CatalogRows = listing("query(\$n:Int,\$a:Cursor){games(first:\$n,after:\$a){${rows(GAME)}}}",
+        listOf("games"), after) { node, _ -> game(node) }
 
-    suspend fun search(text: String): List<HelixItem> = nodes(query(
-        "query(\$q:String!,\$n:Int){searchUsers(userQuery:\$q,first:\$n){edges{node{id login displayName " +
-            "profileImageURL(width:300) stream{id title viewersCount previewImageURL(width:320,height:180) game{id displayName}}}}}}",
-        "q" to term(text), "n" to JsonPrimitive(PAGE)).obj("searchUsers")).mapNotNull(::channel)
+    suspend fun search(text: String, after: String? = null): CatalogRows =
+        listing("query(\$q:String!,\$n:Int,\$a:Cursor){searchUsers(userQuery:\$q,first:\$n,after:\$a){${rows(CHANNEL)}}}",
+            listOf("searchUsers"), after, "q" to term(text)) { node, _ -> channel(node) }
 
-    suspend fun searchGames(text: String): List<HelixItem> = nodes(query(
-        "query(\$q:String!,\$n:Int){searchCategories(query:\$q,first:\$n){edges{node{id displayName viewersCount " +
-            "boxArtURL(width:180,height:240)}}}}",
-        "q" to term(text), "n" to JsonPrimitive(PAGE)).obj("searchCategories")).mapNotNull(::game)
+    suspend fun searchGames(text: String, after: String? = null): CatalogRows =
+        listing("query(\$q:String!,\$n:Int,\$a:Cursor){searchCategories(query:\$q,first:\$n,after:\$a){${rows(GAME)}}}",
+            listOf("searchCategories"), after, "q" to term(text)) { node, _ -> game(node) }
 
-    suspend fun videos(channelId: String): List<HelixItem> {
-        val user = query("query(\$id:ID!,\$n:Int){user(id:\$id){id login displayName videos(first:\$n,sort:TIME){edges{node{" +
-            "id title createdAt lengthSeconds status broadcastType previewThumbnailURL(width:320,height:180) game{id displayName}}}}}}",
-            "id" to id(channelId), "n" to JsonPrimitive(PAGE)).obj("user") ?: return emptyList()
-        return nodes(user.obj("videos")).mapNotNull { video(it, user) }
+    suspend fun searchStreams(text: String, after: String? = null): CatalogRows =
+        listing("query(\$q:String!,\$n:Int,\$a:Cursor){searchStreams(userQuery:\$q,first:\$n,after:\$a){${rows(STREAM)}}}",
+            listOf("searchStreams"), after, "q" to term(text)) { node, _ -> stream(node) }
+
+    suspend fun searchVideos(text: String, after: String? = null): CatalogRows {
+        val found = query("query(\$q:String!,\$n:Int,\$a:String){searchFor(userQuery:\$q,platform:\"web\",target:{cursor:\$a,index:VOD,limit:\$n})" +
+            "{videos{cursor items{$VIDEO owner{id login displayName}} pageInfo{hasNextPage}}}}",
+            "q" to term(text), "n" to JsonPrimitive(PAGE), "a" to cursor(after)).obj("searchFor")?.obj("videos") ?: notLoaded()
+        return CatalogRows((found["items"] as? JsonArray).orEmpty().mapNotNull { (it as? JsonObject)?.let { node -> video(node, node.obj("owner")) } },
+            found.text("cursor").takeIf { found.more() })
+    }
+
+    /** Tags streamers use that look like [text]. */
+    suspend fun searchTags(text: String): List<String> = nodes(query(
+        "query(\$q:String!){searchFreeformTags(userQuery:\$q,first:10){edges{node{tagName}}}}", "q" to term(text)).obj("searchFreeformTags"))
+        .mapNotNull { it.text("tagName")?.takeIf(streamTag::matches) }
+
+    suspend fun videos(channelId: String, options: BrowseOptions = BrowseOptions(), after: String? = null): CatalogRows =
+        listing("query(\$id:ID!,\$n:Int,\$a:Cursor,\$t:[BroadcastType!],\$s:VideoSort){user(id:\$id){id login displayName " +
+            "videos(first:\$n,after:\$a,types:\$t,sort:\$s){${rows(VIDEO)}}}}", listOf("user", "videos"), after,
+            "id" to id(channelId), *videoOptions(options), parse = ::video)
+
+    suspend fun gameVideos(gameId: String, options: BrowseOptions = BrowseOptions(), after: String? = null): CatalogRows =
+        listing("query(\$id:ID!,\$n:Int,\$a:Cursor,\$t:[BroadcastType!],\$s:VideoSort,\$l:[String!]){game(id:\$id){" +
+            "videos(first:\$n,after:\$a,types:\$t,sort:\$s,languages:\$l){${rows("$VIDEO owner{id login displayName}")}}}}", listOf("game", "videos"), after,
+            "id" to id(gameId), *videoOptions(options), "l" to languages(options)) { node, _ -> video(node, node.obj("owner")) }
+
+    private fun videoOptions(options: BrowseOptions) = arrayOf("s" to JsonPrimitive(options.videos.code),
+        "t" to (options.type.code?.let { JsonArray(listOf(JsonPrimitive(it))) } ?: JsonNull))
+
+    private fun languages(options: BrowseOptions): JsonElement =
+        if (options.languages.isEmpty()) JsonNull else JsonArray(options.languages.map(::JsonPrimitive))
+
+    suspend fun clips(channelId: String, options: BrowseOptions = BrowseOptions(), after: String? = null): CatalogRows =
+        listing("query(\$id:ID!,\$n:Int,\$a:Cursor,\$p:ClipsPeriod){user(id:\$id){id login displayName " +
+            "clips(first:\$n,after:\$a,criteria:{period:\$p}){${rows(CLIP)}}}}", listOf("user", "clips"), after,
+            "id" to id(channelId), "p" to JsonPrimitive(options.clips.code), parse = ::clip)
+
+    suspend fun gameClips(gameId: String, options: BrowseOptions = BrowseOptions(), after: String? = null): CatalogRows =
+        listing("query(\$id:ID!,\$n:Int,\$a:Cursor,\$p:ClipsPeriod,\$l:[Language!]){game(id:\$id){" +
+            "clips(first:\$n,after:\$a,criteria:{period:\$p,languages:\$l}){${rows("$CLIP broadcaster{id login displayName}")}}}}", listOf("game", "clips"), after,
+            "id" to id(gameId), "p" to JsonPrimitive(options.clips.code), "l" to languages(options)) { node, _ -> clip(node, node.obj("broadcaster")) }
+
+    /** The newest videos of several channels together. */
+    suspend fun newVideos(channelIds: List<String>): List<HelixItem> = channelIds.filter(digits::matches).distinct().take(300).chunked(100)
+        .flatMap { ids ->
+            val data = query("query(\$ids:[ID!]){users(ids:\$ids){id login displayName videos(first:3,sort:TIME){edges{node{$VIDEO}}}}}",
+                "ids" to JsonArray(ids.map(::JsonPrimitive)))
+            (data["users"] as? JsonArray).orEmpty().filterIsInstance<JsonObject>().flatMap { user -> nodes(user.obj("videos")).mapNotNull { video(it, user) } }
+        }.sortedByDescending { it.startedAt ?: 0 }.take(150)
+
+    /** When each channel was last live. Channels that never were are left out. */
+    suspend fun lastLive(channelIds: List<String>): Map<String, Long> = channelIds.filter(digits::matches).distinct().chunked(100)
+        .flatMap { ids ->
+            (query("query(\$ids:[ID!]){users(ids:\$ids){id lastBroadcast{startedAt}}}", "ids" to JsonArray(ids.map(::JsonPrimitive)))["users"] as? JsonArray)
+                .orEmpty().filterIsInstance<JsonObject>()
+        }.mapNotNull { user -> user.obj("lastBroadcast")?.time("startedAt")?.let { (user.text("id") ?: return@mapNotNull null) to it.toEpochMilli() } }.toMap()
+
+    suspend fun about(channelId: String): ChannelAbout? {
+        val user = query("query(\$id:ID!){user(id:\$id){$CHANNEL description createdAt followers{totalCount} lastBroadcast{startedAt} " +
+            "roles{isAffiliate isPartner} channel{socialMedias{title url}} " +
+            "panels(hideExtensions:true){...on DefaultPanel{description imageURL linkURL title}} primaryTeam{name displayName}}}",
+            "id" to id(channelId)).obj("user") ?: return null
+        fun JsonObject.web(key: String) = text(key)?.trim()?.takeIf(::isWebUrl)
+        val roles = user.obj("roles")
+        fun role(key: String) = (roles?.get(key) as? JsonPrimitive)?.booleanOrNull == true
+        return ChannelAbout(channel(user) ?: return null, user.prose("description", 2_000), user.obj("followers")?.whole("totalCount"),
+            user.time("createdAt"), user.obj("lastBroadcast")?.time("startedAt"),
+            if (role("isPartner")) "Twitch Partner" else if (role("isAffiliate")) "Twitch Affiliate" else null,
+            (user.obj("channel")?.get("socialMedias") as? JsonArray).orEmpty().mapNotNull { row ->
+                (row as? JsonObject)?.let { it.label("title").ifBlank { null } to it.web("url") }?.let { (title, url) -> if (url == null) null else (title ?: url) to url }
+            }.take(30),
+            (user["panels"] as? JsonArray).orEmpty().filterIsInstance<JsonObject>().map {
+                ChannelPanel(it.label("title"), it.prose("description", 8_000), image(it.text("imageURL")), it.web("linkURL"))
+            }.filter { it.title.isNotEmpty() || it.text.isNotEmpty() || it.picture.isNotEmpty() }.take(60),
+            user.obj("primaryTeam")?.let { team -> team.text("name")?.takeIf(teamName::matches)?.let { it to team.label("displayName").ifBlank { it } } })
+    }
+
+    suspend fun team(name: String, after: String? = null): CatalogRows {
+        if (!teamName.matches(name)) throw HelixException("That team isn’t available on Twitch.")
+        return listing("query(\$t:String!,\$n:Int,\$a:Cursor){team(name:\$t){members(first:\$n,after:\$a){${rows(CHANNEL)}}}}",
+            listOf("team", "members"), after, "t" to JsonPrimitive(name)) { node, _ -> channel(node) }
     }
 
     /** Where a video changes category. A video with a single category has no chapters worth listing. */
@@ -129,13 +208,6 @@ internal class TwitchGql(private val post: suspend (String) -> HelixReply = { gq
             moment.whole("positionMilliseconds")?.takeIf { title.isNotBlank() }?.let { TwitchChapter(title, it) }
         }.sortedBy { it.positionMillis }.takeIf { it.size > 1 }.orEmpty()
 
-    suspend fun clips(channelId: String): List<HelixItem> {
-        val user = query("query(\$id:ID!,\$n:Int){user(id:\$id){id login displayName clips(first:\$n,criteria:{period:ALL_TIME}){" +
-            "edges{node{slug title createdAt durationSeconds viewCount thumbnailURL videoOffsetSeconds video{id} game{id displayName}}}}}}",
-            "id" to id(channelId), "n" to JsonPrimitive(PAGE)).obj("user") ?: return emptyList()
-        return nodes(user.obj("clips")).mapNotNull { clip(it, user) }
-    }
-
     /** The given channels that are live now, with the most watched first. */
     suspend fun live(channelIds: List<String>): List<HelixItem> = channelIds.filter(digits::matches).distinct().chunked(100)
         .flatMap { ids ->
@@ -145,23 +217,19 @@ internal class TwitchGql(private val post: suspend (String) -> HelixReply = { gq
         }.sortedByDescending { it.viewers ?: 0 }
 
     suspend fun channel(login: String): HelixItem? {
-        val data = query("query(\$l:String!){user(login:\$l){id login displayName profileImageURL(width:300) " +
-            "stream{id title viewersCount previewImageURL(width:320,height:180) game{id displayName}}}}", "l" to login(login))
+        val data = query("query(\$l:String!){user(login:\$l){$CHANNEL}}", "l" to login(login))
         return data.obj("user")?.let(::channel)
     }
 
     suspend fun video(videoId: String): HelixItem? {
-        val node = query("query(\$id:ID!){video(id:\$id){id title createdAt lengthSeconds status broadcastType " +
-            "previewThumbnailURL(width:320,height:180) game{id displayName} owner{id login displayName}}}",
-            "id" to id(videoId)).obj("video") ?: return null
-        return video(node, node.obj("owner") ?: return null)
+        val node = query("query(\$id:ID!){video(id:\$id){$VIDEO owner{id login displayName}}}", "id" to id(videoId)).obj("video") ?: return null
+        return video(node, node.obj("owner"))
     }
 
     suspend fun clip(slug: String): HelixItem? {
         if (!clipSlug.matches(slug)) return null
-        val node = query("query(\$s:ID!){clip(slug:\$s){slug title createdAt durationSeconds viewCount thumbnailURL videoOffsetSeconds " +
-            "video{id} game{id displayName} broadcaster{id login displayName}}}", "s" to JsonPrimitive(slug)).obj("clip") ?: return null
-        return clip(node, node.obj("broadcaster") ?: return null)
+        val node = query("query(\$s:ID!){clip(slug:\$s){$CLIP broadcaster{id login displayName}}}", "s" to JsonPrimitive(slug)).obj("clip") ?: return null
+        return clip(node, node.obj("broadcaster"))
     }
 
     /** Twitch links the recording to the exact broadcast, so no matching by time is needed. */
@@ -252,6 +320,27 @@ internal class TwitchGql(private val post: suspend (String) -> HelixReply = { gq
             .filter { it.second.isNotEmpty() })
     }
 
+    /**
+     * One page of the list at [path], such as a category and its streams. Twitch now and then answers a list with
+     * nothing but an error, which must not look like an empty one.
+     */
+    private suspend fun listing(
+        text: String, path: List<String>, after: String?, vararg variables: Pair<String, JsonElement>, parse: (JsonObject, JsonObject) -> HelixItem?,
+    ): CatalogRows {
+        repeat(2) {
+            var owner = query(text, *variables, "n" to JsonPrimitive(PAGE), "a" to cursor(after))
+            for (key in path.dropLast(1)) owner = owner.obj(key) ?: return CatalogRows(emptyList())
+            val list = owner.obj(path.last()) ?: return@repeat
+            val last = (list["edges"] as? JsonArray)?.lastOrNull() as? JsonObject
+            return CatalogRows(nodes(list).mapNotNull { parse(it, owner) }, last?.text("cursor").takeIf { list.more() })
+        }
+        notLoaded()
+    }
+
+    private fun notLoaded(): Nothing = throw HelixException("Twitch couldn’t load this list. Try again.", 503)
+    private fun cursor(value: String?): JsonElement = value?.let(::JsonPrimitive) ?: JsonNull
+    private fun JsonObject.more() = (obj("pageInfo")?.get("hasNextPage") as? JsonPrimitive)?.booleanOrNull == true
+
     private suspend fun query(text: String, vararg variables: Pair<String, JsonElement>): JsonObject =
         send(buildJsonObject { put("query", text); put("variables", JsonObject(variables.toMap())) })
 
@@ -292,7 +381,7 @@ internal class TwitchGql(private val post: suspend (String) -> HelixReply = { gq
             joined(game?.label("displayName"), user.obj("broadcastSettings")?.label("title")),
             user.text("id")?.takeIf(digits::matches) ?: return null, login, node.whole("viewersCount")?.toInt(),
             image(node.text("previewImageURL")), live = true, url = "https://www.twitch.tv/$login",
-            gameId = game?.text("id").orEmpty(), gameName = game?.label("displayName").orEmpty())
+            gameId = game?.text("id").orEmpty(), gameName = game?.label("displayName").orEmpty(), startedAt = node.time("createdAt")?.toEpochMilli())
     }
 
     private fun channel(node: JsonObject): HelixItem? {
@@ -303,26 +392,29 @@ internal class TwitchGql(private val post: suspend (String) -> HelixReply = { gq
         return HelixItem(HelixKind.CHANNEL, id, node.label("displayName").ifBlank { login },
             if (stream == null) "@$login" else joined(game?.label("displayName"), stream.label("title")), id, login,
             stream?.whole("viewersCount")?.toInt(), image(node.text("profileImageURL")), live = stream != null,
-            url = "https://www.twitch.tv/$login", gameId = game?.text("id").orEmpty(), gameName = game?.label("displayName").orEmpty())
+            url = "https://www.twitch.tv/$login", gameId = game?.text("id").orEmpty(), gameName = game?.label("displayName").orEmpty(),
+            startedAt = stream?.time("createdAt")?.toEpochMilli())
     }
 
     private fun game(node: JsonObject): HelixItem? = HelixItem(HelixKind.GAME,
         node.text("id")?.takeIf(digits::matches) ?: return null, node.label("displayName").ifBlank { return null },
         viewers = node.whole("viewersCount")?.toInt(), thumbnail = image(node.text("boxArtURL")))
 
-    private fun video(node: JsonObject, owner: JsonObject): HelixItem? {
+    private fun video(node: JsonObject, owner: JsonObject?): HelixItem? {
+        if (owner == null) return null
         val id = node.text("id")?.takeIf(digits::matches) ?: return null
         val login = owner.text("login")?.takeIf(loginName::matches)?.lowercase() ?: return null
         val game = node.obj("game")
         return HelixItem(HelixKind.VIDEO, id, node.label("title").ifBlank { "Video $id" },
             joined(owner.label("displayName").ifBlank { login }, node.label("createdAt").take(10)),
-            owner.text("id")?.takeIf(digits::matches) ?: return null, login, thumbnail = image(node.text("previewThumbnailURL")),
+            owner.text("id")?.takeIf(digits::matches) ?: return null, login, node.whole("viewCount")?.toInt(), image(node.text("previewThumbnailURL")),
             url = "https://www.twitch.tv/videos/$id",
             vodDurationMillis = node.whole("lengthSeconds")?.times(1000)?.takeIf { it in 1..TWITCH_MAX_RESUME_MS },
-            gameId = game?.text("id").orEmpty(), gameName = game?.label("displayName").orEmpty())
+            gameId = game?.text("id").orEmpty(), gameName = game?.label("displayName").orEmpty(), startedAt = node.time("createdAt")?.toEpochMilli())
     }
 
-    private fun clip(node: JsonObject, owner: JsonObject): HelixItem? {
+    private fun clip(node: JsonObject, owner: JsonObject?): HelixItem? {
+        if (owner == null) return null
         val slug = node.text("slug")?.takeIf(clipSlug::matches) ?: return null
         val login = owner.text("login")?.takeIf(loginName::matches)?.lowercase() ?: return null
         val game = node.obj("game")
@@ -376,8 +468,14 @@ internal class TwitchGql(private val post: suspend (String) -> HelixReply = { gq
     }
 
     private companion object {
-        const val STREAM = "id viewersCount previewImageURL(width:320,height:180) game{id displayName} " +
+        const val STREAM = "id createdAt viewersCount previewImageURL(width:320,height:180) game{id displayName} " +
             "broadcaster{id login displayName broadcastSettings{title}}"
+        const val CHANNEL = "id login displayName profileImageURL(width:300) stream{id createdAt title viewersCount game{id displayName}}"
+        const val GAME = "id displayName viewersCount boxArtURL(width:180,height:240)"
+        const val VIDEO = "id title createdAt lengthSeconds viewCount previewThumbnailURL(width:320,height:180) game{id displayName}"
+        const val CLIP = "slug title createdAt durationSeconds viewCount thumbnailURL videoOffsetSeconds video{id} game{id displayName}"
+        fun rows(fields: String) = "edges{cursor node{$fields}} pageInfo{hasNextPage}"
+        val teamName = Regex("[A-Za-z0-9_-]{1,80}")
     }
 }
 
@@ -388,7 +486,11 @@ private fun JsonObject.text(key: String) = (get(key) as? JsonPrimitive)?.takeIf 
 private fun JsonObject.whole(key: String) = (get(key) as? JsonPrimitive)?.takeUnless { it.isString }?.longOrNull?.takeIf { it >= 0 }
 private fun JsonObject.time(key: String) = text(key)?.let { runCatching { Instant.parse(it) }.getOrNull() }
 private fun JsonObject.label(key: String) = text(key).orEmpty().take(500).filterNot(Char::isISOControl).trim()
+/** Text that can span lines. */
+private fun JsonObject.prose(key: String, limit: Int) = text(key).orEmpty().take(limit).filterNot { it != '\n' && it.isISOControl() }.trim()
 private fun joined(vararg parts: String?) = parts.filter { !it.isNullOrBlank() }.joinToString(" · ")
 private fun image(url: String?) = url?.takeIf { it.length <= 2048 && runCatching { isThumbnailUri(URI(it)) }.getOrDefault(false) }.orEmpty()
-internal fun isSecureUrl(url: String) = url.length <= 8192 &&
-    runCatching { URI(url).let { it.scheme == "https" && !it.host.isNullOrBlank() && it.rawUserInfo == null } }.getOrDefault(false)
+internal fun isSecureUrl(url: String) = isWebUrl(url) && url.startsWith("https:")
+/** An address that may be handed to the browser. */
+internal fun isWebUrl(url: String) = url.length <= 8192 &&
+    runCatching { URI(url).let { it.scheme?.lowercase() in setOf("http", "https") && !it.host.isNullOrBlank() && it.rawUserInfo == null } }.getOrDefault(false)

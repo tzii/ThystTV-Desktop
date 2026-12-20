@@ -226,6 +226,9 @@ internal class ChannelNow(val clock: () -> Long = { System.nanoTime() / 1_000_00
         private set
     var details by mutableStateOf<ChannelEvent.Details?>(null)
         private set
+    private var live by mutableStateOf(true)
+    /** When the stream started, if it wasn't known before or the channel went live again. */
+    var startedAt by mutableStateOf<Long?>(null)
     /** Counts the times the channel went live while this was open. */
     var returns by mutableIntStateOf(0)
         private set
@@ -239,7 +242,10 @@ internal class ChannelNow(val clock: () -> Long = { System.nanoTime() / 1_000_00
         when (event) {
             is ChannelEvent.Viewers -> viewers = event.count
             is ChannelEvent.Details -> details = event
-            is ChannelEvent.Online -> if (event.live) returns++ else viewers = null
+            is ChannelEvent.Online -> {
+                live = event.live
+                if (live) returns++ else viewers = null
+            }
             is ChannelEvent.Raid -> raid.open(event.id, event)
             is ChannelEvent.RaidCancelled -> raid.cancel(event.id)
             // Closing the raid card means staying here.
@@ -265,6 +271,7 @@ internal class ChannelNow(val clock: () -> Long = { System.nanoTime() / 1_000_00
         gameId = details?.gameId?.ifBlank { null } ?: item.gameId,
         gameName = details?.game?.ifBlank { null } ?: item.gameName,
         viewers = viewers ?: item.viewers,
+        startedAt = if (live) startedAt ?: item.startedAt else null,
     )
 }
 

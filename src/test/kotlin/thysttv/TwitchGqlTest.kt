@@ -107,6 +107,82 @@ class TwitchGqlTest {
         assertNull(gql("""{"data":{"user":{"stream":{"id":"7","archiveVideo":null}}}}""").recording("sample", "7"))
     }
 
+    private fun sent(index: Int = requests.lastIndex) = requests[index]["variables"]!!.jsonObject
+    private fun streamRow(id: String, cursor: String?) = """{"cursor":${cursor?.let { "\"$it\"" }},"node":{"id":"$id","createdAt":"2026-01-02T03:04:05Z","viewersCount":12,
+        "broadcaster":{"id":"4$id","login":"Sample$id","displayName":"Sample","broadcastSettings":{"title":"Live"}}}}"""
+
+    @Test fun listsGoOnFromTheLastRowUntilTwitchSaysThereIsNoMore() = runBlocking {
+        fun page(more: Boolean, vararg rows: String) = """{"data":{"streams":{"edges":[${rows.joinToString(",")}],"pageInfo":{"hasNextPage":$more}}}}"""
+        val api = gql(page(true, streamRow("1", null), streamRow("2", "c2")), page(false, streamRow("3", "c3")))
+        val chosen = BrowseOptions(StreamOrder.Recent, setOf("EN", "DE"), setOf("Speedrun"), clips = ClipPeriod.Day)
+        val first = api.streams(options = chosen)
+        assertEquals(listOf("1", "2"), first.items.map { it.id })
+        assertEquals(1_767_323_045_000, first.items.first().startedAt)
+        assertEquals("c2", first.next)
+        assertEquals(Json.parseToJsonElement("""{"sort":"RECENT","broadcasterLanguages":["EN","DE"],"freeformTags":["Speedrun"]}"""), sent()["o"])
+        assertEquals(JsonNull, sent()["a"])
+        assertNull(api.streams(options = chosen, after = first.next).next)
+        assertEquals("c2", sent()["a"]!!.jsonPrimitive.content)
+    }
+
+    /** Twitch sometimes answers with an error and no list, which is not the same as an empty one. */
+    @Test fun aListThatFailsIsAskedForAgainAndThenReported() = runBlocking {
+        val failed = """{"errors":[{"message":"service error"}],"data":{"streams":null}}"""
+        val empty = """{"data":{"streams":{"edges":[],"pageInfo":{"hasNextPage":false}}}}"""
+        assertTrue(gql(failed, empty).streams().items.isEmpty())
+        assertEquals(2, requests.size)
+        assertEquals("Twitch couldn’t load this list. Try again.", assertFailsWith<HelixException> { gql(failed, failed).streams() }.message)
+        assertTrue(gql("""{"data":{"game":null}}""").streams("7").items.isEmpty(), "A category that is gone")
+    }
+
+    @Test fun videosClipsAndSearchesUseTheirOwnOptions() = runBlocking {
+        val node = """"title":"Finale","createdAt":"2026-01-02T03:04:05Z","viewCount":1234,"game":{"id":"3","displayName":"Chess"}"""
+        val owner = """{"id":"44","login":"sample","displayName":"Sample"}"""
+        val options = BrowseOptions(languages = setOf("DE"), videos = VideoOrder.Views, type = VideoType.Highlights, clips = ClipPeriod.Week)
+        val video = gql("""{"data":{"game":{"videos":{"edges":[{"cursor":"x","node":{"id":"9","lengthSeconds":60,$node,"owner":$owner}}],"pageInfo":{"hasNextPage":true}}}}}""")
+            .gameVideos("3", options).run { assertEquals("x", next); items.single() }
+        assertEquals(listOf("9", "44", "sample", "3"), listOf(video.id, video.broadcasterId, video.login, video.gameId))
+        assertEquals(listOf(1234L, 60_000L), listOf(video.viewers?.toLong(), video.vodDurationMillis))
+        assertEquals(listOf("\"VIEWS\"", "[\"HIGHLIGHT\"]", "[\"DE\"]"), listOf("s", "t", "l").map { sent()[it].toString() })
+        val clip = gql("""{"data":{"user":{"id":"44","login":"sample","displayName":"Sample","clips":{"edges":[{"cursor":"x","node":{"slug":"Fine-Clip",$node}}]}}}}""").clips("44", options)
+        assertEquals("sample", clip.items.single().login)
+        assertNull(clip.next)
+        assertEquals("LAST_WEEK", sent()["p"]!!.jsonPrimitive.content)
+        val found = gql("""{"data":{"searchFor":{"videos":{"cursor":"Mg==","pageInfo":{"hasNextPage":true},"items":[{"id":"9",$node,"owner":$owner},{"id":"8",$node}]}}}}""").searchVideos(" chess ")
+        assertEquals(listOf("9"), found.items.map { it.id }, "A video without its channel can't be shown")
+        assertEquals("Mg==", found.next)
+        assertEquals("chess", sent()["q"]!!.jsonPrimitive.content)
+        assertFailsWith<HelixException> { gql().team("../x") }
+        Unit
+    }
+
+    @Test fun newVideosOfSeveralChannelsComeNewestFirst() = runBlocking {
+        fun user(id: Int, day: String) = """{"id":"$id","login":"c$id","displayName":"C$id","videos":{"edges":[{"node":{"id":"$id$id","title":"V","createdAt":"${day}T00:00:00Z"}}]}}"""
+        val found = gql("""{"data":{"users":[${user(1, "2026-01-01")},null,${user(2, "2026-02-01")},{"id":"3","login":"c3","videos":null}]}}""").newVideos(listOf("1", "2", "3", "bad", "1"))
+        assertEquals(listOf("22", "11"), found.map { it.id })
+        assertEquals("""["1","2","3"]""", sent()["ids"].toString())
+    }
+
+    @Test fun aboutPageKeepsOnlySafeAddresses() = runBlocking {
+        val about = assertNotNull(gql("""{"data":{"user":{"id":"44","login":"sample","displayName":"Sample","description":"Hello\nthere","createdAt":"2016-01-02T03:04:05Z",
+            "followers":{"totalCount":1234},"lastBroadcast":{"startedAt":"2026-01-02T03:04:05Z"},"roles":{"isAffiliate":false,"isPartner":true},
+            "channel":{"socialMedias":[{"title":"Site","url":"https://example.com/a"},{"title":"Bad","url":"javascript:alert(1)"},{"title":"","url":"https://example.com/b"}]},
+            "panels":[{"title":"Rules","description":"Be **kind**","imageURL":"https://panels.twitch.tv/panel-1-image","linkURL":"file:///c:/x"},
+                {"title":null,"description":null,"imageURL":"http://example.com/x.png"},{},
+                {"title":"","description":"","imageURL":"https://panels.twitch.tv/panel-2-image","linkURL":"http://example.com/shop"}],
+            "primaryTeam":{"name":"team-one","displayName":"Team One"}}}}""").about("44"))
+        assertEquals("Hello\nthere", about.description)
+        assertEquals("Twitch Partner", about.role)
+        assertEquals(1234L, about.followers)
+        assertEquals(listOf("Site" to "https://example.com/a", "https://example.com/b" to "https://example.com/b"), about.links)
+        assertEquals(listOf("https://panels.twitch.tv/panel-1-image" to null, "https://panels.twitch.tv/panel-2-image" to "http://example.com/shop"),
+            about.panels.map { it.picture to it.link })
+        assertEquals("team-one" to "Team One", about.team)
+        assertNull(gql("""{"data":{"user":null}}""").about("44"))
+        assertEquals("Rules\nBe kind, see the site https://example.com/a and https://example.com/b",
+            plainPanel("## Rules\nBe **kind**, see [the site](https://example.com/a) and [https://example.com/b](https://example.com/b)"))
+    }
+
     @Test fun identifiersAreValidatedBeforeAnythingIsSent() = runBlocking {
         for (bad in listOf("", "../x", "a b", "12\"}")) {
             assertFailsWith<HelixException> { gql().videos(bad) }

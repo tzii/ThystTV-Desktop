@@ -3,7 +3,7 @@
 Use the exact ZIP that will be shared. Note its SHA-256, the Windows version, GPU and display scale. Never put a password, token, sign-in address or private chat in a report.
 
 1. **Start:** extract the whole ZIP and open `Start-ThystTV.cmd`. Opening it again meanwhile only says that ThystTV is already open. Close it and start it once more. After closing the app, no `javaw`, `java` or `ThystTV.PlayerHost` process of it is left.
-2. **Signed out:** Popular, Games and search load. A live stream plays with chat, rewinds and returns to live. A recording plays with its chat, jumps between chapters, and resumes after reopening. A clip plays.
+2. **Signed out:** Popular, Games and search load, and go on while you scroll. A language filter changes the list and can be saved. A channel’s **About** page shows its panels. A live stream plays with chat, rewinds and returns to live. A recording plays with its chat, jumps between chapters, and resumes after reopening. A clip plays.
 3. **Window:** resize, maximize, fullscreen, mini player and back, at 100% and 150% scale, and on two monitors with different scales if possible. No control ends up outside the window.
 4. **Local file:** open an MP4, seek, set the volume to 29%, mute and unmute, close and reopen. It resumes.
 5. **Downloads:** save part of a recording and record a live stream, then play both with their chat. Close the app while recording and choose to stop: the recording is complete at the next start.

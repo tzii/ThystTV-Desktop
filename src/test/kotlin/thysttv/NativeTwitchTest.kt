@@ -109,8 +109,20 @@ class NativeTwitchTest {
             assertEquals(listOf(clip.id to 90_000L, video.id to 0L), loaded.saved.map { it.id to it.sourceOffsetMillis })
             assertEquals(600_000, loaded.saved.last().vodDurationMillis)
             assertTrue(loaded.toggleFollow(stream).follows.isEmpty())
+            val chess = HelixItem(HelixKind.GAME, "743", "Chess", viewers = 12)
+            val filter = SavedFilter("Chess · German", chess.copy(viewers = null), BrowseOptions(StreamOrder.Recent, setOf("DE"), setOf("Schach")))
+            val wide = SavedFilter("Speedrun", null, BrowseOptions(tags = setOf("Speedrun")))
+            val more = shelf.toggleFollow(chess).searched("art").searched("chess").searched("Art").keep(filter).keep(wide)
+            assertTrue(store.save(more))
+            val again = store.load()
+            assertTrue(again.isFollowing(chess))
+            assertEquals(listOf("Art", "chess"), again.searches)
+            assertEquals(listOf(filter.page, wide.page), again.filters.map { it.page })
+            assertEquals(1, again.keep(wide.copy(name = "Other name")).filters.count { it.page == wide.page })
+            assertFalse(again.toggleFollow(chess).isFollowing(chess))
             for (bad in listOf("", "{", "[]", """{"format":"other"}""",
-                """{"format":"thysttv-twitch-shelf/1","saved":[{"kind":"VIDEO","id":"../x","login":"a"},{"kind":"NOPE"},7]}""")) {
+                """{"format":"thysttv-twitch-shelf/1","saved":[{"kind":"VIDEO","id":"../x","login":"a"},{"kind":"NOPE"},7],
+                    "games":[{"kind":"GAME","id":""}],"searches":[7,""],"filters":[{"name":"x","game":{"kind":"CHANNEL","id":"1","login":"a"}},{"name":""},1]}""")) {
                 Files.writeString(folder.resolve("shelf.json"), bad)
                 assertEquals(TwitchShelf(), store.load())
             }
@@ -125,7 +137,7 @@ class NativeTwitchTest {
         override suspend fun validate(session: TwitchSession) = session
         override suspend fun revoke(session: TwitchSession) = Unit
         override suspend fun list(session: TwitchSession, page: CatalogPage): List<HelixItem> = error("needs an account")
-        override suspend fun guest(page: CatalogPage, follows: List<HelixItem>): List<HelixItem> { pages += page; return follows }
+        override suspend fun browse(page: CatalogPage, follows: List<HelixItem>, after: String?): CatalogRows { pages += page; return CatalogRows(follows) }
         override suspend fun resolve(link: TwitchLink) = found
         override suspend fun recording(item: HelixItem) = recording
     }
@@ -143,6 +155,9 @@ class NativeTwitchTest {
             assertEquals(listOf("35"), state.rows.map { it.id })
             state.toggleFollow(stream)
             assertTrue(state.rows.isEmpty(), "Unfollowing updates the open list")
+            state.toggleFollow(stream)
+            assertEquals(listOf("35"), state.rows.map { it.id }, "Following again, too")
+            state.toggleFollow(stream)
             state.toggleSaved(video)
             state.load(CatalogPage(TwitchSection.Saved))
             assertEquals(listOf(video), state.rows)
