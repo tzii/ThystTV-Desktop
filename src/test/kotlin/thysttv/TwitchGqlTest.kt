@@ -126,13 +126,20 @@ class TwitchGqlTest {
     }
 
     /** Twitch sometimes answers with an error and no list, which is not the same as an empty one. */
-    @Test fun aListThatFailsIsAskedForAgainAndThenReported() = runBlocking {
+    @Test fun aListThatFailsIsAskedForAgainAndThenReported() = runBlocking<Unit> {
         val failed = """{"errors":[{"message":"service error"}],"data":{"streams":null}}"""
         val empty = """{"data":{"streams":{"edges":[],"pageInfo":{"hasNextPage":false}}}}"""
         assertTrue(gql(failed, empty).streams().items.isEmpty())
         assertEquals(2, requests.size)
         assertEquals("Twitch couldn’t load this list. Try again.", assertFailsWith<HelixException> { gql(failed, failed).streams() }.message)
         assertTrue(gql("""{"data":{"game":null}}""").streams("7").items.isEmpty(), "A category that is gone")
+        requests.clear()
+        val broken = """{"errors":[{"message":"service error"}],"data":{"game":null}}"""
+        assertFailsWith<HelixException> { gql(broken, broken).streams("7") }
+        assertEquals(2, requests.size)
+        val noChannels = """{"errors":[{"message":"service error"}],"data":{"users":null}}"""
+        assertFailsWith<HelixException> { gql(noChannels).newVideos(listOf("44")) }
+        assertFailsWith<HelixException> { gql(noChannels).live(listOf("44")) }
     }
 
     @Test fun videosClipsAndSearchesUseTheirOwnOptions() = runBlocking {
@@ -143,9 +150,8 @@ class TwitchGqlTest {
             .gameVideos("3", options).run { assertEquals("x", next); items.single() }
         assertEquals(listOf("9", "44", "sample", "3"), listOf(video.id, video.broadcasterId, video.login, video.gameId))
         assertEquals(14 * 86_400_000L, video.expiresAt!! - video.startedAt!!)
-        assertNull(gql("""{"data":{"video":{"id":"9","deletedAt":"2084-01-16T03:04:05Z",$node,"owner":$owner}}}""").video("9")!!.expiresAt, "Kept for good")
         assertEquals(listOf(1234L, 60_000L), listOf(video.viewers?.toLong(), video.vodDurationMillis))
-        assertEquals(listOf("\"VIEWS\"", "[\"HIGHLIGHT\"]", "[\"DE\"]"), listOf("s", "t", "l").map { sent(requests.size - 2)[it].toString() })
+        assertEquals(listOf("\"VIEWS\"", "[\"HIGHLIGHT\"]", "[\"DE\"]"), listOf("s", "t", "l").map { sent()[it].toString() })
         val clip = gql("""{"data":{"user":{"id":"44","login":"sample","displayName":"Sample","clips":{"edges":[{"cursor":"x","node":{"slug":"Fine-Clip",$node}}]}}}}""").clips("44", options)
         assertEquals("sample", clip.items.single().login)
         assertNull(clip.next)

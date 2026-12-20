@@ -25,6 +25,8 @@ import androidx.compose.ui.semantics.contentDescription
 import androidx.compose.ui.semantics.semantics
 import androidx.compose.ui.text.TextStyle
 import androidx.compose.ui.text.font.FontWeight
+import androidx.compose.ui.text.input.PasswordVisualTransformation
+import androidx.compose.ui.text.input.VisualTransformation
 import androidx.compose.ui.text.style.TextOverflow
 import androidx.compose.ui.unit.dp
 import androidx.compose.ui.unit.sp
@@ -167,8 +169,12 @@ internal class TwitchAccountState(
         if (next == shelf) return
         shelf = next
         shelfStore?.let { store -> if (!store.save(next)) System.err.println("[thysttv] Could not save the Twitch library") }
-        if (session == null && page.section == TwitchSection.Channels)
-            rows = next.follows.filter { channel -> rows.none { it.id == channel.id } } + rows.filter(next::isFollowing)
+        if (session == null && page.section == TwitchSection.Channels) {
+            val added = next.follows.filter { channel -> rows.none { it.id == channel.id } }
+            rows = added + rows.filter(next::isFollowing)
+            // Another order is worked out again for a new channel.
+            if (added.isNotEmpty() && page.options.channels != ChannelOrder.Followed) load(page, trail)
+        }
         kept(page.section)?.let { rows = it }
     }
 
@@ -345,6 +351,7 @@ internal class TwitchAccountState(
     val origin get() = trail.lastOrNull()
     var epoch by mutableLongStateOf(0L)
         private set
+    /** Numbers what is listed. Starting to sign in leaves the list alone, unlike [epoch]. */
     private var request = 0L
     private var loginJob: Job? = null
     private var loadJob: Job? = null
@@ -418,6 +425,8 @@ internal class TwitchAccountState(
         devicePrompt = null
         addressPrompt = null
         signingIn = true
+        liveJob?.cancel()
+        loadingLive = false
         val run = ++epoch
         loginJob = scope.launch {
             try {
@@ -557,7 +566,6 @@ internal class TwitchAccountState(
     private fun openLink(text: String): Boolean {
         val handoff = TwitchVodHandoff.parseLink(TwitchLink.withScheme(text))
         val link = TwitchLink.parse(text) ?: handoff?.let { TwitchLink.parse("https://www.twitch.tv/videos/${it.vodId}") } ?: return false
-        val run = epoch
         val serial = ++request
         loadJob?.cancel()
         pageError = null
@@ -569,7 +577,7 @@ internal class TwitchAccountState(
         loadJob = scope.launch {
             try {
                 val item = gateway.resolve(link)
-                if (epoch != run || serial != request) return@launch
+                if (serial != request) return@launch
                 if (item == null) pageError = "That link isn’t available on Twitch."
                 else {
                     rows = listOf(item)
@@ -578,9 +586,9 @@ internal class TwitchAccountState(
             } catch (e: CancellationException) {
                 throw e
             } catch (e: Exception) {
-                if (epoch == run && serial == request) pageError = (e as? HelixException)?.message ?: "Couldn’t open that link."
+                if (serial == request) pageError = (e as? HelixException)?.message ?: "Couldn’t open that link."
             } finally {
-                if (epoch == run && serial == request) loading = false
+                if (serial == request) loading = false
             }
         }
         return true
@@ -707,7 +715,7 @@ internal class TwitchAccountState(
                 // Streams move between pages while they are read, so a page can hold nothing new.
                 for (attempt in 1..5) {
                     val found = fetch(target, run, cursor) ?: return@launch
-                    if (epoch != run || serial != request) return@launch
+                    if (serial != request) return@launch
                     val fresh = found.items.filter { known.add(it.kind to it.id) }
                     rows = rows + fresh
                     next = found.next.takeIf { it != cursor }
@@ -717,9 +725,9 @@ internal class TwitchAccountState(
             } catch (e: CancellationException) {
                 throw e
             } catch (e: Exception) {
-                if (epoch == run && serial == request) moreError = describe(e)
+                if (serial == request) moreError = describe(e)
             } finally {
-                if (epoch == run && serial == request) loadingMore = false
+                if (serial == request) loadingMore = false
             }
         }
     }
@@ -743,23 +751,23 @@ internal class TwitchAccountState(
             try {
                 if (target.section == TwitchSection.About) {
                     val found = gateway.about(target.argument)
-                    if (!isActive || epoch != run || serial != request) return@launch
+                    if (!isActive || serial != request) return@launch
                     about = found
                     if (found == null) pageError = "That channel isn’t available on Twitch."
                     return@launch
                 }
                 val result = fetch(target, run) ?: return@launch
-                if (!isActive || epoch != run || serial != request) return@launch
+                if (!isActive || serial != request) return@launch
                 rows = result.items.distinctBy { it.kind to it.id }
                 next = result.next
             } catch (e: CancellationException) {
                 throw e
             } catch (e: Exception) {
-                if (epoch != run || serial != request) return@launch
+                if (serial != request) return@launch
                 if (initial != null && e is HelixException && e.status == 401) clear(SIGN_IN_ENDED)
                 else pageError = describe(e)
             } finally {
-                if (epoch == run && serial == request) loading = false
+                if (serial == request) loading = false
             }
         }
     }
@@ -1009,19 +1017,25 @@ private fun DeviceCodeView(prompt: TwitchDevicePrompt, cancel: () -> Unit) {
 private fun AddressView(prompt: TwitchAddressPrompt, cancel: () -> Unit) {
     var text by remember(prompt) { mutableStateOf("") }
     var problem by remember(prompt) { mutableStateOf<String?>(null) }
+    var accepted by remember(prompt) { mutableStateOf(false) }
     fun finish() {
-        if (!prompt.paste(text)) problem = "That isn’t the address of this sign-in. It starts with https://localhost/# and is very long."
+        if (prompt.paste(text)) { text = ""; accepted = true } else problem = "That isn’t the address of this sign-in. It starts with https://localhost/# and is very long."
     }
     Text("Finish in your browser", color = MainText, fontSize = 16.sp, fontWeight = FontWeight.SemiBold)
     Text("1.  Approve ThystTV on the Twitch page that opened.\n2.  The browser then says it can’t reach localhost. That is expected.\n3.  Copy the whole address from the address bar and paste it here.",
         color = MainText, fontSize = 14.sp, lineHeight = 21.sp)
-    TwitchInput(text, "Address from your browser", Modifier.fillMaxWidth(), onChange = { text = it.take(8192); problem = null }, submit = { finish() })
-    Text("The address is your sign-in. Don’t share it with anyone.", color = Quiet, fontSize = 13.sp)
+    if (accepted) Text("Checking your sign-in with Twitch…", color = Quiet, fontSize = 14.sp)
+    else {
+        TwitchInput(text, "Address from your browser", Modifier.fillMaxWidth(), hidden = true, onChange = { text = it.take(8192); problem = null }, submit = { finish() })
+        Text("The address is your sign-in. Don’t share it with anyone.", color = Quiet, fontSize = 13.sp)
+    }
     problem?.let { Text(it, color = Warning, fontSize = 13.sp) }
     FlowRow(horizontalArrangement = Arrangement.spacedBy(8.dp), verticalArrangement = Arrangement.spacedBy(8.dp)) {
-        LibraryAction("Finish sign-in", true) { finish() }
-        LibraryAction("Open twitch.tv again", false) {
-            if (runCatching { java.awt.Desktop.getDesktop().browse(prompt.url) }.isFailure) problem = "Couldn’t open your browser."
+        if (!accepted) {
+            LibraryAction("Finish sign-in", true) { finish() }
+            LibraryAction("Open twitch.tv again", false) {
+                if (runCatching { java.awt.Desktop.getDesktop().browse(prompt.url) }.isFailure) problem = "Couldn’t open your browser."
+            }
         }
         LibraryAction("Cancel sign-in", false, cancel)
     }
@@ -1041,12 +1055,15 @@ private fun LoginOption(label: String, checked: Boolean, detail: String? = null,
 @Composable
 private fun TwitchInput(
     value: String, hint: String, modifier: Modifier = Modifier,
+    /** For what nobody should read off the screen. */
+    hidden: Boolean = false,
     onChange: (String) -> Unit, submit: () -> Unit,
 ) {
     var focused by remember { mutableStateOf(false) }
     val shape = RoundedCornerShape(10.dp)
     BasicTextField(
         value = value, onValueChange = onChange, singleLine = true,
+        visualTransformation = if (hidden) PasswordVisualTransformation() else VisualTransformation.None,
         cursorBrush = SolidColor(Accent), textStyle = TextStyle(color = MainText, fontSize = 14.sp),
         modifier = modifier.height(42.dp).keepTyping().onFocusChanged { focused = it.isFocused }
             .semantics { contentDescription = hint }
@@ -1208,7 +1225,7 @@ private fun CatalogCard(
         item.kind == HelixKind.GAME -> item.viewers?.let { "${counted(it)} viewers" } ?: "GAME"
         item.kind == HelixKind.CHANNEL -> "CHANNEL"
         // What was saved to watch later can be gone by then.
-        keeps && item.expiresAt != null -> "VIDEO   ·   ${timeLeft(item.expiresAt)}"
+        keeps && item.expiresAt != null -> "VIDEO   ·   ${keptFor(item.expiresAt)}"
         else -> (if (item.kind == HelixKind.VIDEO) "VIDEO" else "CLIP") +
             if (spoilers.title) "" else item.viewers?.let { "   ·   ${counted(it)} views" }.orEmpty()
     }

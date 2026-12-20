@@ -104,7 +104,7 @@ class TwitchBrowsingTest {
 }
 
 class TwitchLiveRewindTest : TwitchPlayback() {
-    /** Ads come first and can last a minute, so several streams start at once and the first to finish decides. */
+    /** Ads can come first and last a minute, so several streams start at once and the first to finish decides. */
     @Test fun liveStreamPlaysAndRewinds() = play(limitMillis = 75_000, players = 4) { players ->
         val streams = TwitchGql().streams().items
         val done = CompletableDeferred<Unit>()
@@ -123,8 +123,10 @@ class TwitchLiveRewindTest : TwitchPlayback() {
                 delay(250)
             }
         }
-        // The stream's own clock is far beyond an ad's.
-        val before = follow { it.startMillis > 120_000 && it.positionMillis - it.startMillis > 14_000 }
+        // After an ad the stream's own clock is far beyond the ad's. Without one the player counts from the start, like
+        // in an ad, but few ads are that long.
+        val before = try { follow { it.positionMillis - it.startMillis > if (it.startMillis > 120_000) 14_000 else 33_000 } }
+            finally { println("[smoke] rewinding, or stopped waiting, at ${media.window}") }
         media.seekLive(handle, before.target(13_000))
         val rewound = withTimeout(6_000) { follow { it.positionMillis < before.positionMillis - 2_000 } }
         assertEquals(before.startMillis, rewound.startMillis)

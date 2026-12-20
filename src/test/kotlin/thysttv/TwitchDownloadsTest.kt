@@ -294,7 +294,12 @@ class TwitchDownloadsTest {
 
     @Test fun aRecordingCanWaitForTheChannel() = test { folder, create ->
         files["https://cdn.example/live/0.ts"] = { "[0]".toByteArray() }
-        files["https://cdn.example/hi/index.m3u8"] = { liveParts(0..0, ended = true).toByteArray() }
+        // The network fails right after the channel goes live, longer than someone who is there would wait.
+        val polls = AtomicInteger()
+        files["https://cdn.example/hi/index.m3u8"] = {
+            if (polls.getAndIncrement() < 12) throw IOException("no network")
+            liveParts(0..0, ended = true).toByteArray()
+        }
         offline = true
         listed = false
         val store = TwitchDownloadStore(folder.resolve("list.json"))

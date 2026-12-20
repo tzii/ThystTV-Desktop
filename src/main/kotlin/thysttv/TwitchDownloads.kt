@@ -381,7 +381,8 @@ internal class TwitchDownloads(
                     url = null
                     failures++
                     // Twitch also reports a stream as offline for a moment while the broadcaster reconnects.
-                    if (failures >= (if (download.savedMillis == 0L) 2 else if (e is ChannelOffline) 4 else 20)) {
+                    // Nobody may be there to try again when the channel was waited for.
+                    if (failures >= (if (download.savedMillis == 0L && !download.request.wait) 2 else if (e is ChannelOffline) 4 else 20)) {
                         if (download.savedMillis == 0L) throw e
                         break
                     }

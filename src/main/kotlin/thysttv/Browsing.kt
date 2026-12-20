@@ -91,7 +91,7 @@ internal fun length(millis: Long): String {
 }
 
 /** Twitch deletes recordings after one to eight weeks. */
-internal fun timeLeft(expiresAt: Long, now: Long = System.currentTimeMillis()): String {
+internal fun keptFor(expiresAt: Long, now: Long = System.currentTimeMillis()): String {
     val days = (expiresAt - now) / 86_400_000
     return if (expiresAt <= now) "deleted by Twitch" else if (days == 0L) "less than a day left" else if (days == 1L) "1 day left" else "$days days left"
 }
@@ -177,6 +177,10 @@ internal fun RecentSearches(account: TwitchAccountState) {
     }
 }
 
+/** Twitch doesn't tell upper and lower case apart in tags. */
+internal fun Set<String>.withTag(tag: String) =
+    if (streamTag.matches(tag) && size < MAX_TAGS && none { it.equals(tag, true) }) this + tag else this
+
 /** Tags and languages. Videos and clips of a category can only be narrowed down by language. */
 @Composable
 internal fun FilterDialog(account: TwitchAccountState, findTags: suspend (String) -> List<String> = { TwitchGql().searchTags(it) }, onClose: () -> Unit) {
@@ -193,11 +197,11 @@ internal fun FilterDialog(account: TwitchAccountState, findTags: suspend (String
         found = try { findTags(typed) } catch (_: HelixException) { emptyList() }
     }
     fun add(tag: String) {
-        if (streamTag.matches(tag) && tags.size < MAX_TAGS && tags.none { it.equals(tag, true) }) tags = tags + tag
+        tags = tags.withTag(tag)
         typed = ""
     }
     /** What is still being typed counts too. */
-    fun chosen() = page.options.copy(languages = languages, tags = if (streamTag.matches(typed) && tags.size < MAX_TAGS) tags + typed else tags)
+    fun chosen() = page.options.copy(languages = languages, tags = tags.withTag(typed))
     val saved = account.shelf.filters.find { it.page == page.copy(options = chosen()) }
     AlertDialog(onClose, title = { Text(if (streams) "Filter streams" else "Filter by language") }, text = {
         Column(Modifier.verticalScroll(rememberScrollState()), verticalArrangement = Arrangement.spacedBy(10.dp)) {

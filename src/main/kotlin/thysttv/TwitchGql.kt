@@ -163,14 +163,13 @@ internal class TwitchGql(private val post: suspend (String) -> HelixReply = { gq
         .flatMap { ids ->
             val data = query("query(\$ids:[ID!]){users(ids:\$ids){id login displayName videos(first:3,sort:TIME){edges{node{$VIDEO}}}}}",
                 "ids" to JsonArray(ids.map(::JsonPrimitive)))
-            (data["users"] as? JsonArray).orEmpty().filterIsInstance<JsonObject>().flatMap { user -> nodes(user.obj("videos")).mapNotNull { video(it, user) } }
+            data.users().flatMap { user -> nodes(user.obj("videos")).mapNotNull { video(it, user) } }
         }.sortedByDescending { it.startedAt ?: 0 }.take(150)
 
     /** When each channel was last live. Channels that never were are left out. */
     suspend fun lastLive(channelIds: List<String>): Map<String, Long> = channelIds.filter(digits::matches).distinct().chunked(100)
         .flatMap { ids ->
-            (query("query(\$ids:[ID!]){users(ids:\$ids){id lastBroadcast{startedAt}}}", "ids" to JsonArray(ids.map(::JsonPrimitive)))["users"] as? JsonArray)
-                .orEmpty().filterIsInstance<JsonObject>()
+            query("query(\$ids:[ID!]){users(ids:\$ids){id lastBroadcast{startedAt}}}", "ids" to JsonArray(ids.map(::JsonPrimitive))).users()
         }.mapNotNull { user -> user.obj("lastBroadcast")?.time("startedAt")?.let { (user.text("id") ?: return@mapNotNull null) to it.toEpochMilli() } }.toMap()
 
     suspend fun about(channelId: String): ChannelAbout? {
@@ -213,7 +212,7 @@ internal class TwitchGql(private val post: suspend (String) -> HelixReply = { gq
         .flatMap { ids ->
             val data = query("query(\$ids:[ID!]){users(ids:\$ids){stream{$STREAM}}}",
                 "ids" to JsonArray(ids.map(::JsonPrimitive)))
-            (data["users"] as? JsonArray).orEmpty().mapNotNull { (it as? JsonObject)?.obj("stream")?.let(::stream) }
+            data.users().mapNotNull { it.obj("stream")?.let(::stream) }
         }.sortedByDescending { it.viewers ?: 0 }
 
     suspend fun channel(login: String): HelixItem? {
@@ -328,8 +327,10 @@ internal class TwitchGql(private val post: suspend (String) -> HelixReply = { gq
         text: String, path: List<String>, after: String?, vararg variables: Pair<String, JsonElement>, parse: (JsonObject, JsonObject) -> HelixItem?,
     ): CatalogRows {
         repeat(2) {
-            var owner = query(text, *variables, "n" to JsonPrimitive(PAGE), "a" to cursor(after))
-            for (key in path.dropLast(1)) owner = owner.obj(key) ?: return CatalogRows(emptyList())
+            val reply = answer(question(text, *variables, "n" to JsonPrimitive(PAGE), "a" to cursor(after)))
+            var owner = reply.obj("data") ?: unreadable()
+            // Without an error next to it, the channel or category is really gone.
+            for (key in path.dropLast(1)) owner = owner.obj(key) ?: if ("errors" in reply) return@repeat else return CatalogRows(emptyList())
             val list = owner.obj(path.last()) ?: return@repeat
             val last = (list["edges"] as? JsonArray)?.lastOrNull() as? JsonObject
             return CatalogRows(nodes(list).mapNotNull { parse(it, owner) }, last?.text("cursor").takeIf { list.more() })
@@ -341,8 +342,13 @@ internal class TwitchGql(private val post: suspend (String) -> HelixReply = { gq
     private fun cursor(value: String?): JsonElement = value?.let(::JsonPrimitive) ?: JsonNull
     private fun JsonObject.more() = (obj("pageInfo")?.get("hasNextPage") as? JsonPrimitive)?.booleanOrNull == true
 
-    private suspend fun query(text: String, vararg variables: Pair<String, JsonElement>): JsonObject =
-        send(buildJsonObject { put("query", text); put("variables", JsonObject(variables.toMap())) })
+    /** The channels of an answer. Twitch leaves the whole list out when something went wrong. */
+    private fun JsonObject.users() = (this["users"] as? JsonArray ?: notLoaded()).filterIsInstance<JsonObject>()
+
+    private fun question(text: String, vararg variables: Pair<String, JsonElement>) =
+        buildJsonObject { put("query", text); put("variables", JsonObject(variables.toMap())) }
+
+    private suspend fun query(text: String, vararg variables: Pair<String, JsonElement>): JsonObject = send(question(text, *variables))
 
     private suspend fun persisted(name: String, hash: String, variables: JsonObjectBuilder.() -> Unit): JsonObject =
         send(buildJsonObject {
@@ -351,7 +357,10 @@ internal class TwitchGql(private val post: suspend (String) -> HelixReply = { gq
             putJsonObject("variables", variables)
         })
 
-    private suspend fun send(body: JsonObject): JsonObject {
+    // Twitch can return usable data next to an error about one field.
+    private suspend fun send(body: JsonObject): JsonObject = answer(body).obj("data") ?: unreadable()
+
+    private suspend fun answer(body: JsonObject): JsonObject {
         val reply = try {
             post(body.toString())
         } catch (e: CancellationException) {
@@ -364,9 +373,7 @@ internal class TwitchGql(private val post: suspend (String) -> HelixReply = { gq
         }
         if (reply.status == 429) throw HelixException("Twitch’s request limit was reached. Wait a minute before retrying.", 429)
         if (reply.status !in 200..299) throw HelixException("Twitch is temporarily unavailable. Try again shortly.", reply.status)
-        val root = try { Json.parseToJsonElement(reply.body) as? JsonObject } catch (_: IllegalArgumentException) { null }
-        // Twitch can return usable data next to an error about one field.
-        return root?.obj("data") ?: unreadable()
+        return try { Json.parseToJsonElement(reply.body) as? JsonObject } catch (_: IllegalArgumentException) { null } ?: unreadable()
     }
 
     private fun nodes(connection: JsonObject?) = (connection?.get("edges") as? JsonArray).orEmpty()
@@ -405,15 +412,13 @@ internal class TwitchGql(private val post: suspend (String) -> HelixReply = { gq
         val id = node.text("id")?.takeIf(digits::matches) ?: return null
         val login = owner.text("login")?.takeIf(loginName::matches)?.lowercase() ?: return null
         val game = node.obj("game")
-        val made = node.time("createdAt")?.toEpochMilli()
         return HelixItem(HelixKind.VIDEO, id, node.label("title").ifBlank { "Video $id" },
             joined(owner.label("displayName").ifBlank { login }, node.label("createdAt").take(10)),
             owner.text("id")?.takeIf(digits::matches) ?: return null, login, node.whole("viewCount")?.toInt(), image(node.text("previewThumbnailURL")),
             url = "https://www.twitch.tv/videos/$id",
             vodDurationMillis = node.whole("lengthSeconds")?.times(1000)?.takeIf { it in 1..TWITCH_MAX_RESUME_MS },
-            gameId = game?.text("id").orEmpty(), gameName = game?.label("displayName").orEmpty(), startedAt = made,
-            // A date decades away stands for a recording that is kept.
-            expiresAt = node.time("deletedAt")?.toEpochMilli()?.takeIf { made != null && it - made < 366 * 86_400_000L })
+            gameId = game?.text("id").orEmpty(), gameName = game?.label("displayName").orEmpty(), startedAt = node.time("createdAt")?.toEpochMilli(),
+            expiresAt = node.time("deletedAt")?.toEpochMilli())
     }
 
     private fun clip(node: JsonObject, owner: JsonObject?): HelixItem? {

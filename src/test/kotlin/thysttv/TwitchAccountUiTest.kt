@@ -296,6 +296,26 @@ class TwitchAccountUiTest {
         assertEquals(listOf("8", "9"), state.rows.map { it.id })
     }
 
+    @Test fun aListGoesOnWhenASignInStartsAndFails() = runBlocking {
+        val late = CompletableDeferred<CatalogRows>()
+        backend.public = { _, after -> if (after != null) late.await() else CatalogRows(numbered(1..2), "next") }
+        backend.connect = { throw TwitchAuthException("Nobody answered.") }
+        state.load(CatalogPage(TwitchSection.Popular))
+        state.loadMore()
+        state.signIn()
+        assertFalse(state.signingIn)
+        late.complete(CatalogRows(numbered(3..4)))
+        yield()
+        assertFalse(state.loadingMore)
+        assertEquals(4, state.rows.size)
+    }
+
+    @Test fun aTagIsOnlyUsedOnce() {
+        assertEquals(setOf("speedrun"), setOf("speedrun").withTag("Speedrun").withTag("").withTag("no spaces"))
+        assertEquals(setOf("a", "b"), setOf("a").withTag("b"))
+        assertEquals(MAX_TAGS, (1..20).fold(emptySet<String>()) { tags, n -> tags.withTag("tag$n") }.size)
+    }
+
     @Test fun tabsKeepTheWayBackAndFiltersAreSaved() = runBlocking {
         val game = HelixItem(HelixKind.GAME, "743", "Chess", viewers = 9)
         state.load(CatalogPage(TwitchSection.Games))
@@ -329,6 +349,13 @@ class TwitchAccountUiTest {
             return state.rows.joinToString("") { it.title }
         }
         assertEquals(listOf("bCa", "abC", "aCb"), ChannelOrder.entries.map(::shown))
+        // Without an account, a channel followed from the player takes its place in the order too.
+        state.disconnect()
+        backend.public = { _, _ -> CatalogRows(state.shelf.follows) }
+        names.take(2).forEach(state::toggleFollow)
+        shown(ChannelOrder.Name)
+        state.toggleFollow(names[2])
+        assertEquals("abC", state.rows.joinToString("") { it.title })
     }
 
     @Test fun staleSearchCantReplaceNewerCategory() = runBlocking {

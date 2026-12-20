@@ -310,7 +310,8 @@ internal fun NativeTwitchChat(
         if (now != null) ChannelCards(now, settings.voteCards, onRaid, modifier = Modifier.padding(horizontal = 4.dp), onVote = {
             runCatching { java.awt.Desktop.getDesktop().browse(java.net.URI("https://www.twitch.tv/popout/${item.login}/chat")) }
         })
-        TwitchChatContent(
+        // Another channel starts without the viewer who was looked up in this one.
+        key(item.login) { TwitchChatContent(
             state, item.login, {}, { attempt++ }, Modifier.weight(1f),
             // Recorded timestamps would show how far the video goes.
             settings.copy(timestamps = settings.timestamps && (play.live || !settings.spoilerShield)), compact = true,
@@ -318,6 +319,6 @@ internal fun NativeTwitchChat(
                 OwnChatComposer(account, item.broadcasterId, state, assets, people, settings, composing)
             } },
             assets = assets, people = people, me = session?.login, composing = composing.takeIf { writer != null },
-        )
+        ) }
     }
 }
