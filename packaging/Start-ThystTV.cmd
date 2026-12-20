@@ -1,5 +1,5 @@
 @echo off
-setlocal
+setlocal DisableDelayedExpansion
 cd /d "%~dp0" 2>nul && goto here
 echo ThystTV cannot start from a network folder. Copy its folder to this PC first.
 pause
@@ -18,8 +18,14 @@ set "JAVA_OPTS=-Dskiko.rendering.windows.direct3DSynchronousLiveResize=true"
 if defined JAVA_HOME if exist "%JAVA_HOME%\bin\java.exe" set "JAVA_EXE=%JAVA_HOME%\bin\java.exe"
 if not exist "runtime\bin\java.exe" goto run
 set "JAVA_EXE=%CD%\runtime\bin\java.exe"
-rem Java does not start from a folder with letters that this Windows language does not have. Only asked until the archive below exists.
-if not exist "runtime\startup.jsa" ("runtime\bin\java.exe" -version >nul 2>nul || goto folder)
+rem Java does not start from a folder with letters that this Windows language does not have. Asking takes a moment, so it is done once per folder.
+set "ASKED="
+if exist "runtime\folder.txt" set /p ASKED=<"runtime\folder.txt"
+if "%ASKED%"=="%CD%" goto starts
+"runtime\bin\java.exe" -version >nul 2>nul || goto folder
+<nul 2>nul set /p "=%CD%" >"runtime\folder.txt"
+
+:starts
 rem ThystTV makes this archive of its classes in the background after its first start. It halves the time later starts take.
 if exist "runtime\startup.jsa" set "JAVA_OPTS=%JAVA_OPTS% -XX:SharedArchiveFile=runtime\startup.jsa"
 rem The bundled Java starts without a console window, unless startup is being measured.
@@ -36,6 +42,7 @@ exit /b %RC%
 :folder
 echo ThystTV's Java does not start from this folder:
 echo "%CD%"
-echo If its path has special letters, move the folder, for example to C:\ThystTV.
+echo If its path has special letters, move the folder, for example to C:\ThystTV. Java says:
+"runtime\bin\java.exe" -version
 pause
 exit /b 1

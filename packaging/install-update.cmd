@@ -14,8 +14,10 @@ if not exist "update\old" md "update\old"
 echo installing> "update\installing"
 
 for %%F in ("update\new\*.*") do if exist "%%~nxF" if not exist "update\old\%%~nxF" copy /y "%%~nxF" "update\old\" >nul
-call :all "" "update\old\" || goto undo
-call :all "update\new\" "" || goto undo
+rem The folder with Java goes first: it is in use until the app has closed completely. The first versions have no "player".
+rem A folder that no longer waits in update\new is already in place, so it isn't taken for an old one.
+for %%D in (runtime player player-host app) do if exist "update\new\%%D" if not exist "update\old\%%D" call :one "%%D" "update\old\%%D" || goto undo
+for %%D in (runtime player player-host app) do if not exist "%%D" call :one "update\new\%%D" "%%D" || goto undo
 if not exist "runtime\bin\javaw.exe" goto undo
 copy /y "update\new\*.*" . >nul || goto undo
 goto start
@@ -32,11 +34,6 @@ copy /y "update\old\*.*" . >nul 2>nul
 del "update\installing" 2>nul
 .\Start-ThystTV.cmd installed
 exit /b
-
-rem The folder with Java goes first: it is in use until the app has closed completely. The first versions have no "player".
-:all
-for %%D in (runtime player player-host app) do if not exist "%~2%%D" call :one "%~1%%D" "%~2%%D" || exit /b 1
-exit /b 0
 
 rem Windows refuses to move a folder while a file in it is in use, so this waits up to half a minute.
 :one

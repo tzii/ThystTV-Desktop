@@ -76,7 +76,7 @@ fun isPlayerRuntime(file: File) = file.name.startsWith("mediamp-mpv-runtime-")
 val windowsPlayer = tasks.register<Sync>("windowsPlayer") {
     into(layout.buildDirectory.dir("player"))
     duplicatesStrategy = DuplicatesStrategy.EXCLUDE // The first one stays.
-    from(ownPlayerFiles)
+    from(ownPlayerFiles) { include("avcodec-62.dll", "avfilter-11.dll", "FFMPEG-LICENSE.txt", "DAV1D-LICENSE.txt") }
     from(windows.elements.map { files -> files.map { it.asFile }.filter(::isPlayerRuntime).map(::zipTree) }) { include("*.dll") }
 }
 

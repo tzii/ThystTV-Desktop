@@ -175,14 +175,16 @@ class UpdatesTest {
     @Test fun finishesAnUpdateThatWasCutOff() {
         if (!System.getProperty("os.name").startsWith("Windows")) return
         // As left behind after the first and after the second folder had been moved, and with only one new one in place.
-        for ((saved, placed) in listOf(1 to 0, 2 to 0, 4 to 1, 4 to 3)) {
+        // The first versions had no "player", so a new one in its place is not an old one to put away.
+        for ((saved, placed, hadPlayer) in listOf(Triple(1, 0, true), Triple(2, 0, true), Triple(4, 1, true), Triple(4, 3, true), Triple(4, 1, false), Triple(4, 2, false), Triple(4, 3, false))) {
             installed("0.5.0")
+            if (!hadPlayer) app.resolve("player").toFile().deleteRecursively()
             Files.copy(Path.of("packaging/Start-ThystTV.cmd"), app.resolve("Start-ThystTV.cmd"), java.nio.file.StandardCopyOption.REPLACE_EXISTING)
             app.resolve("started.txt").deleteIfExists()
             val folder = prepare("0.6.0")
             val parts = listOf("runtime", "player", "player-host", "app")
             app.resolve("update/old").createDirectories()
-            for (part in parts.take(saved)) Files.move(app.resolve(part), app.resolve("update/old/$part"))
+            for (part in parts.take(saved)) if (app.resolve(part).exists()) Files.move(app.resolve(part), app.resolve("update/old/$part"))
             for (part in parts.take(placed)) Files.move(app.resolve("update/new/$part"), app.resolve(part))
             app.resolve("update/installing").writeText("installing")
             runScript(app, "Start-ThystTV.cmd")
