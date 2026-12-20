@@ -41,6 +41,9 @@ internal class TwitchVodProgressStore(private val file: Path = defaultPath()) {
         return replace(key, null)
     }
 
+    /** Forgets every video, for all accounts. A file that can't be read is replaced as well. */
+    fun clearAll(): Boolean = synchronized(ioLock) { writeSafely(emptyMap()) }
+
     private fun replace(key: String, position: Long?): Boolean = synchronized(ioLock) {
         val before = readSafely() ?: return@synchronized false
         // A no-op doesn't touch disk or preferentially evict another recording.

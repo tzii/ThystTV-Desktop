@@ -28,6 +28,8 @@ internal enum class DownloadStatus { Waiting, Running, Paused, Done, Failed }
 /** What the viewer asked for. A null [to] means up to the end. */
 internal data class DownloadRequest(
     val item: HelixItem, val quality: String = "", val from: Long = 0, val to: Long? = null, val chat: Boolean = true,
+    /** Start once the channel goes live. */
+    val wait: Boolean = false,
 ) {
     val live get() = item.kind == HelixKind.STREAM || item.kind == HelixKind.CHANNEL
 }
@@ -37,7 +39,10 @@ internal data class DownloadMark(val parts: Int = 0, val bytes: Long = 0, val sa
 
 /** One saved video, clip or recording, and how far it has come. */
 @Stable
-internal class TwitchDownload(val id: String, val request: DownloadRequest, val target: Path) {
+internal class TwitchDownload(val id: String, val request: DownloadRequest, target: Path) {
+    /** Where it is saved, without the ending. A recording that waited is named after the time it starts. */
+    @Volatile var target = target
+        internal set
     var status by mutableStateOf(DownloadStatus.Waiting)
     var message by mutableStateOf<String?>(null)
     /** Bytes written to disk; also where a resumed download continues. */
@@ -58,6 +63,8 @@ internal class TwitchDownload(val id: String, val request: DownloadRequest, val 
     val item get() = request.item
     val live get() = request.live
     val active get() = status == DownloadStatus.Waiting || status == DownloadStatus.Running
+    /** Nothing happens until the channel goes live. */
+    val idle get() = request.wait && status == DownloadStatus.Waiting
     val fraction get() = if (live || totalMillis <= 0) null else (savedMillis.toFloat() / totalMillis).coerceIn(0f, 1f)
     val part: Path get() = target.resolveSibling("${target.fileName}.part")
     val chatPart: Path get() = target.resolveSibling("${target.fileName}.chat.part")
@@ -114,6 +121,7 @@ internal class TwitchDownloads(
     private val liveChat: (String) -> Flow<TwitchChatState> = { anonymousChat(it) },
     private val retryMillis: Long = 1_000,
     private val pollMillis: Long = 2_000,
+    private val waitMillis: Long = 30_000,
 ) {
     var all by mutableStateOf<List<TwitchDownload>>(emptyList())
         private set
@@ -129,7 +137,10 @@ internal class TwitchDownloads(
         if (!download.active) return
         if (!download.live) download.status = DownloadStatus.Paused
         else if (download.bytes > 0 && finish(download)) { endChat(download); download.message = "The recording stopped when the app closed." }
-        else { download.status = DownloadStatus.Failed; download.message = "The app closed before anything was recorded." }
+        else {
+            download.status = DownloadStatus.Failed
+            download.message = if (download.request.wait) "The app closed before the channel went live." else "The app closed before anything was recorded."
+        }
     }
 
     /** Closes the chat file of a recording that was cut off. Its last message may be incomplete, so that one is dropped. */
@@ -197,8 +208,8 @@ internal class TwitchDownloads(
         }
     }
 
-    private fun freeName(folder: Path, name: String): Path {
-        val used = all.map { it.target }.toSet()
+    private fun freeName(folder: Path, name: String, own: TwitchDownload? = null): Path {
+        val used = all.filter { it !== own }.map { it.target }.toSet()
         fun taken(path: Path) = path in used || listOf("ts", "mp4", "part", "chat.json").any { Files.exists(path.resolveSibling("${path.fileName}.$it")) }
         val first = folder.resolve(name)
         return if (!taken(first)) first else generateSequence(2) { it + 1 }.map { folder.resolve("$name ($it)") }.first { !taken(it) }
@@ -312,6 +323,11 @@ internal class TwitchDownloads(
     /** Saves the stream itself and skips the ads Twitch inserts, which belong to a different video. */
     private suspend fun record(download: TwitchDownload): Unit = coroutineScope {
         val login = download.item.login
+        if (download.request.wait) {
+            if (!goesLive(download)) throw PlaybackUnavailable("Stopped before the channel went live.")
+            download.target = freeName(download.target.parent, downloadName(download.request, false), download)
+            persist()
+        }
         val chat = if (!download.request.chat) null else launch {
             try { recordChat(download, login) } catch (_: IOException) { download.message = "The chat couldn’t be saved." }
         }
@@ -376,6 +392,27 @@ internal class TwitchDownloads(
         }
         chat?.cancelAndJoin()
         if (download.savedMillis == 0L) throw PlaybackUnavailable("The recording stopped before anything was saved.")
+    }
+
+    /** Waits until the stream can be played, or returns false when the viewer stops waiting. */
+    private suspend fun goesLive(download: TwitchDownload): Boolean {
+        while (!download.stop.isCompleted) {
+            try {
+                if (gql.live(listOf(download.item.broadcasterId)).isNotEmpty()) {
+                    streams.live(download.item.login)
+                    return true
+                }
+            } catch (_: ChannelOffline) {
+                // Twitch lists a stream a little before it can be played.
+            } catch (_: HelixException) {
+                // Without a network, keep waiting for it too.
+            } catch (_: PlaybackUnavailable) {
+                // Recording it will say what is wrong.
+                return true
+            }
+            withTimeoutOrNull(waitMillis) { download.stop.await() }
+        }
+        return false
     }
 
     private fun open(download: TwitchDownload): FileChannel = try {
@@ -570,6 +607,7 @@ internal class TwitchDownloadStore(private val file: Path = LocalData.path("twit
                 put("from", download.request.from)
                 download.to?.let { put("to", it) }
                 put("chat", download.request.chat)
+                if (download.request.wait) put("wait", true)
                 put("status", download.status.name)
                 download.message?.let { put("message", it) }
                 put("target", download.target.toString())
@@ -593,7 +631,8 @@ internal class TwitchDownloadStore(private val file: Path = LocalData.path("twit
         fun number(key: String) = (row[key] as? JsonPrimitive)?.longOrNull?.takeIf { it >= 0 }
         fun path(key: String) = text(key)?.let { Path.of(it) }?.takeIf { it.isAbsolute }
         val item = checkNotNull(helixItem(row.getValue("item")))
-        val request = DownloadRequest(item, text("quality").orEmpty(), number("from") ?: 0, number("to"), (row["chat"] as? JsonPrimitive)?.booleanOrNull == true)
+        val request = DownloadRequest(item, text("quality").orEmpty(), number("from") ?: 0, number("to"), (row["chat"] as? JsonPrimitive)?.booleanOrNull == true,
+            (row["wait"] as? JsonPrimitive)?.booleanOrNull == true)
         TwitchDownload(checkNotNull(text("id")), request, checkNotNull(path("target"))).apply {
             status = DownloadStatus.valueOf(checkNotNull(text("status")))
             message = text("message")

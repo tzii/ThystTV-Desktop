@@ -98,6 +98,12 @@ class TwitchVodProgressTest {
             assertFalse(store.clear(viewer, video))
             assertEquals(bad, Files.readString(path))
         }
+        // Unless the viewer asks to forget everything.
+        assertTrue(store.clearAll())
+        assertTrue(store.save(viewer, video, 23_000, 60_000))
+        assertEquals(23_000, TwitchVodProgressStore(path).positionFor(viewer, video))
+        assertTrue(store.clearAll())
+        assertEquals(0, TwitchVodProgressStore(path).positionFor(viewer, video))
     }
 
     @Test fun tokenRenewalSharesAccountKeyAndBoundedWritesPreserveNewest() = withStore { store, path ->

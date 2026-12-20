@@ -69,6 +69,7 @@ internal fun DownloadDialog(
     var quality by remember { mutableStateOf<TwitchQuality?>(null) }
     var choosing by remember { mutableStateOf(false) }
     var chat by remember { mutableStateOf(true) }
+    var offline by remember { mutableStateOf(false) }
     val length = item.vodDurationMillis
     var from by remember { mutableStateOf(clockText(0)) }
     var to by remember { mutableStateOf(length?.let(::clockText).orEmpty()) }
@@ -80,7 +81,7 @@ internal fun DownloadDialog(
     LaunchedEffect(Unit) {
         try {
             qualities = downloads.qualities(item).also { quality = pickQuality(it, settings.quality.ifBlank { null }) }
-        } catch (e: CancellationException) { throw e } catch (e: Exception) {
+        } catch (e: CancellationException) { throw e } catch (_: ChannelOffline) { offline = true } catch (e: Exception) {
             problem = (e as? PlaybackUnavailable)?.message ?: (e as? HelixException)?.message ?: "Couldn’t reach Twitch. Try again."
         }
     }
@@ -99,10 +100,15 @@ internal fun DownloadDialog(
         title = { Text(if (live) "Record @${item.login}" else "Download") },
         text = {
             Column(Modifier.fillMaxWidth().verticalScroll(rememberScrollState()), verticalArrangement = Arrangement.spacedBy(12.dp)) {
-                if (live) Text("Records from now until the stream ends or you stop it. Ads aren’t saved. Keep ThystTV open while it records.", fontSize = 13.sp)
+                if (offline) Text("@${item.login} is offline. ThystTV can wait and start recording once the channel goes live. Keep ThystTV open and the PC on until then.", fontSize = 13.sp)
+                else if (live) Text("Records from now until the stream ends or you stop it. Ads aren’t saved. Keep ThystTV open while it records.", fontSize = 13.sp)
                 else Text(if (hideTitle) "@${item.login}" else item.title, maxLines = 2, overflow = TextOverflow.Ellipsis, fontWeight = FontWeight.SemiBold)
-                if (qualities == null && problem == null) { LinearProgressIndicator(Modifier.fillMaxWidth()); Text("Loading qualities…", fontSize = 13.sp) }
+                if (qualities == null && problem == null && !offline) { LinearProgressIndicator(Modifier.fillMaxWidth()); Text("Loading qualities…", fontSize = 13.sp) }
                 problem?.let { Text(it, color = MaterialTheme.colorScheme.error) }
+                if (offline) {
+                    Text("Quality: ${settings.quality.ifBlank { "the best available" }}", fontSize = 13.sp)
+                    SettingSwitch("Save the chat with it", chat) { chat = it }
+                }
                 quality?.let { chosen ->
                     Row(verticalAlignment = Alignment.CenterVertically) {
                         Text("Quality", Modifier.weight(1f))
@@ -132,9 +138,10 @@ internal fun DownloadDialog(
         },
         confirmButton = {
             Button({
-                downloads.start(DownloadRequest(item, quality!!.name, start ?: 0, end, chat && (item.kind != HelixKind.CLIP || item.sourceVodId.isNotEmpty())), folder, hideTitle)
+                downloads.start(DownloadRequest(item, if (offline) settings.quality else quality!!.name, start ?: 0, end,
+                    chat && (item.kind != HelixKind.CLIP || item.sourceVodId.isNotEmpty()), wait = offline), folder, hideTitle)
                 onStarted()
-            }, enabled = quality != null && rangeProblem == null) { Text(if (live) "Start recording" else "Download") }
+            }, enabled = offline || quality != null && rangeProblem == null) { Text(if (offline) "Wait and record" else if (live) "Start recording" else "Download") }
         },
         dismissButton = { TextButton(onDismiss) { Text("Cancel") } },
     )
@@ -164,7 +171,7 @@ internal fun DownloadsDialog(
 @Composable
 internal fun DownloadsContent(downloads: TwitchDownloads, shield: SpoilerShield, settings: DesktopSettings, onPlay: (TwitchDownload) -> Unit) {
     Column(Modifier.fillMaxWidth().verticalScroll(rememberScrollState()), verticalArrangement = Arrangement.spacedBy(14.dp)) {
-        if (downloads.all.isEmpty()) Text("Nothing here yet. Use Download on a video or clip, or Record while you watch a live stream.")
+        if (downloads.all.isEmpty()) Text("Nothing here yet. Use Download on a video or clip, or Record on a live stream or a channel’s page.")
         for (download in downloads.all) key(download.id) {
             val item = download.item
             val hidden = shield.view(item, settings.spoilerShield).title
@@ -176,7 +183,9 @@ internal fun DownloadsContent(downloads: TwitchDownloads, shield: SpoilerShield,
                 Row {
                     when (download.status) {
                         DownloadStatus.Done -> TextButton({ onPlay(download) }) { Text("Play") }
-                        DownloadStatus.Waiting, DownloadStatus.Running -> TextButton({ downloads.stop(download) }) { Text(if (download.live) "Stop recording" else "Pause") }
+                        DownloadStatus.Waiting, DownloadStatus.Running -> TextButton({ downloads.stop(download) }) {
+                            Text(if (!download.live) "Pause" else if (download.idle) "Stop waiting" else "Stop recording")
+                        }
                         else -> if (!download.live) TextButton({ downloads.resume(download) }) { Text("Resume") }
                     }
                     // A recording is stopped first, so it can't be thrown away by mistake.
@@ -194,7 +203,7 @@ internal fun downloadState(download: TwitchDownload): String {
     val size = download.bytes.takeIf { it > 0 }?.let(::sizeText)
     val percent = download.fraction?.let { "${(it * 100).toInt()}%" }
     return when (download.status) {
-        DownloadStatus.Waiting -> listOf("Waiting")
+        DownloadStatus.Waiting -> listOf(if (download.idle) "Waiting for the channel to go live" else "Waiting")
         DownloadStatus.Running -> if (download.live) listOf(if (saved == null) "Waiting for the stream" else "Recording", saved, size) else listOf("Downloading", percent, size)
         DownloadStatus.Paused -> listOf("Paused", percent, size)
         DownloadStatus.Failed -> listOf("Stopped", percent)

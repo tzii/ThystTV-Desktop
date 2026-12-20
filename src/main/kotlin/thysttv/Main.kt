@@ -52,8 +52,6 @@ private fun localFeedItem(replay: DvrReplay? = null) = DemoItem(
     if (replay == null) "Local live feed" else "Local live replay",
     "Local HLS", "", replay != null, replay?.availableMillis ?: 0L, "",
 )
-private val Speeds = floatArrayOf(1f, 1.25f, 1.5f, 2f, .75f)
-private val SleepMinutes = intArrayOf(0, 15, 30, 60)
 private enum class LibraryDialog { Settings, Stats, Twitch }
 
 /** Extract once on the playback effect's IO dispatcher, not at window startup.
@@ -158,7 +156,7 @@ fun main() {
             val current = open
             val activeDvr = current?.dvr
             val twitch = current?.twitch
-            val twitchProgress = remember { TwitchVodProgressStore() }
+            val twitchProgress = twitchAccount.positions
             val channelNow = remember(twitch) { ChannelNow() }
             var sharedOffer by remember(twitch) { mutableStateOf<TwitchSharedVodOffer?>(null) }
             var closing by remember { mutableStateOf(false) }
@@ -188,13 +186,12 @@ fun main() {
             var playbackMode by remember { mutableStateOf("Video") }
             var modeNotice by remember { mutableStateOf<String?>(null) }
             var resumeAfterChat by remember { mutableStateOf(false) }
-            var sleepStep by remember { mutableIntStateOf(0) }
             var sleepDeadline by remember { mutableLongStateOf(0L) }
             var sleepLabel by remember { mutableStateOf<String?>(null) }
             var watchingSince by remember { mutableLongStateOf(0L) }
             var watchingItem by remember { mutableStateOf<DemoItem?>(null) }
             var watchingTwitch by remember { mutableStateOf<HelixItem?>(null) }
-            var speedIndex by remember { mutableIntStateOf(0) }
+            var speed by remember { mutableFloatStateOf(1f) }
             var fixtureError by remember { mutableStateOf<String?>(null) }
             var diagnostics by remember { mutableStateOf("") }
             val hardware = player?.impl as? MPVHandle
@@ -315,16 +312,9 @@ fun main() {
 
             fun toggleMute() = saveSettings(settings.toggleMute())
 
-            fun toggleSleepTimer() {
-                sleepStep = (sleepStep + 1) % SleepMinutes.size
-                sleepDeadline = if (SleepMinutes[sleepStep] == 0) 0L
-                    else System.nanoTime() + SleepMinutes[sleepStep] * 60_000_000_000L
-            }
-
             fun goBack() {
                 saveCheckpoint()
                 flushWatchTime()
-                sleepStep = 0
                 sleepDeadline = 0
                 open = null
                 if (isFull || mini) toggleFullscreen()
@@ -532,9 +522,8 @@ fun main() {
                     if (twitch.play.live) {
                         twitch.follow(hardware, position)
                         // Playing faster than real time can only catch up, never run ahead of live.
-                        val speed = Speeds[speedIndex]
                         if (speed > 1f && twitch.window.behindMillis <= maxOf(8_000L, (speed * 4_000).toLong())) {
-                            speedIndex = 0
+                            speed = 1f
                             speedControl?.set(1f)
                         }
                     } else if (++ticks % 30 == 0 && player.state.value.isPlaying) saveCheckpoint()
@@ -570,6 +559,10 @@ fun main() {
                 }
             }
 
+            val showing = current != null && (playbackMode == "Chat only" || playbackMode != "Audio only" && playerState?.playWhenReady == true)
+            val working = twitchAccount.downloads.active > 0
+            LaunchedEffect(showing, working) { StayAwake.request(screen = showing, computer = working) }
+
             LaunchedEffect(sleepDeadline, current?.requestId) {
                 if (sleepDeadline == 0L || current == null) {
                     sleepLabel = null
@@ -578,14 +571,12 @@ fun main() {
                 while (true) {
                     val left = (sleepDeadline - System.nanoTime()).coerceAtLeast(0L)
                     if (left == 0L) break
-                    val sec = (left + 999_999_999L) / 1_000_000_000L
-                    sleepLabel = "${sec / 60}:${(sec % 60).toString().padStart(2, '0')}"
+                    sleepLabel = timeLabel((left + 999_999_999L) / 1_000_000L)
                     delay(1_000)
                 }
                 resumeAfterChat = false
                 player?.pause()
                 saveCheckpoint()
-                sleepStep = 0
                 sleepDeadline = 0
                 sleepLabel = null
             }
@@ -608,7 +599,7 @@ fun main() {
                         hardware?.setPropertyString("loop-file", if (current.item.isVod || current.dvr != null || twitch != null) "no" else "inf")
                         hardware?.setPropertyString("vid", "auto")
                         speedControl?.set(1f)
-                        speedIndex = 0
+                        speed = 1f
                         if (current.dvr != null && current.replay == null && !current.dvr.status().ready) {
                             modeNotice = "Waiting for local live segments…"
                             val ready = withTimeoutOrNull(45_000L) {
@@ -751,7 +742,6 @@ fun main() {
                     saveCheckpoint()
                     flushWatchTime()
                     val resume = localResume.positionFor(file)
-                    sleepStep = 0
                     sleepDeadline = 0
                     twitchAccount.stopWatching()
                     wantLocalPlayer = true
@@ -826,7 +816,6 @@ fun main() {
                         if (open?.requestId != request) return@LaunchedEffect
                         saveCheckpoint()
                         flushWatchTime()
-                        sleepStep = 0
                         sleepDeadline = 0
                         twitchAccount.stopWatching()
                         wantLocalPlayer = true
@@ -968,10 +957,10 @@ fun main() {
                                     if (twitch != null && spoilers?.covered == true) twitchAccount.shield.toggleReveal(twitch.play.item)
                                     else saveSettings(settings.copy(spoilerShield = !settings.spoilerShield))
                                 }) else null,
-                                speed = "${Speeds[speedIndex].toString().removeSuffix(".0")}×",
+                                speed = speed,
                                 onSpeed = if ((vod || twitch?.window?.atLive == false) && active && speedControl != null) ({
-                                    speedIndex = (speedIndex + 1) % Speeds.size
-                                    speedControl.set(Speeds[speedIndex])
+                                    speed = it
+                                    speedControl.set(it)
                                 }) else null,
                                 localFile = local != null || activeDvr != null || twitch != null, videoAspect = aspect,
                                 sourceName = if (twitch != null) "TWITCH" else null,
@@ -1046,7 +1035,7 @@ fun main() {
                                     savedChatLayout = it
                                     if (!chatLayoutStore.save(current.item.channel, it)) System.err.println("[thysttv] Could not save chat layout")
                                 },
-                                showSleepTimer = active, onSleepTimer = { toggleSleepTimer() }, sleepLabel = sleepLabel,
+                                showSleepTimer = active, onSleepTimer = { sleepDeadline = if (it == 0) 0 else System.nanoTime() + it * 60_000_000_000L }, sleepLabel = sleepLabel,
                                 video = { modifier ->
                                     // Keep the same native surface attached when changing tracks.
                                     Box(modifier.fillMaxSize().background(Color.Black), contentAlignment = Alignment.Center) {
@@ -1075,15 +1064,16 @@ fun main() {
                         if (twitchAccount.showDownloads) DownloadsDialog(twitchAccount.downloads, twitchAccount.shield, settings,
                             onPlay = { twitchAccount.showDownloads = false; openingDownload = it },
                             onFolder = { pickingFolder = true }, onDismiss = { twitchAccount.showDownloads = false })
+                        val waitingOnly = twitchAccount.downloads.all.none { it.live && it.status == DownloadStatus.Running }
                         if (confirmClose) AlertDialog(
                             onDismissRequest = { if (!closing) confirmClose = false },
-                            title = { Text(if (closing) "Finishing the recording…" else "A recording is still running") },
-                            text = { Text("Closing ThystTV stops it. What has been recorded so far is kept.") },
+                            title = { Text(if (closing) "Finishing the recording…" else if (waitingOnly) "A recording is waiting to start" else "A recording is still running") },
+                            text = { Text(if (waitingOnly) "Closing ThystTV cancels it." else "Closing ThystTV stops it. What has been recorded so far is kept.") },
                             confirmButton = { TextButton({
                                 closing = true
                                 playerScope.launch { withTimeoutOrNull(10_000) { twitchAccount.downloads.finishRecordings() }; closeApp() }
                             }, enabled = !closing) { Text("Stop and close") } },
-                            dismissButton = { TextButton({ confirmClose = false }, enabled = !closing) { Text("Keep recording") } },
+                            dismissButton = { TextButton({ confirmClose = false }, enabled = !closing) { Text(if (waitingOnly) "Keep waiting" else "Keep recording") } },
                         )
                         restoring?.let { file ->
                             RestoreDialog(canRestart = portableFolder() != null, onRestart = {

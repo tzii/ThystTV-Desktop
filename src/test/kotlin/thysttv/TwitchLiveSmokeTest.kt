@@ -318,7 +318,7 @@ class TwitchLiveDownloadTest : TwitchPlayback() {
             val part = videos.take(3).map { (stream, id) ->
                 downloads.start(DownloadRequest(HelixItem(HelixKind.VIDEO, id, "Saved", broadcasterId = stream.broadcasterId, login = stream.login), "360p", 300_000, 420_000), folder)
             }
-            val live = popular.take(3).map { downloads.start(DownloadRequest(it, "360p"), folder) }
+            val live = popular.take(3).map { downloads.start(DownloadRequest(it, "360p", wait = true), folder) }
             withTimeout(60_000) { while (live.none { it.savedMillis > 30_000 } || part.none { it.status == DownloadStatus.Done }) delay(200) }
             // One finished video is enough; a busy chat can keep the others going for a while.
             part.forEach(downloads::stop)

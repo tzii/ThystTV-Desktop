@@ -151,6 +151,8 @@ internal class TwitchAccountState(
     private val vault: TwitchSessionStore? = null,
     val shield: SpoilerShield = SpoilerShield(),
     val downloads: TwitchDownloads = TwitchDownloads(scope),
+    /** Where the viewer stopped in recordings. */
+    val positions: TwitchVodProgressStore = TwitchVodProgressStore(),
 ) {
     /** What the viewer is about to download or record. The window shows the dialog, over the player or the catalog. */
     var downloading by mutableStateOf<HelixItem?>(null)
@@ -181,7 +183,12 @@ internal class TwitchAccountState(
     fun toggleFollow(item: HelixItem) = updateShelf(shelf.toggleFollow(item))
     fun toggleSaved(item: HelixItem) = updateShelf(shelf.toggleSaved(item))
     fun watched(item: HelixItem) = updateShelf(shelf.watched(item))
-    fun clearHistory() = updateShelf(shelf.copy(history = emptyList()))
+    fun clearHistory(forgetPositions: Boolean) {
+        updateShelf(shelf.copy(history = emptyList()))
+        if (forgetPositions) scope.launch(Dispatchers.IO) {
+            watchProgress.gate.withLock { if (!positions.clearAll()) System.err.println("[thysttv] Could not delete the saved positions") }
+        }
+    }
     fun clearSearches() = updateShelf(shelf.copy(searches = emptyList()))
     fun forget(filter: SavedFilter) = updateShelf(shelf.copy(filters = shelf.filters - filter))
 
@@ -230,7 +237,7 @@ internal class TwitchAccountState(
     private var remembered = false
     var watchSelection by mutableStateOf<TwitchWatchSelection?>(null)
         private set
-    val watchProgress = TwitchVodSessionProgress(scope, activeUser = { session?.userId })
+    val watchProgress = TwitchVodSessionProgress(scope, positions, activeUser = { session?.userId })
 
     var liveArchive by mutableStateOf<TwitchLiveArchive?>(null)
         private set
@@ -875,6 +882,20 @@ internal fun TwitchAccountUi(
 }
 
 @Composable
+private fun ClearHistoryDialog(account: TwitchAccountState, close: () -> Unit) {
+    var positions by remember { mutableStateOf(false) }
+    AlertDialog(close, title = { Text("Clear history?") },
+        confirmButton = { TextButton({ close(); account.clearHistory(positions) }) { Text("Clear") } },
+        dismissButton = { TextButton(close) { Text("Cancel") } },
+        text = {
+            Column(verticalArrangement = Arrangement.spacedBy(10.dp)) {
+                Text("This empties the list of what you watched on this PC. Watch stats are kept.")
+                SettingSwitch("Also forget where you stopped in videos", positions) { positions = it }
+            }
+        })
+}
+
+@Composable
 private fun LiveArchiveControls(account: TwitchAccountState) {
     val archive = account.liveArchive
     Row(Modifier.fillMaxWidth().horizontalScroll(rememberScrollState()),
@@ -1079,6 +1100,7 @@ private fun ColumnScope.Catalog(
         LibraryAction("Search", false) { account.search() }
         RecentSearches(account)
     }
+    var clearing by remember { mutableStateOf(false) }
     Row(Modifier.fillMaxWidth().padding(vertical = 12.dp), verticalAlignment = Alignment.CenterVertically,
         horizontalArrangement = Arrangement.spacedBy(10.dp)) {
         account.origin?.let { previous -> LibraryAction("Back", false) { account.load(previous) } }
@@ -1086,11 +1108,13 @@ private fun ColumnScope.Catalog(
             modifier = Modifier.weight(1f), maxLines = 1, overflow = TextOverflow.Ellipsis)
         account.page.subject?.let { subject ->
             LibraryAction(if (account.shelf.isFollowing(subject)) "Following ✓" else "Follow", false) { account.toggleFollow(subject) }
+            if (subject.kind == HelixKind.CHANNEL) LibraryAction("Record", false) { account.downloading = subject }
         }
         if (account.page.section == TwitchSection.History && account.rows.isNotEmpty())
-            LibraryAction("Clear history", false) { account.clearHistory() }
+            LibraryAction("Clear history", false) { clearing = true }
         LibraryAction("Spoiler Shield", settings.spoilerShield || account.shield.rules.rules.isNotEmpty()) { shieldDialog = true }
     }
+    if (clearing) ClearHistoryDialog(account) { clearing = false }
     BrowseBar(account)
     if (browserError) Text("Couldn’t open your default browser.", color = Warning, fontSize = 13.sp)
     val about = account.about

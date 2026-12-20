@@ -60,7 +60,8 @@ class TwitchDownloadsTest {
     private val stream = HelixItem(HelixKind.STREAM, "s1", "Alpha", broadcasterId = "7", login = "alpha", live = true)
     private val files = ConcurrentHashMap<String, () -> ByteArray>()
     private val requests = ConcurrentHashMap<String, AtomicInteger>()
-    private var offline = false
+    @Volatile private var offline = false
+    @Volatile private var listed = true
     private val drops = AtomicInteger()
     private val master = "#EXTM3U\n#EXT-X-STREAM-INF:BANDWIDTH=8000000,RESOLUTION=1920x1080,FRAME-RATE=60\nhttps://cdn.example/hi/index.m3u8\n" +
         "#EXT-X-STREAM-INF:BANDWIDTH=1000000,RESOLUTION=852x480,FRAME-RATE=30\nhttps://cdn.example/lo/index.m3u8\n"
@@ -68,6 +69,7 @@ class TwitchDownloadsTest {
     private val gql = TwitchGql(post = { body ->
         if (drops.getAndUpdate { maxOf(0, it - 1) } > 0) throw IOException("no network")
         HelixReply(200, when {
+            "users(ids" in body -> """{"data":{"users":[{"stream":${if (!listed) "null" else """{"id":"71","broadcaster":{"id":"7","login":"alpha","displayName":"Alpha"}}"""}}]}}"""
             "PlaybackAccessToken" in body -> """{"data":{"streamPlaybackAccessToken":{"signature":"s","value":"v"},"videoPlaybackAccessToken":{"signature":"s","value":"v"}}}"""
             "\"cursor\"" in body -> comments(null, 29 to "late", 41 to "after the end")
             else -> comments("next", 8 to "before", 12 to "hello", 20 to "Kappa wow")
@@ -107,7 +109,7 @@ class TwitchDownloadsTest {
                         requests.getOrPut(url) { AtomicInteger() }.incrementAndGet()
                         val data = (files[url] ?: throw IOException("HTTP 404"))()
                         write(data, data.size)
-                    }, liveChat = { chat }, retryMillis = 1, pollMillis = 5)
+                    }, liveChat = { chat }, retryMillis = 1, pollMillis = 5, waitMillis = 5)
                 }
             }
         } finally {
@@ -288,6 +290,33 @@ class TwitchDownloadsTest {
         val none = downloads.start(DownloadRequest(stream), folder)
         none.reaches(DownloadStatus.Failed)
         assertEquals("This channel is offline.", none.message)
+    }
+
+    @Test fun aRecordingCanWaitForTheChannel() = test { folder, create ->
+        files["https://cdn.example/live/0.ts"] = { "[0]".toByteArray() }
+        files["https://cdn.example/hi/index.m3u8"] = { liveParts(0..0, ended = true).toByteArray() }
+        offline = true
+        listed = false
+        val store = TwitchDownloadStore(folder.resolve("list.json"))
+        val downloads = create(store)
+        val request = DownloadRequest(HelixItem(HelixKind.CHANNEL, "7", "Alpha", broadcasterId = "7", login = "alpha"), chat = false, wait = true)
+        val download = downloads.start(request, folder)
+        val given = downloads.start(request, folder)
+        drops.set(3)
+        while (drops.get() > 0) delay(2)
+        // Listed, but not playable yet.
+        listed = true
+        delay(50)
+        assertTrue(download.idle && download.active && downloads.recording)
+        assertEquals("Waiting for the channel to go live", downloadState(download))
+        assertFalse(Files.exists(download.part), "Nothing is written while it waits")
+        downloads.stop(given)
+        given.reaches(DownloadStatus.Failed)
+        assertEquals("Stopped before the channel went live.", given.message)
+        assertTrue(store.load().all { it.request.wait })
+        offline = false
+        download.reaches(DownloadStatus.Done, DownloadStatus.Failed)
+        assertEquals("[0]", Files.readString(download.file!!), download.message)
     }
 
     @Test fun aRecordingInterruptedByClosingTheAppIsKept() = test { folder, create ->

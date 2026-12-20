@@ -9,7 +9,7 @@ Compared with ThystTV for Android 1.8.0. "Seen" means it was used in the running
 | Live streams signed out, quality picker, audio only, chat only | Native player (mpv) | Seen, tested |
 | Live rewind and Go live | Rewinds into what has been loaded (no separate buffer setting) | Seen, tested |
 | Watch a live stream from the start | Uses the stream's recording, if the channel publishes one | Seen, tested |
-| Recordings with resume, speed and chapters | Chapters stay hidden while the Spoiler Shield is on | Seen, tested |
+| Recordings with resume, speed and chapters | 0.25× to 4×. Chapters stay hidden while the Spoiler Shield is on | Seen, tested |
 | Clips, and creating one | Creating needs a sign-in | Seen, tested |
 | Floating chat, its backgrounds, size and place | Drag and resize with the mouse | Seen, tested |
 | Chat replay for recordings and clips | | Seen, tested |
@@ -32,8 +32,11 @@ Compared with ThystTV for Android 1.8.0. "Seen" means it was used in the running
 | Follows on this device, saved items, history, links | | Seen, tested |
 | Spoiler Shield with channel, category and timed rules | | Seen, tested |
 | Downloads and live recording with chat | | Seen, tested |
+| Recording once a channel goes live | Waits as long as the app is open, for one stream. No time limit to set | Waiting seen; starting tested with sample answers and on streams already live |
 | Watch stats with channels, categories and streaks | | Seen, tested |
-| Mini player, channel switcher, sleep timer, fullscreen | | Seen |
+| Mini player, channel switcher, sleep timer, fullscreen | The sleep timer pauses; it doesn't lock the PC | Seen |
+| The screen stays on while a video plays | Also keeps the PC awake while it downloads or records | Seen |
+| Forgetting searches, history and saved positions | On the History page and under **Recent** next to the search | Seen, tested |
 | Notices when followed channels go live | Only while the app is open | Tested; see [WINDOWS-QA.md](WINDOWS-QA.md) |
 | Position shared through a folder you sync | Needs a sign-in to the same account on both devices | Only tested with sample files |
 | Sign in with a code, or in the browser by copying an address | Twitch ends a sign-in by code after about four hours | Code seen, tested; the address way only tested with sample answers; signing out only tested |
@@ -49,6 +52,9 @@ Compared with ThystTV for Android 1.8.0. "Seen" means it was used in the running
 | Resume position synced with Twitch, voting and predicting in the app, Channel Points | Twitch offers these only to its own apps' sign-in. Android can use one; the desktop app uses the public sign-in |
 | Evening out loud and quiet sound | The FFmpeg that comes with the player has no compressor |
 | Using the proxy only while an ad plays | The player loads the video itself, so only the requests before it can take another way |
+| Covering the picture while an ad plays | The player doesn't report which part of a stream is an ad |
+| Twitch's captions in a video | Not built yet. Few channels send any |
+| How long a saved recording stays on Twitch | Not built yet |
 | Chat translation | Android translates on the device with Google’s ML Kit, which doesn’t run on Windows |
 | Cast, gestures, TV and tablet layouts | Specific to Android devices |
 
