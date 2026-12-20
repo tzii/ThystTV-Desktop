@@ -120,6 +120,7 @@ internal fun helixItemJson(item: HelixItem) = buildJsonObject {
     put("login", item.login)
     put("thumbnail", item.thumbnail)
     item.vodDurationMillis?.let { put("duration", it) }
+    item.expiresAt?.let { put("expires", it) }
     if (item.gameId.isNotEmpty()) put("gameId", item.gameId)
     if (item.gameName.isNotEmpty()) put("gameName", item.gameName)
     if (item.sourceVodId.isNotEmpty()) { put("vodId", item.sourceVodId); put("vodOffset", item.sourceOffsetMillis) }
@@ -144,5 +145,6 @@ internal fun helixItem(element: JsonElement): HelixItem? {
             else -> "https://www.twitch.tv/$login"
         }, vodDurationMillis = number("duration")?.takeIf { it in 1..TWITCH_MAX_RESUME_MS },
         gameId = text("gameId", 20), gameName = text("gameName"),
-        sourceVodId = text("vodId", 20).filter(Char::isDigit), sourceOffsetMillis = number("vodOffset")?.coerceIn(0, TWITCH_MAX_RESUME_MS) ?: 0)
+        sourceVodId = text("vodId", 20).filter(Char::isDigit), sourceOffsetMillis = number("vodOffset")?.coerceIn(0, TWITCH_MAX_RESUME_MS) ?: 0,
+        expiresAt = number("expires")?.takeIf { it > 0 })
 }

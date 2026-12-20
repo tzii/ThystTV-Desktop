@@ -349,7 +349,16 @@ class TwitchAccountUiTest {
         state.drill(TwitchSection.Videos, first)
         assertEquals(first.broadcasterId, state.page.argument)
         assertEquals(TwitchSection.SearchGames, state.origin?.section)
-        state.load(state.origin!!)
+        // Every step back leads to the page before, not only the last one.
+        state.openTeam("team-one", "Team One")
+        state.drill(TwitchSection.Clips, HelixItem(HelixKind.CHANNEL, "77", "Other", broadcasterId = "77", login = "other"))
+        state.show(TwitchSection.About)
+        state.back()
+        assertEquals(TwitchSection.Team, state.page.section)
+        state.back()
+        assertEquals(first.broadcasterId, state.page.argument)
+        state.back()
+        assertEquals(TwitchSection.SearchGames, state.page.section)
         assertNull(state.origin)
     }
 

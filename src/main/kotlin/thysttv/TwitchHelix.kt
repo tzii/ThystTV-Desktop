@@ -40,6 +40,8 @@ internal data class HelixItem(
     val sourceOffsetMillis: Long = 0,
     /** When the stream started, or the video or clip was made. */
     val startedAt: Long? = null,
+    /** When Twitch deletes this recording. */
+    val expiresAt: Long? = null,
 )
 
 /** Only safe, local messages cross into the UI, never URLs, error bodies or credentials. */

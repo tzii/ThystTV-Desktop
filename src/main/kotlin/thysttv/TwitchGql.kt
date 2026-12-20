@@ -405,12 +405,15 @@ internal class TwitchGql(private val post: suspend (String) -> HelixReply = { gq
         val id = node.text("id")?.takeIf(digits::matches) ?: return null
         val login = owner.text("login")?.takeIf(loginName::matches)?.lowercase() ?: return null
         val game = node.obj("game")
+        val made = node.time("createdAt")?.toEpochMilli()
         return HelixItem(HelixKind.VIDEO, id, node.label("title").ifBlank { "Video $id" },
             joined(owner.label("displayName").ifBlank { login }, node.label("createdAt").take(10)),
             owner.text("id")?.takeIf(digits::matches) ?: return null, login, node.whole("viewCount")?.toInt(), image(node.text("previewThumbnailURL")),
             url = "https://www.twitch.tv/videos/$id",
             vodDurationMillis = node.whole("lengthSeconds")?.times(1000)?.takeIf { it in 1..TWITCH_MAX_RESUME_MS },
-            gameId = game?.text("id").orEmpty(), gameName = game?.label("displayName").orEmpty(), startedAt = node.time("createdAt")?.toEpochMilli())
+            gameId = game?.text("id").orEmpty(), gameName = game?.label("displayName").orEmpty(), startedAt = made,
+            // A date decades away stands for a recording that is kept.
+            expiresAt = node.time("deletedAt")?.toEpochMilli()?.takeIf { made != null && it - made < 366 * 86_400_000L })
     }
 
     private fun clip(node: JsonObject, owner: JsonObject?): HelixItem? {
@@ -472,7 +475,7 @@ internal class TwitchGql(private val post: suspend (String) -> HelixReply = { gq
             "broadcaster{id login displayName broadcastSettings{title}}"
         const val CHANNEL = "id login displayName profileImageURL(width:300) stream{id createdAt title viewersCount game{id displayName}}"
         const val GAME = "id displayName viewersCount boxArtURL(width:180,height:240)"
-        const val VIDEO = "id title createdAt lengthSeconds viewCount previewThumbnailURL(width:320,height:180) game{id displayName}"
+        const val VIDEO = "id title createdAt deletedAt lengthSeconds viewCount previewThumbnailURL(width:320,height:180) game{id displayName}"
         const val CLIP = "slug title createdAt durationSeconds viewCount thumbnailURL videoOffsetSeconds video{id} game{id displayName}"
         fun rows(fields: String) = "edges{cursor node{$fields}} pageInfo{hasNextPage}"
         val teamName = Regex("[A-Za-z0-9_-]{1,80}")

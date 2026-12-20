@@ -139,11 +139,13 @@ class TwitchGqlTest {
         val node = """"title":"Finale","createdAt":"2026-01-02T03:04:05Z","viewCount":1234,"game":{"id":"3","displayName":"Chess"}"""
         val owner = """{"id":"44","login":"sample","displayName":"Sample"}"""
         val options = BrowseOptions(languages = setOf("DE"), videos = VideoOrder.Views, type = VideoType.Highlights, clips = ClipPeriod.Week)
-        val video = gql("""{"data":{"game":{"videos":{"edges":[{"cursor":"x","node":{"id":"9","lengthSeconds":60,$node,"owner":$owner}}],"pageInfo":{"hasNextPage":true}}}}}""")
+        val video = gql("""{"data":{"game":{"videos":{"edges":[{"cursor":"x","node":{"id":"9","lengthSeconds":60,"deletedAt":"2026-01-16T03:04:05Z",$node,"owner":$owner}}],"pageInfo":{"hasNextPage":true}}}}}""")
             .gameVideos("3", options).run { assertEquals("x", next); items.single() }
         assertEquals(listOf("9", "44", "sample", "3"), listOf(video.id, video.broadcasterId, video.login, video.gameId))
+        assertEquals(14 * 86_400_000L, video.expiresAt!! - video.startedAt!!)
+        assertNull(gql("""{"data":{"video":{"id":"9","deletedAt":"2084-01-16T03:04:05Z",$node,"owner":$owner}}}""").video("9")!!.expiresAt, "Kept for good")
         assertEquals(listOf(1234L, 60_000L), listOf(video.viewers?.toLong(), video.vodDurationMillis))
-        assertEquals(listOf("\"VIEWS\"", "[\"HIGHLIGHT\"]", "[\"DE\"]"), listOf("s", "t", "l").map { sent()[it].toString() })
+        assertEquals(listOf("\"VIEWS\"", "[\"HIGHLIGHT\"]", "[\"DE\"]"), listOf("s", "t", "l").map { sent(requests.size - 2)[it].toString() })
         val clip = gql("""{"data":{"user":{"id":"44","login":"sample","displayName":"Sample","clips":{"edges":[{"cursor":"x","node":{"slug":"Fine-Clip",$node}}]}}}}""").clips("44", options)
         assertEquals("sample", clip.items.single().login)
         assertNull(clip.next)

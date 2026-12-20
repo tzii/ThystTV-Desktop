@@ -29,7 +29,7 @@ Compared with ThystTV for Android 1.8.0. "Seen" means it was used in the running
 | Channel page with description, links, panels and team | Also from the player | Seen, tested |
 | New videos from followed channels, sorting followed channels, following categories | Categories are followed on this PC only. Twitch shows the ones an account follows only to its own apps' sign-in | Seen, tested |
 | Stream uptime in lists and in the player | | Seen, tested |
-| Follows on this device, saved items, history, links | | Seen, tested |
+| Follows on this device, saved items, history, links | Saved recordings show how long Twitch still keeps them | Seen, tested |
 | Spoiler Shield with channel, category and timed rules | | Seen, tested |
 | Downloads and live recording with chat | | Seen, tested |
 | Recording once a channel goes live | Waits as long as the app is open, for one stream. No time limit to set | Waiting seen; starting tested with sample answers and on streams already live |
@@ -53,8 +53,7 @@ Compared with ThystTV for Android 1.8.0. "Seen" means it was used in the running
 | Evening out loud and quiet sound | The FFmpeg that comes with the player has no compressor |
 | Using the proxy only while an ad plays | The player loads the video itself, so only the requests before it can take another way |
 | Covering the picture while an ad plays | The player doesn't report which part of a stream is an ad |
-| Twitch's captions in a video | Not built yet. Few channels send any |
-| How long a saved recording stays on Twitch | Not built yet |
+| Twitch's captions in a video | Tried. The player library that comes with the app has no decoder for them, so they can't be drawn until it gets one. Few channels send any |
 | Chat translation | Android translates on the device with Google’s ML Kit, which doesn’t run on Windows |
 | Cast, gestures, TV and tablet layouts | Specific to Android devices |
 

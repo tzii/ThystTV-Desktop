@@ -340,8 +340,9 @@ internal class TwitchAccountState(
     var chatRoom by mutableStateOf<HelixItem?>(null)
     var navigationProbe by mutableStateOf<NavigationProbe?>(null)
         private set
-    var origin by mutableStateOf<CatalogPage?>(null)
-        private set
+    /** The pages that led to this one. */
+    private var trail by mutableStateOf<List<CatalogPage>>(emptyList())
+    val origin get() = trail.lastOrNull()
     var epoch by mutableLongStateOf(0L)
         private set
     private var request = 0L
@@ -530,7 +531,7 @@ internal class TwitchAccountState(
         query = ""
         page = CatalogPage()
         navigationProbe = null
-        origin = null
+        trail = emptyList()
         rows = emptyList()
         resetList()
     }
@@ -561,6 +562,7 @@ internal class TwitchAccountState(
         loadJob?.cancel()
         pageError = null
         page = CatalogPage(TwitchSection.Search, text, link.label)
+        trail = emptyList()
         rows = emptyList()
         resetList()
         loading = true
@@ -587,23 +589,26 @@ internal class TwitchAccountState(
     /** Open a list about this category, or about the channel of this item. */
     fun drill(section: TwitchSection, item: HelixItem) {
         val subject = if (item.kind == HelixKind.GAME) item.copy(viewers = null) else channelOf(item) ?: return
-        load(CatalogPage.of(section, subject), parent = page.takeUnless { it.subject == subject } ?: origin)
+        load(CatalogPage.of(section, subject), if (page.subject == subject) trail else further())
     }
+
+    private fun further() = (trail + page).takeLast(MAX_TRAIL)
+    fun back() { origin?.let { load(it, trail.dropLast(1)) } }
 
     /** Another tab of this page. */
     fun show(section: TwitchSection) {
         val subject = page.subject
         when {
-            subject != null -> load(CatalogPage.of(section, subject), origin)
-            TwitchSection.Search in section.tabs -> load(page.copy(section = section), origin)
+            subject != null -> load(CatalogPage.of(section, subject), trail)
+            TwitchSection.Search in section.tabs -> load(page.copy(section = section), trail)
             else -> load(CatalogPage(section))
         }
     }
 
-    fun arrange(options: BrowseOptions) = load(page.copy(options = options), origin)
-    fun openTeam(name: String, label: String) = load(CatalogPage(TwitchSection.Team, name, label), parent = page)
+    fun arrange(options: BrowseOptions) = load(page.copy(options = options), trail)
+    fun openTeam(name: String, label: String) = load(CatalogPage(TwitchSection.Team, name, label), further())
 
-    fun reload() = load(page, origin)
+    fun reload() = load(page, trail)
 
     /** Live channels offered inside the player: the ones followed, or popular ones when none of those is live. */
     var liveNow by mutableStateOf<List<HelixItem>>(emptyList())
@@ -719,7 +724,8 @@ internal class TwitchAccountState(
         }
     }
 
-    fun load(target: CatalogPage, parent: CatalogPage? = null) {
+    /** Without a [path] this starts over, and there is no way back. */
+    fun load(target: CatalogPage, path: List<CatalogPage> = emptyList()) {
         val initial = session
         val run = epoch
         val serial = ++request
@@ -727,7 +733,7 @@ internal class TwitchAccountState(
         pageError = null
         page = target
         navigationProbe = DesktopPerformance.beginCatalog(target.section)
-        origin = parent
+        trail = path
         resetList()
         val local = kept(target.section)
         rows = local.orEmpty()
@@ -758,6 +764,8 @@ internal class TwitchAccountState(
         }
     }
 }
+
+private const val MAX_TRAIL = 30
 
 internal fun validationDelay(expiry: Long, now: Long) =
     (expiry - now - 60_000L).coerceIn(15_000L, 3_600_000L)
@@ -808,7 +816,7 @@ internal fun TwitchAccountUi(
                 it.key == Key.Escape && account.signingIn -> { account.disconnect(); true }
                 it.key == Key.Escape && selection != null -> { account.stopWatching(); true }
                 it.key == Key.Escape && account.chatRoom != null -> { account.chatRoom = null; true }
-                it.key == Key.Escape && account.origin != null -> { account.load(account.origin!!); true }
+                it.key == Key.Escape && account.origin != null -> { account.back(); true }
                 it.key == Key.F && it.isCtrlPressed && !account.showLogin && !account.signingIn && selection == null &&
                     (account.chatRoom == null || viewportWidth >= 900.dp) -> { search.requestFocus(); true }
                 else -> false
@@ -1103,7 +1111,7 @@ private fun ColumnScope.Catalog(
     var clearing by remember { mutableStateOf(false) }
     Row(Modifier.fillMaxWidth().padding(vertical = 12.dp), verticalAlignment = Alignment.CenterVertically,
         horizontalArrangement = Arrangement.spacedBy(10.dp)) {
-        account.origin?.let { previous -> LibraryAction("Back", false) { account.load(previous) } }
+        if (account.origin != null) LibraryAction("Back", false) { account.back() }
         Text(account.page.heading, color = MainText, fontSize = 22.sp, fontWeight = FontWeight.Bold,
             modifier = Modifier.weight(1f), maxLines = 1, overflow = TextOverflow.Ellipsis)
         account.page.subject?.let { subject ->
@@ -1166,7 +1174,7 @@ private fun ColumnScope.Catalog(
                         following = account.shelf.isFollowing(item),
                         onFollow = if (item.broadcasterId.isNotBlank() || item.kind == HelixKind.GAME) { { account.toggleFollow(item) } } else null,
                         openChannel = item.broadcasterId.isNotBlank() && item.broadcasterId != account.page.subject?.id,
-                        saved = account.shelf.isSaved(item),
+                        saved = account.shelf.isSaved(item), keeps = account.page.section == TwitchSection.Saved,
                         onSave = if (item.kind == HelixKind.VIDEO || item.kind == HelixKind.CLIP) { { account.toggleSaved(item) } } else null,
                         onDownload = if (item.kind == HelixKind.VIDEO || item.kind == HelixKind.CLIP) { { account.downloading = item } } else null)
                 }
@@ -1188,7 +1196,7 @@ private fun CatalogCard(
     item: HelixItem, shield: SpoilerShield, shieldAll: Boolean, allowChat: Boolean, onOpen: () -> Unit,
     onWatch: (() -> Unit)?,
     drill: (TwitchSection) -> Unit, chat: () -> Unit,
-    following: Boolean, onFollow: (() -> Unit)?, openChannel: Boolean, saved: Boolean, onSave: (() -> Unit)?, onDownload: (() -> Unit)?,
+    following: Boolean, onFollow: (() -> Unit)?, openChannel: Boolean, saved: Boolean, keeps: Boolean, onSave: (() -> Unit)?, onDownload: (() -> Unit)?,
 ) {
     val game = item.kind == HelixKind.GAME
     val channel = item.kind == HelixKind.CHANNEL || item.kind == HelixKind.STREAM
@@ -1199,6 +1207,8 @@ private fun CatalogCard(
         item.kind == HelixKind.STREAM -> "STREAM"
         item.kind == HelixKind.GAME -> item.viewers?.let { "${counted(it)} viewers" } ?: "GAME"
         item.kind == HelixKind.CHANNEL -> "CHANNEL"
+        // What was saved to watch later can be gone by then.
+        keeps && item.expiresAt != null -> "VIDEO   ·   ${timeLeft(item.expiresAt)}"
         else -> (if (item.kind == HelixKind.VIDEO) "VIDEO" else "CLIP") +
             if (spoilers.title) "" else item.viewers?.let { "   ·   ${counted(it)} views" }.orEmpty()
     }

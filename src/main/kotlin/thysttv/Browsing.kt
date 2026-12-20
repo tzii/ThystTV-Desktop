@@ -90,6 +90,12 @@ internal fun length(millis: Long): String {
     return if (seconds >= 3600) "${seconds / 3600}:$rest" else rest.removePrefix("0")
 }
 
+/** Twitch deletes recordings after one to eight weeks. */
+internal fun timeLeft(expiresAt: Long, now: Long = System.currentTimeMillis()): String {
+    val days = (expiresAt - now) / 86_400_000
+    return if (expiresAt <= now) "deleted by Twitch" else if (days == 0L) "less than a day left" else if (days == 1L) "1 day left" else "$days days left"
+}
+
 /** How long a stream has been running, like 3 h 5 min. Null while its start isn't known. */
 @Composable
 internal fun uptime(startedAt: Long?): String? {

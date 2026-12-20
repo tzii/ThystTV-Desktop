@@ -109,6 +109,10 @@ class NativeTwitchTest {
             assertEquals(listOf(clip.id to 90_000L, video.id to 0L), loaded.saved.map { it.id to it.sourceOffsetMillis })
             assertEquals(600_000, loaded.saved.last().vodDurationMillis)
             assertTrue(loaded.toggleFollow(stream).follows.isEmpty())
+            assertTrue(store.save(shelf.toggleSaved(video.copy(id = "43", expiresAt = 5_000_000_000))))
+            assertEquals(listOf(5_000_000_000, null), store.load().saved.take(2).map { it.expiresAt })
+            assertEquals(listOf("deleted by Twitch", "less than a day left", "1 day left", "13 days left"),
+                listOf(0L, 86_399_999, 86_400_000, 14 * 86_400_000L - 1).map { timeLeft(it, 0) })
             val chess = HelixItem(HelixKind.GAME, "743", "Chess", viewers = 12)
             val filter = SavedFilter("Chess · German", chess.copy(viewers = null), BrowseOptions(StreamOrder.Recent, setOf("DE"), setOf("Schach")))
             val wide = SavedFilter("Speedrun", null, BrowseOptions(tags = setOf("Speedrun")))
