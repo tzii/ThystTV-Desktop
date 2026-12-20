@@ -100,6 +100,8 @@ fun main() {
         application(exitProcessOnExit = false) {
             val windowState = rememberWindowState(width = 1160.dp, height = 750.dp)
             val twitchAccount = rememberTwitchAccount()
+            val twitchChatScope = rememberCoroutineScope()
+            val twitchChat = remember { TwitchChatPage(twitchChatScope) }
             val playerScope = rememberCoroutineScope()
             remember { PlaylistProxies.start(playerScope) }
             val localResume = remember { LocalResumeStore() }
@@ -929,7 +931,7 @@ fun main() {
                                 twitch != null -> { modifier ->
                                     NativeTwitchChat(twitch.play, twitchAccount.session,
                                         player?.currentPositionMillis?.takeIf { active }, settings.copy(spoilerShield = shielded), modifier,
-                                        channelNow) { twitchAccount.play(it.target()) }
+                                        channelNow, onTwitchChat = { twitchChat.show(twitch.play.item.login) }) { twitchAccount.play(it.target()) }
                                 }
                                 replay != null -> { modifier ->
                                     ImportedChatReplayPanel(replay,
@@ -997,11 +999,11 @@ fun main() {
                                         chapters = if (shielded) emptyList() else media.chapters,
                                         onChapter = { seekVideo(it) },
                                         channel = {
-                                            ChannelControls(twitchAccount, media.play, settings) {
+                                            ChannelControls(twitchAccount, media.play, settings, onPage = {
                                                 goBack()
                                                 // The stream knows the channel's full name, a video only its login.
                                                 twitchAccount.drill(TwitchSection.Videos, media.play.returnLive ?: media.play.item)
-                                            }
+                                            }, onTwitchChat = { twitchChat.show(media.play.item.login) })
                                         })
                                 } },
                                 onDvrRewind = if (activeDvr != null && current.replay == null && !rewinding && active)
@@ -1093,6 +1095,7 @@ fun main() {
                             LibraryDialog.Settings -> DesktopSettingsDialog(settings, { saveSettings(it) }, { activeDialog = null; backupResult = null }) {
                                 BackupSection(backupResult, onSave = { savingBackup = true }, onRestore = { pickingBackup = true })
                                 ProxySection { settingProxy = true }
+                                TwitchChatSection(twitchChat)
                                 UpdateSection(updates)
                             }
                             LibraryDialog.Stats -> WatchStatsDialog(stats, twitchLog, onClear = {

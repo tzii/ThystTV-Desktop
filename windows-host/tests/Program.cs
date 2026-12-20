@@ -42,6 +42,17 @@ Check(timedPage is { VodPageUrl: "https://www.twitch.tv/videos/20?t=12s" } &&
       !timedPage.AcceptsVodPage("https://www.twitch.tv/videos/21?t=12s") &&
       !timedPage.AcceptsVodPage("https://evil.invalid/videos/20?t=12s"), "timestamp does not loosen navigation boundary");
 Check(Parse("""{"command":"play","kind":"clip","id":"Demo_Clip-Slug"}""") is not null, "clip slug command");
+Check(Parse("""{"command":"chat","kind":"channel","id":"TwitchDev"}""") is { OwnWindow: true, FullVodPage: false, ChatUrl: "https://www.twitch.tv/popout/twitchdev/chat?darkpopout=" } &&
+      Parse("""{"command":"chat","kind":"video","id":"20"}""") is null && Parse("""{"command":"chat","kind":"channel","id":"a/../b"}""") is null &&
+      Parse("""{"command":"chat","kind":"channel","id":"name","resumeMs":5}""") is null && vod.ChatUrl is null, "chat opens one channel's page only");
+Check(new[] { "https://www.twitch.tv/login", "https://passport.twitch.tv/x?y=1", "https://twitch.tv/" }.All(TwitchPages.IsTwitch) &&
+      !new[] { "http://www.twitch.tv/", "https://twitch.tv.evil.invalid/", "https://eviltwitch.tv/", "https://www.twitch.tv@evil.invalid/",
+          "https://a:b@www.twitch.tv/", "https://www.twitch.tv:8443/", "javascript:alert(1)", "about:blank", "" }.Any(TwitchPages.IsTwitch), "chat stays on Twitch's addresses");
+Check(new[] { "https://accounts.google.com/o/oauth2/auth?x=1", "https://appleid.apple.com/auth/authorize", "https://www.amazon.com/ap/oa?x=1", "https://na.account.amazon.com/ap/signin" }.All(TwitchPages.IsSignIn) &&
+      !new[] { "https://www.amazon.com/gp/cart", "https://evilaccount.amazon.com/ap/oa", "https://google.com/", "http://accounts.google.com/", "https://accounts.google.com.evil.invalid/",
+          "https://www.twitch.tv@accounts.google.com/" }.Any(TwitchPages.IsSignIn), "popups may also show the sign-in pages Twitch offers");
+Check(TwitchPages.WebLink("https://example.com/a?b=c") == "https://example.com/a?b=c" &&
+      new[] { "file:///C:/x.exe", "ms-settings:", "https://a:b@example.com/", "C:\\x.exe", "/select,C:\\" }.All(link => TwitchPages.WebLink(link) is null), "only web links reach the browser");
 Check(Parse("""{"command":"play","kind":"video","id":"https://invalid.invalid/"}""") is null, "no arbitrary URL target");
 Check(Parse("""{"command":"play","kind":"clip","id":"x\n"}""") is null, "controls cannot reach HTML or stdout");
 Check(Parse("""{"command":"play","kind":"channel","id":"name","resumeMs":1000}""") is null, "can't seek a live channel");

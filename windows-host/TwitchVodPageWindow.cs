@@ -4,18 +4,21 @@ using Microsoft.Web.WebView2.WinForms;
 namespace ThystTV.PlayerHost;
 
 /// <summary>Shows Twitch's public recording page as supplied, not an embedded
-/// player or a data source. No injected script, native bridge or shared account.</summary>
+/// player or a data source. No injected script or native bridge. It is only signed in when the viewer
+/// signed in to Twitch in the chat window.</summary>
 internal sealed class TwitchVodPageWindow : Form
 {
     private readonly Selection selection;
     private readonly string profile;
+    private readonly bool kept;
     private readonly WebView2 view = new() { Dock = DockStyle.Fill, DefaultBackgroundColor = Color.FromArgb(17, 17, 17) };
     private readonly System.Windows.Forms.Timer timeout = new() { Interval = 25_000 };
     private bool closed, shown;
     internal bool Failed { get; private set; }
 
-    internal TwitchVodPageWindow(Selection selection, string profile)
+    internal TwitchVodPageWindow(Selection selection, string profile, bool kept)
     {
+        this.kept = kept;
         this.selection = selection;
         this.profile = profile;
         Text = "ThystTV · Twitch VoD page";
@@ -35,7 +38,8 @@ internal sealed class TwitchVodPageWindow : Form
         {
             var environment = await CoreWebView2Environment.CreateAsync(null, profile, new CoreWebView2EnvironmentOptions
             {
-                ExclusiveUserDataFolderAccess = true
+                // The chat window may use the same profile at the same time.
+                ExclusiveUserDataFolderAccess = !kept
             });
             if (closed || IsDisposed) return;
             await view.EnsureCoreWebView2Async(environment);

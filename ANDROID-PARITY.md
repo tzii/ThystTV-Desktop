@@ -22,7 +22,8 @@ Compared with ThystTV for Android 1.8.0. "Seen" means it was used in the running
 | 7TV, BTTV and FFZ switched on and off separately | | Tested |
 | Sending chat, with `:emote` and `@name` suggestions | Needs a sign-in | Sending seen, tested |
 | Emote picker with recent, channel, Twitch and other emotes | Subscriber emotes need a sign-in made with this version or later | Seen with emotes for everyone, tested; subscriber emotes only tested with sample answers |
-| Polls, predictions and raids | Shown above chat. Voting opens Twitch | Predictions seen; the rest tested with sample messages |
+| Polls, predictions and raids | Shown above chat | Predictions seen; the rest tested with sample messages |
+| Voting, predicting and Channel Points | In a window with Twitch's own chat, which has its own sign-in | Window and sign-in pages seen; voting not tried with an account |
 | Popular and category lists, sorted and filtered by language and tag, with saved filters | Several tags together mean streams with all of them | Seen, tested |
 | Videos and clips of a category or channel, by kind, order and time span | | Seen, tested |
 | Search for channels, live streams, videos and games, with recent searches | | Seen, tested |
@@ -47,15 +48,16 @@ Compared with ThystTV for Android 1.8.0. "Seen" means it was used in the running
 
 ## Only on Android
 
-| Feature | Why |
+| Feature | Why, and what could change it |
 | --- | --- |
-| Resume position synced with Twitch, voting and predicting in the app, Channel Points | Twitch offers these only to its own apps' sign-in. Android can use one; the desktop app uses the public sign-in |
-| Evening out loud and quiet sound | The FFmpeg that comes with the player has no compressor |
-| Using the proxy only while an ad plays | The player loads the video itself, so only the requests before it can take another way |
-| Covering the picture while an ad plays | The player doesn't report which part of a stream is an ad |
-| Twitch's captions in a video | Tried. The player library that comes with the app has no decoder for them, so they can't be drawn until it gets one. Few channels send any |
-| Chat translation | Android translates on the device with Google’s ML Kit, which doesn’t run on Windows |
-| Cast, gestures, TV and tablet layouts | Specific to Android devices |
+| Voting, predicting and Channel Points in the app itself | Twitch has no public interface for viewers to do this. Android signs in as one of Twitch's own apps and uses a private one. The desktop app doesn't: [Twitch wants every app to use its own registration](https://dev.twitch.tv/docs/authentication/register-app/). It opens Twitch's own chat instead |
+| Resume position synced with Twitch | The same private interface. A recording opened on Twitch's own page uses the sign-in of the chat window, so Twitch can remember the position there. Between ThystTV apps a [shared folder](SHARED-VOD-QA.md) does it |
+| Evening out loud and quiet sound | The FFmpeg that comes with the player was built without those filters. A fuller build has them and is about 60 MB larger |
+| Twitch's captions in a video | Tried. The same FFmpeg has no decoder for them. Few channels send any |
+| Covering the picture, or using the proxy, only while an ad plays | The player loads the video itself and doesn't report which part is an ad. The app would have to pass the playlist through itself. Not planned without a decision on what Twitch allows |
+| Chat translation | Android uses Google’s ML Kit, which doesn’t run on Windows. Firefox's offline translation models could replace it |
+| Cast | Google's Cast kit is for phones and Chrome. The app would need its own version of the protocol |
+| Gestures, TV and tablet layouts | Specific to Android devices |
 
 ## Only on the desktop
 

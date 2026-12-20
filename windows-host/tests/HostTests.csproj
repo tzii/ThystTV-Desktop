@@ -7,6 +7,6 @@
     <TreatWarningsAsErrors>true</TreatWarningsAsErrors>
   </PropertyGroup>
   <ItemGroup>
-    <Compile Include="../Protocol.cs;../LoopbackPlayer.cs" />
+    <Compile Include="../Protocol.cs;../LoopbackPlayer.cs;../TwitchPages.cs" />
   </ItemGroup>
 </Project>

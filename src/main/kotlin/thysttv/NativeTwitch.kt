@@ -279,6 +279,8 @@ internal fun NativeTwitchChat(
     settings: DesktopSettings,
     modifier: Modifier = Modifier,
     now: ChannelNow? = null,
+    /** Opens Twitch's own chat, the only place where a viewer can vote. */
+    onTwitchChat: () -> Unit = {},
     onRaid: (ChannelEvent.Raid) -> Unit = {},
 ) {
     val item = play.item
@@ -307,9 +309,7 @@ internal fun NativeTwitchChat(
     val composing = remember(play) { ChatComposing() }
     val writer = session?.takeIf { play.live && CHAT_WRITE_SCOPE in it.scopes && item.broadcasterId.isNotBlank() }
     Column(modifier.fillMaxSize()) {
-        if (now != null) ChannelCards(now, settings.voteCards, onRaid, modifier = Modifier.padding(horizontal = 4.dp), onVote = {
-            runCatching { java.awt.Desktop.getDesktop().browse(java.net.URI("https://www.twitch.tv/popout/${item.login}/chat")) }
-        })
+        if (now != null) ChannelCards(now, settings.voteCards, onRaid, modifier = Modifier.padding(horizontal = 4.dp), onVote = onTwitchChat)
         // Another channel starts without the viewer who was looked up in this one.
         key(item.login) { TwitchChatContent(
             state, item.login, {}, { attempt++ }, Modifier.weight(1f),

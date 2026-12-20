@@ -29,7 +29,7 @@ internal static class Program
         {
             selection = null;
         }
-        if (selection is null || selection.FullVodPage && parent != 0)
+        if (selection is null || selection.OwnWindow && parent != 0)
         {
             Protocol.Error("invalid-request");
             return 2;
@@ -39,14 +39,20 @@ internal static class Program
         {
             ApplicationConfiguration.Initialize();
             Application.SetUnhandledExceptionMode(UnhandledExceptionMode.ThrowException);
-            using var server = selection.FullVodPage ? null : new LoopbackPlayer(selection);
-            profile = Directory.CreateTempSubdirectory("ThystTV.WebView2-").FullName;
-            using var player = server is not null ? new PlayerWindow(parent, selection.Kind, server.Url, profile) : null;
-            using var page = selection.FullVodPage ? new TwitchVodPageWindow(selection, profile) : null;
-            Form window = (Form?)player ?? page!;
+            using var server = selection.OwnWindow ? null : new LoopbackPlayer(selection);
+            // The chat stays signed in to Twitch. A recording's page uses that sign-in too once there is one, so Twitch
+            // remembers the position. Everything else gets a profile that is deleted afterwards.
+            var kept = selection.OwnWindow ? TwitchPages.KeptProfile() : null;
+            if (selection.Chat) Directory.CreateDirectory(kept!);
+            else if (!Directory.Exists(kept)) kept = null;
+            if (kept is null) profile = Directory.CreateTempSubdirectory("ThystTV.WebView2-").FullName;
+            using var player = server is not null ? new PlayerWindow(parent, selection.Kind, server.Url, profile!) : null;
+            using var page = selection.FullVodPage ? new TwitchVodPageWindow(selection, kept ?? profile!, kept is not null) : null;
+            using var chat = selection.Chat ? new TwitchChatWindow(selection, kept!) : null;
+            Form window = (Form?)player ?? (Form?)page ?? chat!;
             // The app's window around an embedded player can already be gone, so closing must not depend on its handle.
             var ui = SynchronizationContext.Current!;
-            Action closeFromLauncher = page is not null ? page.Close : player!.CloseFromLauncher;
+            Action closeFromLauncher = player is not null ? player.CloseFromLauncher : window.Close;
             window.Shown += (_, _) => _ = Task.Run(async () =>
             {
                 try
@@ -65,7 +71,7 @@ internal static class Program
             Application.Run(window);
             lifetime.Cancel();
             Protocol.Emit("closed");
-            return player?.Failed == true || page?.Failed == true ? 1 : 0;
+            return player?.Failed == true || page?.Failed == true || chat?.Failed == true ? 1 : 0;
         }
         catch (Exception)
         {

@@ -5,6 +5,7 @@ import kotlinx.coroutines.cancelAndJoin
 import kotlinx.coroutines.flow.collect
 import kotlinx.coroutines.flow.first
 import kotlinx.coroutines.flow.toList
+import kotlinx.coroutines.job
 import kotlinx.coroutines.launch
 import kotlinx.coroutines.runBlocking
 import kotlinx.coroutines.withTimeout
@@ -16,6 +17,7 @@ import java.io.InputStream
 import java.io.PipedInputStream
 import java.io.PipedOutputStream
 import java.net.URI
+import java.nio.file.Files
 import java.nio.file.Path
 import java.util.concurrent.atomic.AtomicInteger
 import kotlin.test.Test
@@ -98,6 +100,46 @@ class TwitchEmbedHostTest {
         assertEquals("invalid-request", assertIs<TwitchEmbedEvent.Failure>(
             bridge(unused).launch(target, parent = Canvas(), fullVodPage = true).toList().single()).code)
         assertEquals(0, unused.finished.get())
+    }
+
+    @Test fun chatPageOpensForChannelsOnlyAndAcceptsNoPlayerEvents() = runBlocking {
+        val live = assertNotNull(TwitchEmbedTarget.from(video.copy(kind = HelixKind.CHANNEL)))
+        val page = Child.frames("""{"event":"ready"}""", """{"event":"closed"}""")
+        assertEquals(listOf(TwitchEmbedEvent.Ready, TwitchEmbedEvent.Closed), bridge(page).launch(live, chat = true).toList())
+        val sent = page.input.toString(Charsets.UTF_8)
+        assertTrue(""""command":"chat","kind":"channel","id":"tester"""" in sent, sent)
+        val bogus = Child.frames("""{"event":"ready"}""", """{"event":"playing"}""")
+        assertEquals("malformed-ipc", assertIs<TwitchEmbedEvent.Failure>(bridge(bogus).launch(live, chat = true).toList().last()).code)
+        val unused = Child.frames()
+        for (refused in listOf(bridge(unused).launch(target, chat = true), bridge(unused).launch(live, parent = Canvas(), chat = true),
+            bridge(unused).launch(live, chat = true, fullVodPage = true))) {
+            assertEquals("invalid-request", assertIs<TwitchEmbedEvent.Failure>(refused.toList().single()).code)
+        }
+        assertEquals(0, unused.finished.get())
+    }
+
+    @Test fun chatFallsBackToTheBrowserAndForgetsItsSignIn() = runBlocking {
+        val profile = Files.createTempDirectory("twitch-chat").resolve("twitch-browser")
+        val opened = mutableListOf<String>()
+        fun page(child: Child) = TwitchChatPage(this, bridge(child), profile) { opened += it.toString() }
+        suspend fun settle() = coroutineContext.job.children.forEach { it.join() }
+
+        page(Child.frames("""{"event":"error","code":"runtime-missing"}""")).show("tester"); settle()
+        assertEquals(listOf("https://www.twitch.tv/popout/tester/chat"), opened)
+        // Once the window was there, a later problem must not open a second chat.
+        val shown = page(Child.frames("""{"event":"ready"}""", """{"event":"error","code":"browser-process"}"""))
+        shown.show("tester"); settle()
+        shown.show("not a login"); settle()
+        assertEquals(1, opened.size)
+
+        assertFalse(shown.kept())
+        Files.createDirectories(profile.resolve("EBWebView/Default"))
+        Files.writeString(profile.resolve("EBWebView/Default/Cookies"), "x")
+        assertTrue(shown.kept())
+        assertTrue(shown.forget())
+        assertFalse(Files.exists(profile))
+        assertTrue(Files.exists(profile.parent))
+        Files.delete(profile.parent)
     }
 
     @Test fun startupFailureAndUntrustedErrorAreRedacted() = runBlocking {

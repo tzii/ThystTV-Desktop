@@ -14,7 +14,7 @@ import androidx.compose.ui.unit.sp
 
 /** Controls that concern the channel rather than the picture: other live channels, following, saving, clips and spoilers. */
 @Composable
-internal fun ChannelControls(account: TwitchAccountState, play: TwitchPlay, settings: DesktopSettings, onPage: () -> Unit) {
+internal fun ChannelControls(account: TwitchAccountState, play: TwitchPlay, settings: DesktopSettings, onPage: () -> Unit, onTwitchChat: () -> Unit) {
     val item = play.item
     if (play.live || play.returnLive != null) LiveSwitcher(account, item, settings)
     if (item.broadcasterId.isNotBlank()) {
@@ -31,6 +31,7 @@ internal fun ChannelControls(account: TwitchAccountState, play: TwitchPlay, sett
         var listing by remember { mutableStateOf(false) }
         Choice("Viewers", false, "See who is in the chat") { listing = true }
         if (listing) ViewerListDialog(item.login) { listing = false }
+        if (item.login.isNotBlank()) Choice("Twitch chat", false, "Open Twitch’s own chat, for voting and Channel Points", onTwitchChat)
     }
     val session = account.session
     if (play.live && session != null && CLIP_SCOPE in session.scopes && item.broadcasterId.isNotBlank()) {

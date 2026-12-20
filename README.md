@@ -14,7 +14,7 @@ ThystTV for Windows x64. Watch Twitch streams, recordings and clips in a native 
 - **Live streams:** quality picker, rewind into what has been loaded, or from the start of the stream's recording if the channel publishes one, and **Go live** to return. Viewer count, title and category stay current. Raids can be followed automatically.
 - **Finding something:** sort and filter streams by language and tag, and keep filters you use often. Search channels, live streams, videos or games. Channel pages have videos, clips, the channel's panels and its team; categories have live streams, videos and clips. **New videos** lists the latest from everyone you follow.
 - **Recordings and clips:** resume where you stopped, chapters, speed, and the recorded chat in time with the video.
-- **Floating chat:** drag and resize it on the video; Clear, Shade or Solid background. Badges, animated emotes, 7TV, BTTV and FFZ, and 7TV name colors. Click a message to see who wrote it. Signed in, you can write, reply and pick emotes from a list. Polls and predictions show above it, and you vote on Twitch.
+- **Floating chat:** drag and resize it on the video; Clear, Shade or Solid background. Badges, animated emotes, 7TV, BTTV and FFZ, and 7TV name colors. Click a message to see who wrote it. Signed in, you can write, reply and pick emotes from a list. Polls and predictions show above it. To vote or use Channel Points, open **Twitch chat** next to the player.
 - **Spoiler Shield:** hides titles, previews, chapters and video length, everywhere or per channel and category, with a time limit if you like.
 - **Downloads:** save a recording, part of one, or a clip, or record a live stream, also by waiting until a channel goes live. Chat is saved next to it and plays back in the app.
 - **The rest:** audio-only and chat-only modes, mini player, channel switcher, sleep timer, saved items, history, watch stats, and notices when followed channels go live (off by default, only while the app is open).
@@ -46,6 +46,8 @@ The app never sees your password. What it may do is limited to what you tick: re
 
 Your own Client ID works too, and its sign-ins are renewed: register a **Public** application in the [Twitch developer console](https://dev.twitch.tv/console/apps) with the redirect `http://localhost:37417/callback`, or set `THYSTTV_TWITCH_CLIENT_ID`.
 
+Voting, predictions and Channel Points exist only on Twitch's own pages. **Twitch chat** opens that page in a window of its own, where you sign in to Twitch itself. This is separate from the sign-in above. The window stays signed in until you choose **Forget it** in **Settings**; the app doesn't read or use that sign-in, except to open Twitch's own pages.
+
 Twitch's own player can be used while signed in, through the WebView2 runtime that Windows includes. A folder you sync yourself can carry the position in recordings between devices; see [SHARED-VOD-QA.md](SHARED-VOD-QA.md).
 
 ## What leaves your PC
@@ -57,7 +59,7 @@ There is no ThystTV server, tracking or telemetry. The app talks to Twitch and, 
 
 Each can be turned off in **Settings**, the 7TV name colors also on their own. If you set up a playlist proxy there, whoever runs it can see which channels you open. GitHub is asked for a newer version only when you choose **Check for updates** or turn on the weekly check.
 
-Follows, searches, history, watch stats, progress and settings stay on this PC, in `%LOCALAPPDATA%\ThystTV-Preview`.
+Follows, searches, history, watch stats, progress and settings stay on this PC, in `%LOCALAPPDATA%\ThystTV-Preview`. If you use the window with Twitch's own chat, its browser data is there too. Links you click in it open in your browser.
 
 Browsing and playback use the same undocumented Twitch interface as Twitch's website, without your account even while you are signed in. A change at Twitch can break them. Signing in uses Twitch's official interface for your follows, chat, emotes and clips. Ads play as Twitch sends them.
 

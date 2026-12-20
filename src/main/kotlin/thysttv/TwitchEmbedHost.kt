@@ -113,10 +113,11 @@ private fun hostFailure(code: String): TwitchEmbedEvent.Failure {
     return TwitchEmbedEvent.Failure(message, safeCode)
 }
 
-internal fun twitchEmbedRequest(target: TwitchEmbedTarget, resumeMs: Long, fullVodPage: Boolean = false): String {
+internal fun twitchEmbedRequest(target: TwitchEmbedTarget, resumeMs: Long, fullVodPage: Boolean = false, chat: Boolean = false): String {
     require(!fullVodPage || target.kind == TwitchEmbedKind.VIDEO)
+    require(!chat || target.kind == TwitchEmbedKind.CHANNEL)
     return buildJsonObject {
-        put("command", if (fullVodPage) "watch-page" else "play")
+        put("command", if (chat) "chat" else if (fullVodPage) "watch-page" else "play")
         put("kind", target.kind.wire)
         put("id", target.id)
         put("resumeMs", if (target.kind == TwitchEmbedKind.VIDEO)
@@ -271,8 +272,11 @@ internal class TwitchEmbedHost(
         resumeMs: Long = 0,
         parent: Component? = null,
         fullVodPage: Boolean = false,
+        /** Twitch's own chat page for the channel. */
+        chat: Boolean = false,
     ): Flow<TwitchEmbedEvent> = flow {
-        if (fullVodPage && (target.kind != TwitchEmbedKind.VIDEO || parent != null)) {
+        if (fullVodPage && (target.kind != TwitchEmbedKind.VIDEO || parent != null) ||
+            chat && (target.kind != TwitchEmbedKind.CHANNEL || parent != null || fullVodPage)) {
             emit(hostFailure("invalid-request"))
             return@flow
         }
@@ -337,7 +341,7 @@ internal class TwitchEmbedHost(
                 try {
                     val wrote = withContext(Dispatchers.IO) {
                         try {
-                            child.input.write((twitchEmbedRequest(target, resumeMs, fullVodPage) + "\n").toByteArray(Charsets.UTF_8))
+                            child.input.write((twitchEmbedRequest(target, resumeMs, fullVodPage, chat) + "\n").toByteArray(Charsets.UTF_8))
                             child.input.flush()
                             true
                         } catch (e: CancellationException) { throw e }
@@ -362,7 +366,7 @@ internal class TwitchEmbedHost(
                                     break
                                 }
                                 if (event == TwitchEmbedEvent.Ready || event == TwitchEmbedEvent.FrameLoaded) continue
-                                if (fullVodPage && event !is TwitchEmbedEvent.Failure && event != TwitchEmbedEvent.Closed) {
+                                if ((fullVodPage || chat) && event !is TwitchEmbedEvent.Failure && event != TwitchEmbedEvent.Closed) {
                                     emit(hostFailure("malformed-ipc"))
                                     break
                                 }

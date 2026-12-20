@@ -5,19 +5,23 @@ using System.Text.RegularExpressions;
 
 namespace ThystTV.PlayerHost;
 
-internal sealed record Selection(string Kind, string Id, long ResumeMs, bool FullVodPage = false)
+internal sealed record Selection(string Kind, string Id, long ResumeMs, bool FullVodPage = false, bool Chat = false)
 {
     internal const long MaximumMs = 7L * 24 * 60 * 60 * 1000;
 
     internal string? VodPageUrl => !FullVodPage ? null : ResumeMs < 1000
         ? $"https://www.twitch.tv/videos/{Id}"
         : FormattableString.Invariant($"https://www.twitch.tv/videos/{Id}?t={ResumeMs / 1000}s");
+    /// <summary>Twitch's chat in a page of its own, with the polls, predictions and Channel Points of the channel.</summary>
+    internal string? ChatUrl => Chat ? $"https://www.twitch.tv/popout/{Id.ToLowerInvariant()}/chat?darkpopout=" : null;
+    /// <summary>Twitch's pages open in windows of their own, never inside the app's.</summary>
+    internal bool OwnWindow => FullVodPage || Chat;
     internal bool AcceptsVodPage(string uri) => FullVodPage && string.Equals(VodPageUrl, uri, StringComparison.Ordinal);
 
     internal static Selection? Parse(JsonElement message)
     {
         var command = Protocol.String(message, "command");
-        if (command is not ("play" or "watch-page")) return null;
+        if (command is not ("play" or "watch-page" or "chat")) return null;
         var kind = Protocol.String(message, "kind");
         var id = Protocol.String(message, "id");
         if (id is null || kind is null) return null;
@@ -33,7 +37,9 @@ internal sealed record Selection(string Kind, string Id, long ResumeMs, bool Ful
             (raw.ValueKind != JsonValueKind.Number || !raw.TryGetInt64(out start) || start < 0 || start > MaximumMs)) return null;
         var fullPage = command == "watch-page";
         if (kind != "video" && (start != 0 || fullPage)) return null;
-        return new(kind, id, start, fullPage);
+        var chat = command == "chat";
+        if (chat && kind != "channel") return null;
+        return new(kind, id, start, fullPage, chat);
     }
 }
 

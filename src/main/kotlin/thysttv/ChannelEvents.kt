@@ -344,7 +344,7 @@ private fun VoteCard(card: ChannelCard<ChannelEvent.Vote>, time: Long, onClose: 
                 }
             }
         }
-        if (vote.open) Choice(if (vote.prediction) "Predict on Twitch" else "Vote on Twitch", false, "Open this channel’s chat in the browser", onVote)
+        if (vote.open) Choice(if (vote.prediction) "Predict on Twitch" else "Vote on Twitch", false, "Open Twitch’s own chat for this channel", onVote)
     }
 }
 
