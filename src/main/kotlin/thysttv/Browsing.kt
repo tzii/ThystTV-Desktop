@@ -114,7 +114,7 @@ internal fun uptime(startedAt: Long?): String? {
 
 private val searchTabs = listOf(TwitchSection.Search, TwitchSection.SearchStreams, TwitchSection.SearchVideos, TwitchSection.SearchGames)
 private val gameTabs = listOf(TwitchSection.Streams, TwitchSection.GameVideos, TwitchSection.GameClips)
-private val channelTabs = listOf(TwitchSection.Videos, TwitchSection.Clips, TwitchSection.About)
+private val channelTabs = listOf(TwitchSection.Videos, TwitchSection.Clips, TwitchSection.Similar, TwitchSection.About)
 /** Pages about the same thing, shown next to each other. */
 internal val TwitchSection.tabs: List<TwitchSection> get() =
     listOf(searchTabs, gameTabs, channelTabs, listOf(TwitchSection.Games, TwitchSection.MyGames)).find { this in it }.orEmpty()

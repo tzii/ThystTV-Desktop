@@ -124,6 +124,8 @@ class NativeTwitchTest {
             assertEquals(listOf(filter.page, wide.page), again.filters.map { it.page })
             assertEquals(1, again.keep(wide.copy(name = "Other name")).filters.count { it.page == wide.page })
             assertFalse(again.toggleFollow(chess).isFollowing(chess))
+            assertTrue(store.save(more.toggleNotices("35").toggleNotices("36").toggleNotices("36")))
+            assertEquals(setOf("35"), store.load().quiet)
             for (bad in listOf("", "{", "[]", """{"format":"other"}""",
                 """{"format":"thysttv-twitch-shelf/1","saved":[{"kind":"VIDEO","id":"../x","login":"a"},{"kind":"NOPE"},7],
                     "games":[{"kind":"GAME","id":""}],"searches":[7,""],"filters":[{"name":"x","game":{"kind":"CHANNEL","id":"1","login":"a"}},{"name":""},1]}""")) {
@@ -137,7 +139,7 @@ class NativeTwitchTest {
         val pages = mutableListOf<CatalogPage>()
         var found: HelixItem? = null
         var recording: TwitchRecording? = null
-        override suspend fun login(client: String, readChat: Boolean, writeChat: Boolean): TwitchSession = error("not used")
+        override suspend fun login(client: String, readChat: Boolean, writeChat: Boolean, moderate: Boolean): TwitchSession = error("not used")
         override suspend fun validate(session: TwitchSession) = session
         override suspend fun revoke(session: TwitchSession) = Unit
         override suspend fun list(session: TwitchSession, page: CatalogPage): List<HelixItem> = error("needs an account")

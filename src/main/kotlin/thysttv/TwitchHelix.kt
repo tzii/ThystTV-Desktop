@@ -158,6 +158,17 @@ internal class TwitchHelix(
         found.values.toList()
     } ?: throw HelixException("Twitch took too long to respond. Try again.")
 
+    /** Whether this account is a moderator of the channel. */
+    suspend fun moderates(channelId: String): Boolean {
+        val query = mutableMapOf("user_id" to userId, "first" to "100")
+        repeat(20) {
+            val (rows, cursor) = page("moderation/channels", query)
+            if (rows.any { (it as? JsonObject)?.id("broadcaster_id") == checkedId(channelId) }) return true
+            query["after"] = cursor?.takeIf { it != query["after"] } ?: return false
+        }
+        return false
+    }
+
     private fun checkedId(value: String): String {
         if (!numericId.matches(value)) throw HelixException("Choose a valid Twitch channel or category.")
         return value

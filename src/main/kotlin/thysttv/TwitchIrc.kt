@@ -108,7 +108,7 @@ internal class IrcRoom(private val channel: String, private val keepRemoved: Boo
                 val text = chatText(message.tags["system-msg"].orEmpty()).trim()
                 val id = message.tags["id"]?.takeIf { it.length in 1..160 } ?: "notice-${notices++}"
                 val announced = text.isNotEmpty() &&
-                    add(TwitchChatLine("system:$id", "", "", text, sentAt(message), null, null, notice = true))
+                    add(TwitchChatLine("system:$id", "", "", text, sentAt(message), null, null, notice = true, passing = message.tags["msg-id"] != "announcement"))
                 val typed = message.params.size > 1 && line(message)?.let(::add) == true
                 announced || typed
             }
@@ -153,7 +153,8 @@ internal class IrcRoom(private val channel: String, private val keepRemoved: Boo
         val badges = message.tags["badges"].orEmpty().split(',').filter { '/' in it && it.length <= 120 }.take(12)
         val parent = message.tags["reply-parent-user-login"].orEmpty()
         val reply = (chatName(message.tags["reply-parent-display-name"]) ?: chatName(parent))
-            ?.let { ChatQuote(parent.take(64), it, chatText(message.tags["reply-parent-msg-body"].orEmpty())) }
+            ?.let { ChatQuote(parent.take(64), it, chatText(message.tags["reply-parent-msg-body"].orEmpty()),
+                message.tags["reply-parent-msg-id"].orEmpty().take(160), message.tags["reply-thread-parent-msg-id"].orEmpty().take(160)) }
         return TwitchChatLine(id, message.tags["user-id"].orEmpty(), author, text, sentAt(message),
             chatColor(message.tags["color"]), chatRole(badges.map { it.substringBefore('/') }),
             emotes(message.tags["emotes"].orEmpty(), text), badges = badges, login = message.prefix.substringBefore('!').take(64), reply = reply,

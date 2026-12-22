@@ -66,6 +66,8 @@ data class DesktopSettings(
     /** Show captions when a stream or video has any. */
     val captions: Boolean = false,
     val voteCards: Boolean = true,
+    /** Say in the chat who subscribed, gave a sub or came with a raid. */
+    val subNotices: Boolean = true,
     /** The field to write in, under the chat of a signed-in viewer. */
     val chatInput: Boolean = true,
     /** Move to the raided channel together with the other viewers. */
@@ -86,6 +88,10 @@ data class DesktopSettings(
     /** Messages over the video go after ten seconds. */
     val chatFades: Boolean = false,
     val emoteSize: EmoteSize = EmoteSize.Normal,
+    /** How much of a live stream is kept for rewinding. More than a few minutes goes to the disk. */
+    val rewindKeep: RewindKeep = RewindKeep.Memory,
+    /** Whether the mini player has the chat under its picture. It is switched there. */
+    val miniChat: Boolean = false,
 ) {
     val muted: Boolean get() = volume <= 0
 
@@ -141,6 +147,7 @@ class DesktopSettingsStore(private val path: Path = defaultPath()) {
                 evenSound = fields["evenSound"]?.toBooleanStrictOrNull() ?: defaults.evenSound,
                 captions = fields["captions"]?.toBooleanStrictOrNull() ?: defaults.captions,
                 voteCards = fields["voteCards"]?.toBooleanStrictOrNull() ?: defaults.voteCards,
+                subNotices = fields["subNotices"]?.toBooleanStrictOrNull() ?: defaults.subNotices,
                 chatInput = fields["chatInput"]?.toBooleanStrictOrNull() ?: defaults.chatInput,
                 followRaids = fields["followRaids"]?.toBooleanStrictOrNull() ?: defaults.followRaids,
                 liveNotices = fields["liveNotices"]?.toBooleanStrictOrNull() ?: defaults.liveNotices,
@@ -152,6 +159,8 @@ class DesktopSettingsStore(private val path: Path = defaultPath()) {
                 chatRows = fields["chatRows"]?.toBooleanStrictOrNull() ?: defaults.chatRows,
                 chatFades = fields["chatFades"]?.toBooleanStrictOrNull() ?: defaults.chatFades,
                 emoteSize = EmoteSize.entries.find { it.name == fields["emoteSize"] } ?: defaults.emoteSize,
+                rewindKeep = RewindKeep.entries.find { it.name == fields["rewindKeep"] } ?: defaults.rewindKeep,
+                miniChat = fields["miniChat"]?.toBooleanStrictOrNull() ?: defaults.miniChat,
             ).normalized()
         } catch (_: IOException) {
             defaults
@@ -181,6 +190,7 @@ class DesktopSettingsStore(private val path: Path = defaultPath()) {
             "evenSound=" + prefs.evenSound,
             "captions=" + prefs.captions,
             "voteCards=" + prefs.voteCards,
+            "subNotices=" + prefs.subNotices,
             "chatInput=" + prefs.chatInput,
             "followRaids=" + prefs.followRaids,
             "liveNotices=" + prefs.liveNotices,
@@ -192,6 +202,8 @@ class DesktopSettingsStore(private val path: Path = defaultPath()) {
             "chatRows=" + prefs.chatRows,
             "chatFades=" + prefs.chatFades,
             "emoteSize=" + prefs.emoteSize.name,
+            "rewindKeep=" + prefs.rewindKeep.name,
+            "miniChat=" + prefs.miniChat,
         ).joinToString("\n")
         return try {
             val parent = path.toAbsolutePath().parent ?: return false
@@ -245,13 +257,22 @@ internal fun DesktopSettingsView(
     val look = LocalLook.current
     val groups = SettingsGroup.entries.filter { it != SettingsGroup.Ads || ads != null }
     var chosen by rememberSaveable { mutableStateOf(first) }
+    var query by remember { mutableStateOf("") }
+    val search = remember(query.trim()) { if (query.isBlank()) null else SettingSearch(query) }
 
     BoxWithConstraints(Modifier.fillMaxSize().background(look.page)) {
         val wide = maxWidth >= 700.dp
         val gutter = if (maxWidth < 640.dp) 14.dp else 24.dp
         Column(Modifier.fillMaxSize()) {
-            PageHeader("Settings", gutter)
-            if (wide) Row(Modifier.fillMaxSize()) {
+            PageHeader("Settings", gutter) { TwitchInput(query, "Find a setting", Modifier.width(if (wide) 260.dp else 180.dp).height(32.dp), { query = it.take(60) }) {} }
+            if (search != null) CompositionLocalProvider(LocalSettingSearch provides search) {
+                Column(Modifier.fillMaxSize().verticalScroll(rememberScrollState()).padding(start = if (wide) gutter + 222.dp else gutter, end = gutter, top = 8.dp, bottom = 32.dp)) {
+                    Column(Modifier.widthIn(max = 620.dp).fillMaxWidth()) {
+                        for (group in groups) CompositionLocalProvider(LocalSettingGroup provides group.label) { SettingsRows(group, settings, onChange, ads, more) }
+                        if (search.shown == 0) Text("No setting is called that.", color = look.quiet, style = ThystType.body)
+                    }
+                }
+            } else if (wide) Row(Modifier.fillMaxSize()) {
                 Column(
                     Modifier.width(196.dp).fillMaxHeight().verticalScroll(rememberScrollState()).padding(start = gutter - 10.dp, top = 8.dp, bottom = 16.dp).selectableGroup(),
                     verticalArrangement = Arrangement.spacedBy(2.dp),
@@ -316,13 +337,15 @@ private fun ColumnScope.SettingsRows(
 ) {
     when (group) {
         SettingsGroup.General -> {
-            Text("Theme", Modifier.padding(top = 10.dp, bottom = 10.dp), color = LocalLook.current.text, style = ThystType.body)
-            ThemePicker(settings.theme) { change(settings.copy(theme = it)) }
-            Spacer(Modifier.height(14.dp))
+            FoundSetting("Theme", "light dark black system colors") {
+                Text("Theme", Modifier.padding(top = 10.dp, bottom = 10.dp), color = LocalLook.current.text, style = ThystType.body)
+                ThemePicker(settings.theme) { change(settings.copy(theme = it)) }
+                Spacer(Modifier.height(14.dp))
+            }
             SettingLine()
             SettingSwitch("Hide spoilers", settings.spoilerShield, "Covers titles, previews and lengths everywhere") { change(settings.copy(spoilerShield = it)) }
             SettingLine()
-            SettingSwitch("Tell me when a channel goes live", settings.liveNotices, "A Windows notification for channels you follow, while ThystTV is open") { change(settings.copy(liveNotices = it)) }
+            SettingSwitch("Tell me when a channel goes live", settings.liveNotices, "A Windows notification for channels you follow, while ThystTV is open. Single channels can be left out in their menu") { change(settings.copy(liveNotices = it)) }
         }
         SettingsGroup.Playback -> {
             VolumeSetting(settings, change)
@@ -332,6 +355,8 @@ private fun ColumnScope.SettingsRows(
             SettingRow("Picture", "Fill cuts off the edges, and Stretch changes the shape") {
                 TSegmentedControl(PictureFit.entries, settings.pictureFit, { it.name }, compact = true) { change(settings.copy(pictureFit = it)) }
             }
+            SettingLine()
+            RewindSetting(settings.rewindKeep) { change(settings.copy(rewindKeep = it)) }
             SettingLine()
             SettingSwitch("Even sound", settings.evenSound, "Quiet voices get louder and sudden noise quieter") { change(settings.copy(evenSound = it)) }
             SettingLine()
@@ -366,6 +391,8 @@ private fun ColumnScope.SettingsRows(
             SettingSwitch("Earlier messages", settings.recentMessages, "Fills the chat with what was written just before you joined") { change(settings.copy(recentMessages = it)) }
             SettingLine()
             SettingSwitch("Removed messages", settings.removedMessages, "Keeps what moderators take away, crossed out") { change(settings.copy(removedMessages = it)) }
+            SettingLine()
+            SettingSwitch("Subs and raids", settings.subNotices, "Says who subscribed, gave a sub or came with a raid") { change(settings.copy(subNotices = it)) }
             SettingLine()
             SettingSwitch("Polls and predictions", settings.voteCards) { change(settings.copy(voteCards = it)) }
         }
@@ -445,6 +472,19 @@ private fun QualitySetting(quality: String, change: (String) -> Unit) {
     }
 }
 
+@Composable
+private fun RewindSetting(keep: RewindKeep, change: (RewindKeep) -> Unit) {
+    var choosing by remember { mutableStateOf(false) }
+    SettingRow("Rewind live streams", "Up to 3 GB an hour on the disk while you watch, from the next stream on. A few minutes fit in memory") {
+        Box {
+            TButton(keep.label, ButtonVariant.Secondary, trailingIcon = TIcon.ChevronDown, compact = true, description = "Rewind live streams, ${keep.label}") { choosing = true }
+            DropdownMenu(choosing, { choosing = false }) {
+                for (option in RewindKeep.entries) DropdownMenuItem({ Text(option.label) }, { choosing = false; change(option) })
+            }
+        }
+    }
+}
+
 /** The themes as small windows in their own colors. */
 @OptIn(ExperimentalLayoutApi::class)
 @Composable
@@ -508,6 +548,7 @@ internal fun ChatAppearance(
         SettingSwitch("Timestamps", settings.timestamps, null, dense = true) { change(settings.copy(timestamps = it)) }
         SettingSwitch("Animated emotes", settings.animatedEmotes, null, dense = true) { change(settings.copy(animatedEmotes = it)) }
         SettingSwitch("Removed messages", settings.removedMessages, null, dense = true) { change(settings.copy(removedMessages = it)) }
+        SettingSwitch("Subs and raids", settings.subNotices, null, dense = true) { change(settings.copy(subNotices = it)) }
         SettingSwitch("Polls and predictions", settings.voteCards, null, dense = true) { change(settings.copy(voteCards = it)) }
     }
 }
@@ -533,13 +574,37 @@ internal fun DesktopSettingsDialog(
     )
 }
 
+/** What is looked for in the settings, and how many of them it found. */
+@Stable
+internal class SettingSearch(query: String) {
+    private val words = query.trim().split(Regex("\\s+"))
+    var shown by mutableIntStateOf(0)
+    fun finds(vararg texts: String?) = words.all { word -> texts.any { it != null && it.contains(word, true) } }
+}
+
+internal val LocalSettingSearch = compositionLocalOf<SettingSearch?> { null }
+private val LocalSettingGroup = compositionLocalOf { "" }
+
+/** Shows a setting unless something else is looked for. One that was found also says which group it is in. */
+@Composable
+internal fun FoundSetting(label: String, detail: String? = null, content: @Composable () -> Unit) {
+    val search = LocalSettingSearch.current ?: return content()
+    val group = LocalSettingGroup.current
+    if (!search.finds(label, detail, group)) return
+    DisposableEffect(search) { search.shown++; onDispose { search.shown-- } }
+    Column(Modifier.padding(bottom = 10.dp)) {
+        Text(group, color = LocalLook.current.accent, style = ThystType.caption)
+        content()
+    }
+}
+
 /** Between two settings. */
 @Composable
-internal fun SettingLine() = HorizontalDivider(color = LocalLook.current.line)
+internal fun SettingLine() { if (LocalSettingSearch.current == null) HorizontalDivider(color = LocalLook.current.line) }
 
 /** What a setting is called, and at the right what it can be. */
 @Composable
-internal fun SettingRow(label: String, detail: String? = null, modifier: Modifier = Modifier, dense: Boolean = false, control: @Composable () -> Unit) {
+internal fun SettingRow(label: String, detail: String? = null, modifier: Modifier = Modifier, dense: Boolean = false, control: @Composable () -> Unit) = FoundSetting(label, detail) {
     val look = LocalLook.current
     Row(
         modifier.fillMaxWidth().heightIn(min = if (dense) 34.dp else 50.dp).padding(vertical = if (dense) 2.dp else 10.dp),

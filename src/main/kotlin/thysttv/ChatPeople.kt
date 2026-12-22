@@ -25,6 +25,7 @@ import androidx.compose.ui.unit.*
 import androidx.compose.ui.window.Popup
 import androidx.compose.ui.window.PopupPositionProvider
 import androidx.compose.ui.window.PopupProperties
+import kotlinx.coroutines.launch
 import java.awt.Desktop
 import java.awt.Toolkit
 import java.awt.datatransfer.StringSelection
@@ -44,6 +45,8 @@ internal class ChatComposing {
     var reply by mutableStateOf<TwitchChatLine?>(null)
     /** A name to put into the message. */
     var mention by mutableStateOf<String?>(null)
+    /** An emote to put into the message. */
+    var emote by mutableStateOf<String?>(null)
     /** Set when the message field should get the keyboard. */
     var asked = false
     /** Shows the message field for one message where it is switched off. */
@@ -53,6 +56,7 @@ internal class ChatComposing {
 
     fun answer(line: TwitchChatLine) { asked = true; open = true; reply = line }
     fun name(person: String) { asked = true; open = true; mention = person }
+    fun use(name: String) { asked = true; open = true; emote = name }
 
     /** Nothing is being written any more. */
     fun rest() { if (draft.text.isBlank() && reply == null) open = false }
@@ -97,10 +101,124 @@ private object OverChat : PopupPositionProvider {
 private val day = DateTimeFormatter.ofLocalizedDate(FormatStyle.MEDIUM)
 internal fun shownDay(at: Instant): String = day.format(at.atZone(ZoneId.systemDefault()))
 
+/** Something about the chat, on top of it. */
+@Composable
+private fun ChatCard(onClose: () -> Unit, content: @Composable ColumnScope.() -> Unit) {
+    val look = LocalLook.current
+    Popup(OverChat, onClose, PopupProperties(focusable = true), onPreviewKeyEvent = { (it.key == Key.Escape).also { escape -> if (escape && it.type == KeyEventType.KeyDown) onClose() } }) {
+        Column(Modifier.widthIn(max = 340.dp).heightIn(max = 380.dp).clip(RoundedCornerShape(12.dp)).background(look.raised).border(1.dp, look.line, RoundedCornerShape(12.dp)).padding(12.dp),
+            verticalArrangement = Arrangement.spacedBy(10.dp), content = content)
+    }
+}
+
+private fun copy(text: String) { runCatching { Toolkit.getDefaultToolkit().systemClipboard.setContents(StringSelection(text), null) } }
+
+/** A message, what it answers and what others answered. Older ones may be gone from the chat already. */
+@Composable
+internal fun ChatThreadCard(line: TwitchChatLine, lines: List<TwitchChatLine>, composing: ChatComposing?, onClose: () -> Unit, message: @Composable (TwitchChatLine) -> Unit) {
+    val look = LocalLook.current
+    val thread = remember(line, lines) { chatThread(line, lines) }
+    ChatCard(onClose) {
+        Row(verticalAlignment = Alignment.CenterVertically) {
+            Text("Conversation", Modifier.weight(1f), color = look.text, fontSize = 15.sp, fontWeight = FontWeight.SemiBold)
+            ChatAction("✕", onClick = onClose)
+        }
+        LazyColumn(Modifier.weight(1f, fill = false).fillMaxWidth(), reverseLayout = true, verticalArrangement = Arrangement.spacedBy(6.dp, Alignment.Bottom)) {
+            items(thread.asReversed(), key = { it.id }) { message(it) }
+            thread.first().reply?.let { earlier -> item("earlier") { Text("${earlier.author}  ${earlier.text}", color = look.quiet, fontSize = 13.sp, lineHeight = 18.sp) } }
+        }
+        val last = thread.lastOrNull { !it.removed }
+        if (composing != null && last != null) ChatAction("Reply to ${last.author}") { composing.answer(last); onClose() }
+    }
+}
+
+/** An emote that was clicked. [scope] tells who can use one that isn't Twitch's. */
+internal class ChatEmotePick(val name: String, val emote: ChatEmoteSpan, val scope: String)
+
+/** The page of a 7TV, BTTV or FFZ emote and what the service is called, from the address of its picture. */
+internal fun emotePage(url: String): Pair<EmoteService, String>? {
+    val id = url.substringAfter("/emote/", "").substringBefore('/').takeIf { it.isNotEmpty() && it.all(Char::isLetterOrDigit) } ?: return null
+    return when (url.removePrefix("https://").substringBefore('/')) {
+        "cdn.7tv.app" -> EmoteService.SevenTv to "https://7tv.app/emotes/$id"
+        "cdn.betterttv.net" -> EmoteService.BetterTtv to "https://betterttv.com/emotes/$id"
+        "cdn.frankerfacez.com" -> EmoteService.FrankerFaceZ to "https://www.frankerfacez.com/emoticon/$id"
+        else -> null
+    }
+}
+
+internal fun emoteOriginText(origin: EmoteOrigin?): String = when {
+    origin == null -> "Twitch emote"
+    origin.type == "GLOBALS" || origin.type == "SMILIES" -> "Twitch emote for everyone"
+    origin.owner.isEmpty() -> "Twitch emote"
+    origin.type == "SUBSCRIPTIONS" -> "For subscribers of ${origin.owner}" + if (origin.tier.isEmpty() || origin.tier == "1") "" else ", tier ${origin.tier}"
+    origin.type == "FOLLOWER" -> "For followers of ${origin.owner}"
+    origin.type == "BITS_BADGE_TIERS" -> "For Bits given to ${origin.owner}"
+    else -> "Twitch emote of ${origin.owner}"
+}
+
+@Composable
+internal fun ChatEmoteCard(
+    picks: List<ChatEmotePick>, animate: Boolean, ticker: ChatTicker, composing: ChatComposing?, onClose: () -> Unit,
+    load: suspend (String) -> EmoteOrigin? = { TwitchGql().emoteOrigin(it) },
+) {
+    val look = LocalLook.current
+    ChatCard(onClose) {
+        for (pick in picks) key(pick.name) {
+            val page = pick.emote.url?.let(::emotePage)
+            val origin by produceState<EmoteOrigin?>(null, pick.emote.id) { if (pick.emote.url == null) value = try { load(pick.emote.id) } catch (_: HelixException) { null } }
+            Row(verticalAlignment = Alignment.CenterVertically, horizontalArrangement = Arrangement.spacedBy(12.dp)) {
+                Box(Modifier.size(56.dp)) { EmotePicture(ChatEmote(pick.emote.url ?: chatEmoteUrl(pick.emote.id).orEmpty()), animate, ticker, Modifier.fillMaxSize()) }
+                Column(Modifier.widthIn(max = 200.dp)) {
+                    Text(pick.name, color = look.text, fontSize = 15.sp, fontWeight = FontWeight.SemiBold, maxLines = 2, overflow = TextOverflow.Ellipsis)
+                    Text(if (page != null) "${page.first.label} emote ${pick.scope}" else emoteOriginText(origin), color = look.quiet, fontSize = 12.sp, lineHeight = 16.sp)
+                }
+            }
+            FlowRow(horizontalArrangement = Arrangement.spacedBy(6.dp), verticalArrangement = Arrangement.spacedBy(6.dp)) {
+                if (composing != null) ChatAction("Use") { composing.use(pick.name); onClose() }
+                ChatAction("Copy name") { copy(pick.name); onClose() }
+                if (page != null) ChatAction("Open on ${page.first.label}") { openInBrowser(page.second); onClose() }
+                else origin?.login?.ifEmpty { null }?.let { login -> ChatAction("Open ${origin?.owner} on Twitch") { openInBrowser("https://www.twitch.tv/${encode(login)}"); onClose() } }
+            }
+        }
+    }
+}
+
+/** What a moderator can do about a message and who wrote it. */
+@Composable
+private fun ModeratorActions(line: TwitchChatLine, login: String, moderator: ChatModerator) {
+    val scope = rememberCoroutineScope()
+    var working by remember { mutableStateOf(false) }
+    var said by remember { mutableStateOf<String?>(null) }
+    var sure by remember { mutableStateOf(false) }
+    var away by remember { mutableStateOf(false) }
+    fun run(act: ModeratorAct, takesAway: Boolean? = null) {
+        if (working) return
+        working = true
+        sure = false
+        scope.launch {
+            try {
+                val text = moderator.act(act)
+                said = text
+                if (takesAway != null && text == act.done) away = takesAway
+            } finally { working = false }
+        }
+    }
+    FlowRow(horizontalArrangement = Arrangement.spacedBy(6.dp), verticalArrangement = Arrangement.spacedBy(6.dp)) {
+        if (away) ChatAction("Undo") { run(ModeratorAct.unban(login, line.userId), false) }
+        else {
+            if (!line.removed) ChatAction("Delete message") { run(ModeratorAct.delete(line.id)) }
+            ChatAction("Time out 10 min") { run(ModeratorAct.ban(login, 600, userId = line.userId), true) }
+            ChatAction(if (sure) "Really ban?" else "Ban") { if (sure) run(ModeratorAct.ban(login, null, userId = line.userId), true) else sure = true }
+        }
+    }
+    said?.let { Text(it, color = LocalLook.current.quiet, fontSize = 12.sp) }
+}
+
 /** Who wrote a message, what else they said here, and what can be done with it. */
 @Composable
 internal fun ChatPersonCard(
     line: TwitchChatLine, lines: List<TwitchChatLine>, composing: ChatComposing?, onClose: () -> Unit,
+    moderator: ChatModerator? = null, onThread: (() -> Unit)? = null,
     load: suspend () -> TwitchPerson? = { TwitchGql().person(line.userId, line.login) },
     message: @Composable (TwitchChatLine) -> Unit,
 ) {
@@ -111,9 +229,7 @@ internal fun ChatPersonCard(
         lines.filter { !it.notice && (if (line.userId.isNotEmpty()) it.userId == line.userId else it.login == line.login) || login.isNotEmpty() && it.reply?.login.equals(login, true) }
             .ifEmpty { listOf(line) }.takeLast(100)
     }
-    Popup(OverChat, onClose, PopupProperties(focusable = true), onPreviewKeyEvent = { (it.key == Key.Escape).also { escape -> if (escape && it.type == KeyEventType.KeyDown) onClose() } }) {
-        Column(Modifier.widthIn(max = 340.dp).heightIn(max = 380.dp).clip(RoundedCornerShape(12.dp)).background(look.raised).border(1.dp, look.line, RoundedCornerShape(12.dp)).padding(12.dp),
-            verticalArrangement = Arrangement.spacedBy(10.dp)) {
+    ChatCard(onClose) {
             Row(verticalAlignment = Alignment.CenterVertically, horizontalArrangement = Arrangement.spacedBy(10.dp)) {
                 val picture by produceState<ImageBitmap?>(null, person?.picture) { value = person?.picture?.ifEmpty { null }?.let { fetchThumbnail(it) } }
                 Box(Modifier.size(42.dp).clip(CircleShape).background(look.control)) { picture?.let { Image(it, null, Modifier.fillMaxSize()) } }
@@ -130,10 +246,11 @@ internal fun ChatPersonCard(
             FlowRow(horizontalArrangement = Arrangement.spacedBy(6.dp), verticalArrangement = Arrangement.spacedBy(6.dp)) {
                 if (composing != null && !line.removed) ChatAction("Reply") { composing.answer(line); onClose() }
                 if (composing != null) ChatAction("Mention") { composing.name(login.ifEmpty { line.author }); onClose() }
-                ChatAction("Copy message") { runCatching { Toolkit.getDefaultToolkit().systemClipboard.setContents(StringSelection(line.text), null) }; onClose() }
+                if (onThread != null) ChatAction("Conversation", onClick = onThread)
+                ChatAction("Copy message") { copy(line.text); onClose() }
                 if (login.isNotEmpty()) ChatAction("Open on Twitch") { openInBrowser("https://www.twitch.tv/${encode(login)}"); onClose() }
             }
-        }
+            if (moderator != null && moderator.over(line)) ModeratorActions(line, login.ifEmpty { line.author }, moderator)
     }
 }
 

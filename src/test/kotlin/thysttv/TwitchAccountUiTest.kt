@@ -26,7 +26,7 @@ private class SampleTwitchGateway : TwitchGateway {
     var archive: suspend (TwitchSession, HelixItem) -> TwitchLiveArchive? = { _, _ -> null }
     override suspend fun liveArchive(session: TwitchSession, item: HelixItem) = archive(session, item)
     val revoked = mutableListOf<String>()
-    override suspend fun login(client: String, readChat: Boolean, writeChat: Boolean): TwitchSession {
+    override suspend fun login(client: String, readChat: Boolean, writeChat: Boolean, moderate: Boolean): TwitchSession {
         consent = readChat to writeChat
         return connect()
     }

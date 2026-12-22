@@ -142,7 +142,7 @@ internal fun AdBlockSection(proxy: PlaylistProxy, save: (PlaylistProxy) -> Boole
         }
     }
     problem?.let { Text(it, Modifier.padding(top = 12.dp), color = look.warning, style = ThystType.caption) }
-    FlowRow(Modifier.padding(vertical = 14.dp), horizontalArrangement = Arrangement.spacedBy(8.dp), verticalArrangement = Arrangement.spacedBy(8.dp)) {
+    if (LocalSettingSearch.current == null) FlowRow(Modifier.padding(vertical = 14.dp), horizontalArrangement = Arrangement.spacedBy(8.dp), verticalArrangement = Arrangement.spacedBy(8.dp)) {
         TButton(if (testing) "Testing…" else "Test the servers", ButtonVariant.Secondary, compact = true, enabled = !testing) {
             testing = true
             problem = null
@@ -161,6 +161,6 @@ internal fun AdBlockSection(proxy: PlaylistProxy, save: (PlaylistProxy) -> Boole
         }
         TButton("Advanced…", ButtonVariant.Secondary, compact = true, onClick = onAdvanced)
     }
-    Text("The server sees your IP address and which channels you open, but not your account. The video itself still comes from Twitch. Twitch doesn’t want its ads blocked.",
+    if (LocalSettingSearch.current == null) Text("The server sees your IP address and which channels you open, but not your account. The video itself still comes from Twitch. Twitch doesn’t want its ads blocked.",
         color = look.quiet, style = ThystType.bodySmall)
 }

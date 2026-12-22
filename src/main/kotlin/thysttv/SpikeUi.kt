@@ -171,6 +171,9 @@ internal fun SpikeUi(
     extraControls: (@Composable RowScope.() -> Unit)? = null,
     mini: Boolean = false,
     onMini: (() -> Unit)? = null,
+    /** Shows the chat under the picture of the mini player. */
+    miniChat: Boolean = false,
+    onMiniChat: (() -> Unit)? = null,
     /** Changes whenever Tab is pressed, which shows hidden controls like moving the mouse does. */
     tabs: Int = 0,
     defaultDocked: Boolean = false,
@@ -254,7 +257,8 @@ internal fun SpikeUi(
         }) {
             val stageWidth = maxWidth
             val wide = stageWidth >= 720.dp
-            val tall = maxHeight >= 560.dp
+            val stageHeight = maxHeight
+            val tall = stageHeight >= 560.dp
             // Picture and chat lie on the frame like the pages do. A small window needs its space for the picture.
             val gap = if (floating) 0.dp else if (wide && tall) 8.dp else 4.dp
             val canDockChat = !floating && !chatOnly && hasChat && stageWidth >= 860.dp
@@ -449,8 +453,11 @@ internal fun SpikeUi(
                     Column(Modifier.weight(1f).fillMaxHeight()) {
                         // Video Stage — perfectly centered vertically in windowed mode; full viewport in fullscreen/mini
                         val pictured = !chatOnly && !audioOnly
+                        val chatBelow = mini && miniChat && hasChat && !chatOnly
+                        // Then the picture takes only the height it needs, and the chat the rest.
+                        val stage = if (chatBelow) Modifier.height(minOf(stageWidth / ratio, (stageHeight - 140.dp).coerceAtLeast(60.dp))) else Modifier.weight(1f)
                         Box(
-                            Modifier.fillMaxWidth().weight(1f).then(if (floating) Modifier else Modifier.sheet()).background(Color.Black)
+                            Modifier.fillMaxWidth().then(stage).then(if (floating) Modifier else Modifier.sheet()).background(Color.Black)
                                 .then(if (onZoom != null && pictured) Modifier.zooming(fit, ratio, zoom, onZoom) else Modifier),
                             contentAlignment = Alignment.Center,
                         ) {
@@ -534,10 +541,17 @@ internal fun SpikeUi(
                                         TIconButton(if (playing) TIcon.Pause else TIcon.Play, if (playing) "Pause" else "Play", highlight = true, size = 30.dp, iconSize = 14.dp, shape = CircleShape, onClick = onPlayPause)
                                         TIconButton(if (quiet) TIcon.VolumeMute else TIcon.VolumeHigh, if (quiet) "Unmute stream" else "Mute stream", size = 28.dp, iconSize = 14.dp, onClick = onMute)
                                         Text(status, Modifier.weight(1f).padding(horizontal = 6.dp), color = Muted, style = ThystType.caption, maxLines = 1, overflow = TextOverflow.Ellipsis)
+                                        if (hasChat && !chatOnly) onMiniChat?.let {
+                                            TIconButton(TIcon.Chat, if (miniChat) "Hide chat" else "Show chat", active = miniChat, size = 28.dp, iconSize = 14.dp, onClick = it)
+                                        }
                                         onMini?.let { TIconButton(TIcon.Fullscreen, "Leave mini player", size = 28.dp, iconSize = 14.dp, onClick = it) }
                                     }
                                 }
                             }
+                        }
+
+                        if (chatBelow) Box(Modifier.fillMaxWidth().weight(1f).background(look.page)) {
+                            if (liveChat != null) movableLiveChat(Modifier.fillMaxSize().padding(horizontal = 6.dp)) else ChatFeed(burst, fontScale, chatTimestamps)
                         }
 
                         // Windowed mode: clean docked 2-row transport bar below the centered video (zero video obstruction, symmetric matte)

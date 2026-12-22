@@ -72,6 +72,18 @@ class TwitchGqlTest {
         assertEquals("sample", requests.single()["variables"]!!.jsonObject["login"]!!.jsonPrimitive.content)
     }
 
+    @Test fun similarChannelsAreTheLiveOnesTwitchSuggestsForAChannel() = runBlocking {
+        val side = """{"data":{"sideNav":{"sections":{"edges":[
+            {"node":{"id":"popular-section","content":{"edges":[{"node":{"broadcaster":{"id":"9"}}}]}}},
+            {"node":{"id":"provider-side-nav-similar-streamer-currently-watching-1","content":{"edges":[
+                {"node":{"broadcaster":{"id":"1"}}},{"node":{"broadcaster":{"id":"2"}}},{"node":{"title":"a video"}}]}}}]}}}}"""
+        fun user(id: String, login: String) = """{"stream":{"id":"5$id","viewersCount":$id,"broadcaster":{"id":"$id","login":"$login","displayName":"$login","broadcastSettings":{"title":"Hello"}}}}"""
+        val found = gql(side, """{"data":{"users":[${user("1", "sample")},${user("2", "friend")},{"stream":null}]}}""").similar("Sample")
+        assertEquals(listOf("friend"), found.map { it.login }, "Not the channel itself, nor what is popular anyway")
+        assertEquals(listOf("1", "2"), requests.last()["variables"]!!.jsonObject["ids"]!!.jsonArray.map { it.jsonPrimitive.content })
+        assertEquals("sample", requests.first()["variables"]!!.jsonObject["input"]!!.jsonObject["contextChannelName"]!!.jsonPrimitive.content)
+    }
+
     @Test fun recordedChatKeepsOrderEmotesBadgesAndTheNextPage() = runBlocking {
         val page = gql("""{"data":{"video":{"comments":{"pageInfo":{"hasNextPage":true},"edges":[
             {"cursor":"c1","node":{"id":"1","contentOffsetSeconds":12,"commenter":{"id":"9","login":"viewer","displayName":"Viewer"},

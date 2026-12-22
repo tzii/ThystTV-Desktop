@@ -366,8 +366,7 @@ internal fun UpdateDialog(updates: AppUpdates, recording: Boolean, onRestart: ()
                 when (state) {
                     is UpdateState.Available -> {
                         Text("You have ${AppVersion.current}. The download is ${sizeText(state.release.size)}.", color = LocalLook.current.quiet, fontSize = 13.sp)
-                        if (state.release.notes.isNotEmpty()) Text(state.release.notes,
-                            Modifier.heightIn(max = 260.dp).verticalScroll(rememberScrollState()), fontSize = 13.sp, lineHeight = 18.sp)
+                        if (state.release.notes.isNotEmpty()) ReleaseNotes(state.release.notes, Modifier.heightIn(max = 300.dp).verticalScroll(rememberScrollState()))
                     }
                     is UpdateState.Downloading -> {
                         LinearProgressIndicator({ state.done }, Modifier.fillMaxWidth())

@@ -16,6 +16,8 @@ import org.junit.Assume.assumeTrue
 import org.openani.mediamp.mpv.MPVHandle
 import org.openani.mediamp.mpv.MpvMediampPlayer
 import org.openani.mediamp.playUri
+import java.nio.file.Files
+import java.nio.file.Path
 import kotlin.math.abs
 import kotlin.test.Test
 import kotlin.test.assertEquals
@@ -30,6 +32,9 @@ private fun requireTwitch() =
  * Each scenario has its own class, so Gradle runs them at the same time.
  */
 abstract class TwitchPlayback {
+    /** Not the folder of a ThystTV that may be running on this PC. */
+    internal val folder: Path by lazy { Files.createTempDirectory("thysttv-smoke").also { it.toFile().deleteOnExit() } }
+
     internal fun play(limitMillis: Long = 45_000, players: Int = 1, block: suspend CoroutineScope.(List<MpvMediampPlayer>) -> Unit) = runBlocking {
         requireTwitch()
         withContext(Dispatchers.Main) {
@@ -41,13 +46,13 @@ abstract class TwitchPlayback {
         }
     }
 
-    internal suspend fun open(player: MpvMediampPlayer, play: TwitchPlay, quality: String = "480p", start: Long = 0): TwitchMedia {
+    internal suspend fun open(player: MpvMediampPlayer, play: TwitchPlay, quality: String = "480p", start: Long = 0, rewind: RewindKeep = RewindKeep.Memory): TwitchMedia {
         val handle = player.impl as MPVHandle
         val media = TwitchMedia(play)
         val began = System.nanoTime()
         media.opened(start)
         configureMediaSource(handle, bundled = true)
-        configureNetworkPlayback(handle, play)
+        configureNetworkPlayback(handle, play, rewind, folder)
         player.playUri(media.source(quality), startPositionMillis = start)
         player.currentPositionMillis.first { it > start + 500 }
         println("[smoke] ${play.item.kind} ${media.quality?.name} playing after ${(System.nanoTime() - began) / 1_000_000} ms, of ${media.qualities.map { it.name }}")
@@ -93,6 +98,8 @@ class TwitchBrowsingTest {
         val clips = gql.clips(channel, options).items
         assertTrue(clips.all { it.broadcasterId == channel })
         val about = assertNotNull(gql.about(channel))
+        assertTrue(gql.streams().items.take(5).any { gql.similar(it.login).isNotEmpty() }, "Similar channels")
+        assertEquals("GLOBALS", assertNotNull(gql.emoteOrigin("25")).type)
         val team = gql.streams().items.firstNotNullOfOrNull { gql.about(it.broadcasterId)?.team }
         val members = team?.let { gql.team(it.first).items.size }
         val followed = gql.streams().items.map { it.broadcasterId }
@@ -139,6 +146,28 @@ class TwitchLiveRewindTest : TwitchPlayback() {
         println("[smoke] live before=$before rewound=$rewound live again=$live avsync=${handle.getPropertyString("avsync")}")
     }
 
+}
+
+class TwitchDiskRewindTest : TwitchPlayback() {
+    /** The space of what is too old comes back while the player still writes to the file, and playing isn't disturbed. */
+    @Test fun aLiveStreamOnDiskGivesBackItsOldestPart() = play(limitMillis = 170_000) { (player) ->
+        val handle = player.impl as MPVHandle
+        val media = open(player, TwitchPlay(TwitchGql().streams().items.first()), quality = "1080p60", rewind = RewindKeep.HalfHour)
+        media.disk = RewindDisk(1_000, folder, step = 1024 * 1024)
+        val file = Files.newDirectoryStream(folder, "*.dat").use { it.single() }
+        suspend fun follow(until: () -> Boolean) { while (!until()) { media.follow(handle, player.currentPositionMillis.value); delay(500) } }
+        follow { Files.size(file) - spaceTaken(file) > 4 * 1024 * 1024 }
+        println("[smoke] rewind file of ${Files.size(file) shr 20} MB takes ${spaceTaken(file) shr 20} MB, window ${media.window}")
+        val before = media.window
+        // The oldest point that is still offered.
+        media.seekLive(handle, before.startMillis)
+        withTimeout(8_000) { follow { media.window.positionMillis < before.positionMillis - 15_000 } }
+        val at = media.window.positionMillis
+        withTimeout(8_000) { follow { media.window.positionMillis in at + 2_000..at + 8_000 } }
+        println("[smoke] plays on ${media.window.behindMillis} ms behind")
+        player.stopPlayback()
+        withTimeout(8_000) { while (Files.exists(file)) delay(100) }
+    }
 }
 
 class TwitchLiveRecordingTest : TwitchPlayback() {

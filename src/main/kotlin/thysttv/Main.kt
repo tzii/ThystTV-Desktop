@@ -78,14 +78,17 @@ private class SampleFixture : AutoCloseable {
     }
 }
 
+/** How much taller the mini player is with the chat under it. */
+private const val MINI_CHAT = 300
+
 /** The mini player's place: the lower right corner of the window's screen, clear of the taskbar. */
-private fun miniBounds(window: java.awt.Window, video: Pair<Int, Int>?): java.awt.Rectangle {
+private fun miniBounds(window: java.awt.Window, video: Pair<Int, Int>?, chat: Boolean): java.awt.Rectangle {
     val config = window.graphicsConfiguration
     val edge = java.awt.Toolkit.getDefaultToolkit().getScreenInsets(config)
     val aspect = video?.takeIf { it.first > 0 && it.second > 0 }?.let { it.first.toDouble() / it.second }?.coerceIn(.5, 2.4) ?: (16.0 / 9)
     val width = if (aspect < 1) 260 else 460
     val frame = window.insets
-    val size = java.awt.Dimension(width + frame.left + frame.right, (width / aspect).toInt() + frame.top + frame.bottom)
+    val size = java.awt.Dimension(width + frame.left + frame.right, (width / aspect).toInt() + (if (chat) MINI_CHAT else 0) + frame.top + frame.bottom)
     val screen = config.bounds
     return java.awt.Rectangle(screen.x + screen.width - edge.right - size.width - 16, screen.y + screen.height - edge.bottom - size.height - 16, size.width, size.height)
 }
@@ -488,6 +491,7 @@ fun main() {
                     while (true) {
                         val live = try { twitchAccount.followedLive() } catch (e: CancellationException) { throw e } catch (_: Exception) { null }
                         val fresh = live?.let { notices.fresh(it, twitchAccount.shelf.follows.mapTo(HashSet()) { channel -> channel.id }) }.orEmpty()
+                            .filter { it.broadcasterId !in twitchAccount.shelf.quiet }
                         if (fresh.isNotEmpty()) {
                             noticed = fresh.singleOrNull()
                             val (title, text) = LiveNotices.text(fresh) { twitchAccount.shield.view(it, settings.spoilerShield).title }
@@ -687,7 +691,7 @@ fun main() {
                     if (current != null) {
                         if (current.local != null) checkNotNull(hardware) { "Local file isolation is unavailable." }
                         hardware?.let { configureMediaSource(it, bundled = current.local == null) }
-                        hardware?.let { configureNetworkPlayback(it, twitch?.play) }
+                        hardware?.let { handle -> configureNetworkPlayback(handle, twitch?.play, settings.rewindKeep).let { twitch?.disk = it } }
                         hardware?.setPropertyString("loop-file", if (current.item.isVod || current.dvr != null || twitch != null) "no" else "inf")
                         hardware?.setPropertyString("vid", "auto")
                         speedControl?.set(1f)
@@ -813,7 +817,8 @@ fun main() {
                         }
                         if (windowState.placement == WindowPlacement.Maximized) { windowState.placement = WindowPlacement.Floating; delay(150) }
                         beforeMini = window.bounds to maximized
-                        window.bounds = miniBounds(window, twitch?.let { player?.mediaProperties?.value }?.let { (it.videoWidth ?: 0) to (it.videoHeight ?: 0) })
+                        window.bounds = miniBounds(window, twitch?.let { player?.mediaProperties?.value }?.let { (it.videoWidth ?: 0) to (it.videoHeight ?: 0) },
+                            chat = settings.miniChat && (twitch != null || importedChat != null))
                     } else beforeMini?.let { (bounds, maximized) ->
                         beforeMini = null
                         bounds?.let { window.bounds = it }
@@ -1122,10 +1127,15 @@ fun main() {
                                             twitchAccount.drill(TwitchSection.Videos, media.play.returnLive ?: media.play.item)
                                         },
                                         onTwitchChat = { twitchChat.show(media.play.item.login) },
-                                        onFromStart = if (media.play.live) ({
+                                        onWatchBack = if (media.play.live) (watch@{ back ->
+                                            // What the player still has needs no recording, and is there at once.
+                                            if (back != null && media.window.availableMillis >= back) {
+                                                seekTwitchLive(media.window.target(back))
+                                                return@watch
+                                            }
                                             playerScope.launch {
                                                 val found = try {
-                                                    twitchAccount.playRecording(media.play.item, null) { open?.twitch === media }
+                                                    twitchAccount.playRecording(media.play.item, back) { open?.twitch === media }
                                                 } catch (e: CancellationException) {
                                                     throw e
                                                 } catch (e: Exception) {
@@ -1133,7 +1143,8 @@ fun main() {
                                                         if (e is HelixException || e is PlaybackUnavailable) e.message else "Couldn’t open the recording."
                                                     return@launch
                                                 }
-                                                if (!found && open?.twitch === media) modeNotice = "This broadcast isn’t being recorded."
+                                                if (!found && open?.twitch === media) modeNotice =
+                                                    if (back == null) "This broadcast isn’t being recorded." else "That much hasn’t been loaded yet, and this broadcast isn’t being recorded."
                                             }
                                         }) else null,
                                         onGoLive = media.play.returnLive?.let { live -> { twitchAccount.play(live) } },
@@ -1202,6 +1213,15 @@ fun main() {
                                 },
                                 chatFontScale = settings.chatFontSize.spSize / 13f, chatTimestamps = settings.timestamps,
                                 mini = mini, onMini = { mini = !mini }, tabs = tabs,
+                                miniChat = settings.miniChat,
+                                onMiniChat = {
+                                    val more = if (settings.miniChat) -MINI_CHAT else MINI_CHAT
+                                    val now = window.bounds
+                                    val top = window.graphicsConfiguration.bounds.y
+                                    saveSettings(settings.copy(miniChat = !settings.miniChat))
+                                    // The lower edge stays where it is, as long as the screen is high enough.
+                                    window.setBounds(now.x, maxOf(top, now.y - more), now.width, (now.height + more).coerceAtLeast(window.minimumSize.height))
+                                },
                                 playbackMode = playbackMode, onPlaybackMode = if (active) ({ changeMode(it) }) else null,
                                 chatLayoutKey = current.item.channel,
                                 chatLayout = savedChatLayout,

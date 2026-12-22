@@ -24,7 +24,7 @@ class ChatPeopleTest {
         val room = IrcRoom("sample")
         room.accept(said("a", "@Ann yes", tags = "reply-parent-msg-id=x;reply-parent-user-login=ann;reply-parent-display-name=Ann;reply-parent-msg-body=Are\\syou\\shere?;"))
         val reply = room.snapshot().single()
-        assertEquals(ChatQuote("ann", "Ann", "Are you here?"), reply.reply)
+        assertEquals(ChatQuote("ann", "Ann", "Are you here?", "x"), reply.reply)
         assertEquals("viewer1", reply.login)
         assertNull(reply.label)
         for ((tag, label) in listOf("first-msg=1" to "First message here", "bits=100" to "Cheered 100 Bits", "msg-id=highlighted-message" to "Highlighted message",
@@ -65,7 +65,7 @@ class ChatPeopleTest {
         assertTrue(event("channel.chat.message", "a", """"message_id":"a","chatter_user_id":"7","chatter_user_login":"ben","chatter_user_name":"Ben","message_type":"user_intro",
             "message":{"text":"hi"},"reply":{"parent_message_id":"x","parent_message_body":"Hello","parent_user_login":"ann","parent_user_name":"Ann"}"""))
         val line = rows.snapshot().single()
-        assertEquals(Triple("ben", ChatQuote("ann", "Ann", "Hello"), "First message here"), Triple(line.login, line.reply, line.label))
+        assertEquals(Triple("ben", ChatQuote("ann", "Ann", "Hello", "x"), "First message here"), Triple(line.login, line.reply, line.label))
         assertTrue(event("channel.chat.message_delete", "a", """"message_id":"a""""))
         assertTrue(rows.snapshot().single().removed)
     }

@@ -119,7 +119,8 @@ internal fun TwitchChatPanel(
         }, modifier, settings, compact,
             composer = if (canWrite) ({
                 OwnChatComposer(session, broadcasterId, state, assets, people, settings, composing)
-            }) else null, assets = assets, people = people, me = session.login, composing = composing.takeIf { canWrite })
+            }) else null, assets = assets, people = people, me = session.login, composing = composing.takeIf { canWrite },
+            moderator = rememberModerator(session, broadcasterId))
     }
 }
 
@@ -152,8 +153,13 @@ internal fun TwitchChatContent(
     /** The signed-in login. Messages that name it stand out. */
     me: String? = null,
     composing: ChatComposing? = null,
+    moderator: ChatModerator? = null,
 ) {
+    @Suppress("NAME_SHADOWING")
+    val state = remember(state, settings.subNotices) { if (settings.subNotices) state else state.copy(lines = state.lines.filterNot { it.passing }) }
     var picked by remember { mutableStateOf<TwitchChatLine?>(null) }
+    var thread by remember { mutableStateOf<TwitchChatLine?>(null) }
+    var emote by remember { mutableStateOf<List<ChatEmotePick>?>(null) }
     if (people != null) LaunchedEffect(people, state.lines) { people.seen(state.lines.mapTo(LinkedHashSet()) { it.userId }) }
     val list = rememberLazyListState()
     val ticker = rememberChatTicker()
@@ -214,13 +220,20 @@ internal fun TwitchChatContent(
                     val seen by animateFloatAsState(if (away) 0f else 1f, tween(if (away) 900 else 200))
                     Box(Modifier.graphicsLayer { alpha = seen }.then(if (!striped) Modifier else Modifier.clip(ThystShape.xs)
                         .background(if (arrivals.odd(row.id)) LocalLook.current.text.copy(alpha = .05f) else Color.Transparent).padding(horizontal = 5.dp, vertical = 3.dp))) {
-                        ChatLineText(row, settings, compact, assets, people?.get(row.userId), ticker, me) { picked = row }
+                        ChatLineText(row, settings, compact, assets, people?.get(row.userId), ticker, me, onThread = { thread = row }, onEmote = { emote = it }) { picked = row }
                     }
                 }
             }
             picked?.let { row ->
-                ChatPersonCard(row, state.lines, composing, { picked = null }) { line -> ChatLineText(line, settings, false, assets, people?.get(line.userId), ticker, me) }
+                val talk = remember(row, state.lines) { row.reply != null || chatThread(row, state.lines).size > 1 }
+                ChatPersonCard(row, state.lines, composing, { picked = null }, moderator, if (talk) ({ picked = null; thread = row }) else null) { line ->
+                    ChatLineText(line, settings, false, assets, people?.get(line.userId), ticker, me)
+                }
             }
+            thread?.let { row ->
+                ChatThreadCard(row, state.lines, composing, { thread = null }) { line -> ChatLineText(line, settings, false, assets, people?.get(line.userId), ticker, me, quote = false) }
+            }
+            emote?.let { ChatEmoteCard(it, settings.animatedEmotes, ticker, composing, { emote = null }) }
             if (!following && state.lines.isNotEmpty()) {
                 Box(Modifier.align(Alignment.BottomCenter).padding(bottom = 5.dp)) {
                     ChatAction("Jump to latest") { following = true }
@@ -280,10 +293,11 @@ internal class ChatArrivals(private val clock: () -> Long = { System.nanoTime() 
 internal val LocalChatPlace = compositionLocalOf { ChatPlace() }
 
 /** What the word being typed could become: ":name" finds emotes and "@name" finds people in the chat. */
-internal fun chatCompletions(draft: String, emotes: Collection<String>, lines: List<TwitchChatLine>): List<String> {
+internal fun chatCompletions(draft: String, emotes: Collection<String>, lines: List<TwitchChatLine>, commands: Boolean = false): List<String> {
     val word = draft.substringAfterLast(' ')
     val typed = word.drop(1)
     return when {
+        commands && draft.startsWith("/") && ' ' !in draft -> ChatCommand.names.filter { it.startsWith(draft, true) && !it.equals(draft, true) }.take(8)
         word.startsWith(":") && typed.length >= 2 -> emotes.asSequence().filter { it.contains(typed, true) }
             .sortedWith(compareBy({ !it.startsWith(typed, true) }, { it.length }, { it })).take(8).toList()
         word.startsWith("@") && typed.isNotEmpty() -> lines.asReversed().asSequence().map { it.author }
@@ -301,8 +315,11 @@ internal fun OwnChatComposer(
     LaunchedEffect(Unit) { RecentEmotes.shared.load() }
     TwitchChatComposer(
         session.login, state.online, rememberEmoteGroups(session, broadcasterId, assets, people?.get(session.userId)?.emotes.orEmpty()), state.lines,
-        RecentEmotes.shared, settings.animatedEmotes, composing, state.rules,
-    ) { sendTwitchChatMessage(session, broadcasterId, it, replyTo = composing.reply?.id) }
+        RecentEmotes.shared, settings.animatedEmotes, composing, state.rules, commands = BAN_SCOPE in session.scopes,
+    ) { draft ->
+        ChatCommand.read(draft).act?.takeIf { draft.startsWith('/') }?.let { moderateChat(session, broadcasterId, it) }
+            ?: sendTwitchChatMessage(session, broadcasterId, draft, replyTo = composing.reply?.id)
+    }
 }
 
 @Composable
@@ -315,6 +332,8 @@ internal fun TwitchChatComposer(
     animate: Boolean = true,
     composing: ChatComposing = remember { ChatComposing() },
     rules: List<String> = emptyList(),
+    /** Whether this account was signed in for moderator commands. */
+    commands: Boolean = false,
     post: suspend (String) -> ChatSendResult,
 ) {
     val known = remember(emotes) { buildMap { for (group in emotes.asReversed()) putAll(group.emotes) } }
@@ -327,9 +346,10 @@ internal fun TwitchChatComposer(
     var unconfirmed by remember { mutableStateOf<String?>(null) }
     val scope = rememberCoroutineScope()
     val message = draft.trim()
-    val error = chatMessageError(message)
+    fun problem(text: String) = if (commands && text.startsWith('/')) ChatCommand.read(text).problem else chatMessageError(text)
+    val error = problem(message)
     val canSend = connected && !sending && error == null
-    val completions = remember(field.selection, draft, known, lines) { if (field.selection.end == draft.length) chatCompletions(draft, known.keys, lines) else emptyList() }
+    val completions = remember(field.selection, draft, known, lines) { if (field.selection.end == draft.length) chatCompletions(draft, known.keys, lines, commands) else emptyList() }
     fun complete(choice: String) {
         val text = draft.dropLast(draft.substringAfterLast(' ').length) + choice + " "
         if (text.length <= CHAT_DRAFT_LIMIT) composing.draft = TextFieldValue(text, TextRange(text.length))
@@ -342,15 +362,16 @@ internal fun TwitchChatComposer(
     }
     // The message shows up in the chat, so this doesn't have to stay.
     LaunchedEffect(result) { if (result == "Sent.") { delay(2_500); result = null } }
-    LaunchedEffect(composing.reply, composing.mention, sending) {
+    LaunchedEffect(composing.reply, composing.mention, composing.emote, sending) {
         if (sending) return@LaunchedEffect
         composing.mention?.let { add("@$it"); composing.mention = null }
+        composing.emote?.let { add(it); composing.emote = null }
         if (composing.asked) { composing.asked = false; typing.requestFocus() }
     }
     fun submit() {
         // Guard here as well as in the button's enabled state: a queued second click can run before recomposition.
         val captured = composing.draft.text.trim()
-        if (!connected || sending || chatMessageError(captured) != null) return
+        if (!connected || sending || problem(captured) != null) return
         sending = true
         unconfirmed = null
         result = "Sending…"
@@ -358,6 +379,7 @@ internal fun TwitchChatComposer(
             try {
                 when (val sent = post(captured)) {
                     ChatSendResult.Sent -> { composing.draft = TextFieldValue(""); composing.reply = null; result = "Sent."; recent?.sent(captured) { it in known }; composing.rest() }
+                    is ChatSendResult.Done -> { composing.draft = TextFieldValue(""); result = sent.text; composing.rest() }
                     is ChatSendResult.Rejected -> result = sent.text
                     is ChatSendResult.AwaitingConfirmation -> { unconfirmed = captured; result = sent.text }
                 }
@@ -480,7 +502,7 @@ internal fun TwitchChatComposer(
 @Composable
 private fun ChatLineText(
     row: TwitchChatLine, settings: DesktopSettings, compact: Boolean, assets: ChatAssets, style: SevenTvStyle?, ticker: ChatTicker,
-    me: String? = null, onPick: (() -> Unit)? = null,
+    me: String? = null, onThread: (() -> Unit)? = null, onEmote: ((List<ChatEmotePick>) -> Unit)? = null, quote: Boolean = true, onPick: (() -> Unit)? = null,
 ) {
     val size = settings.chatFontSize.spSize
     val look = LocalLook.current
@@ -501,7 +523,12 @@ private fun ChatLineText(
                 val height = if (badges.any { it.second == id }) size + 3 else ((size + 9) * settings.emoteSize.scale).roundToInt()
                 val shown = images.filterNotNull()
                 inline[id] = InlineTextContent(Placeholder((height * shown.maxOf { it.ratio.coerceIn(.25f, 6f) }).sp, height.sp,
-                    PlaceholderVerticalAlign.TextCenter)) { description -> ChatPicture(shown, description, settings.animatedEmotes, ticker) }
+                    PlaceholderVerticalAlign.TextCenter)) { description ->
+                    val pressed = if (onEmote == null) null else emotes.firstOrNull { it.urls(settings.animatedEmotes) == stack }
+                    Box(if (pressed == null) Modifier else Modifier.pointerHoverIcon(PointerIcon.Hand).pointerInput(row, assets, style) {
+                        detectTapGestures { onEmote?.invoke(pressed.picks(row.text, assets, style)) }
+                    }) { ChatPicture(shown, description, settings.animatedEmotes, ticker) }
+                }
             }
         }
     }
@@ -570,10 +597,11 @@ private fun ChatLineText(
         (if (row.removed) "Removed by a moderator" else row.label)?.let {
             Text(it, color = look.accent, fontSize = (size - 3).sp, lineHeight = size.sp, fontWeight = FontWeight.SemiBold, style = shadow.copy(textDecoration = null))
         }
-        row.reply?.let { reply ->
+        if (quote) row.reply?.let { reply ->
             val parentColor = look.readable(Color(defaultNameColor(reply.author) or 0xff000000.toInt()))
             Row(
-                Modifier.fillMaxWidth().height(IntrinsicSize.Min).padding(bottom = 1.dp),
+                Modifier.fillMaxWidth().height(IntrinsicSize.Min).then(if (onThread == null) Modifier else Modifier.pointerHoverIcon(PointerIcon.Hand)
+                    .pointerInput(row) { detectTapGestures { onThread() } }.semantics { onClick("Show the conversation") { onThread(); true } }).padding(bottom = 1.dp),
                 horizontalArrangement = Arrangement.spacedBy(6.dp),
                 verticalAlignment = Alignment.CenterVertically,
             ) {
@@ -623,6 +651,16 @@ internal data class ChatPictureSpan(val start: Int, val end: Int, val emotes: Li
     fun urls(animated: Boolean): List<String> = emotes.mapNotNull { emote ->
         emote.url ?: chatEmoteUrl(emote.id)?.let { if (animated) it.replace("/static/", "/default/") else it }
     }
+
+    /** What to show about it when it is clicked, the emotes on top of it included. */
+    fun picks(text: String, assets: ChatAssets, style: SevenTvStyle?): List<ChatEmotePick> = emotes.map { emote ->
+        val name = text.substring(emote.start, emote.end)
+        ChatEmotePick(name, emote, when {
+            style?.emotes?.get(name)?.url == emote.url && emote.url != null -> "this person brought along"
+            assets.channelEmotes[name]?.url == emote.url && emote.url != null -> "of this channel"
+            else -> "for everyone"
+        })
+    }.distinctBy { it.name }
 }
 
 internal fun chatPictures(text: String, emotes: List<ChatEmoteSpan>): List<ChatPictureSpan> = buildList {

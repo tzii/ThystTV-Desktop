@@ -45,11 +45,20 @@ internal data class TwitchChatLine(
     val reply: ChatQuote? = null,
     /** Why Twitch sets this message apart, such as a viewer's first one in this channel. */
     val label: String? = null,
+    /** A sub, a gift, a raid or something like it, which a viewer may not want to see. */
+    val passing: Boolean = false,
     /** Taken away by a moderator. Only kept when the viewer asked for that. */
     val removed: Boolean = false,
 )
 
-internal data class ChatQuote(val login: String, val author: String, val text: String)
+/** [id] is the message that was answered, and [thread] the one that everything in the conversation goes back to. */
+internal data class ChatQuote(val login: String, val author: String, val text: String, val id: String = "", val thread: String = "")
+
+/** The conversation that [line] belongs to, as far as it is still known. */
+internal fun chatThread(line: TwitchChatLine, lines: List<TwitchChatLine>): List<TwitchChatLine> {
+    val start = line.reply?.thread?.ifEmpty { line.reply.id }?.ifEmpty { null } ?: line.id
+    return lines.filter { !it.notice && (it.id == start || it.reply != null && (it.reply.thread == start || it.reply.id == start)) }.ifEmpty { listOf(line) }
+}
 
 internal fun chatLabel(first: Boolean, highlighted: Boolean, reward: Boolean, bits: Int?): String? = when {
     first -> "First message here"
@@ -281,7 +290,8 @@ internal class TwitchChatBuffer(private val room: String, private val user: Stri
                 val id = event.str("message_id")?.takeIf { it.length in 1..160 } ?: return false
                 val timestamp = metadata.str("message_timestamp")?.let { runCatching { Instant.parse(it) }.getOrNull() }
                 val announced = type == NOTICE && event.str("system_message")?.take(2000)?.replace(controls, " ")?.trim()
-                    ?.takeIf { it.isNotEmpty() }?.let { add(TwitchChatLine("system:$id", "", "", it, timestamp, null, null, notice = true)) } == true
+                    ?.takeIf { it.isNotEmpty() }?.let { add(TwitchChatLine("system:$id", "", "", it, timestamp, null, null, notice = true,
+                        passing = event.str("notice_type") !in setOf("announcement", "shared_chat_announcement"))) } == true
                 val typed = typed(id, event, timestamp)?.let(::add) == true
                 return announced || typed
             }
@@ -300,7 +310,8 @@ internal class TwitchChatBuffer(private val room: String, private val user: Stri
         }.orEmpty()
         val reply = event.obj("reply")?.let { parent ->
             val login = parent.str("parent_user_login").orEmpty()
-            ChatQuote(login, chatName(parent.str("parent_user_name")) ?: login, chatText(parent.str("parent_message_body").orEmpty()))
+            ChatQuote(login, chatName(parent.str("parent_user_name")) ?: login, chatText(parent.str("parent_message_body").orEmpty()),
+                parent.str("parent_message_id").orEmpty().take(160), parent.str("thread_message_id").orEmpty().take(160))
         }
         val kind = event.str("message_type")
         return TwitchChatLine(id, authorId, author, text, timestamp, chatColor(event.str("color")),

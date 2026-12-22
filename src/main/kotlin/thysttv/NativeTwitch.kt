@@ -31,6 +31,7 @@ import kotlinx.coroutines.withTimeoutOrNull
 import kotlinx.serialization.json.*
 import org.openani.mediamp.mpv.MPVHandle
 import java.lang.management.ManagementFactory
+import java.nio.file.Path
 import java.util.Locale
 import kotlin.math.abs
 
@@ -143,16 +144,29 @@ private val rewindBytes: Long by lazy {
 }
 
 /** Options apply to the next file, so they are set for every load, including back to the local defaults. */
-internal fun configureNetworkPlayback(handle: MPVHandle, play: TwitchPlay?) {
+internal fun configureNetworkPlayback(handle: MPVHandle, play: TwitchPlay?, rewind: RewindKeep = RewindKeep.Memory, disk: Path = RewindDisk.folder()): RewindDisk? {
+    val folder = RewindDisk.prepare(if (play?.live == true) rewind else RewindKeep.Memory, disk)
+    handle.setPropertyString("cache-on-disk", if (folder != null) "yes" else "no")
+    if (folder != null) {
+        handle.setPropertyString("demuxer-cache-dir", folder.toString())
+        // Windows doesn't let go of a file that is in use, which is the player's own choice.
+        handle.setPropertyString("demuxer-cache-unlink-files", "whendone")
+    }
     handle.setPropertyString("cache", if (play == null) "auto" else "yes")
     handle.setPropertyString("demuxer-seekable-cache", if (play == null) "auto" else "yes")
     handle.setPropertyString("demuxer-max-bytes", if (play == null) "150MiB" else "64MiB")
-    handle.setPropertyString("demuxer-max-back-bytes", if (play?.live == true) rewindBytes.toString() else "50MiB")
+    handle.setPropertyString("demuxer-max-back-bytes", when {
+        // Then only what the player needs to find its way in the file is in memory, about 50 MB an hour.
+        folder != null -> maxOf(rewindBytes, 320L * 1024 * 1024).toString()
+        play?.live == true -> rewindBytes.toString()
+        else -> "50MiB"
+    })
     // showCaptions() picks them once there are some. The subtitles of a local file stay mpv's choice.
     handle.setPropertyString("sid", if (play == null) "auto" else "no")
     handle.setPropertyString("network-timeout", if (play == null) "60" else "15")
     // The recording of a running broadcast looks live to the demuxer, which would start at its end.
     handle.setPropertyString("demuxer-lavf-o", if (play != null && !play.live) "live_start_index=0" else "")
+    return folder?.let { RewindDisk(rewind.millis, it) }
 }
 
 /** Evens out the sound about as much as Android's player does, with slower times so that voices and music stay clean. */
@@ -196,6 +210,8 @@ internal class TwitchMedia(
     var captioned by mutableStateOf(false)
     private val timeline = LiveTimeline()
     private val recording = RecordingClock(clock)
+    /** Where a live stream is kept for rewinding, if not only in memory. */
+    var disk: RewindDisk? = null
     private var gaps: RecordingGaps? = null
     private var jump: Job? = null
     private val reached = MutableStateFlow(0L)
@@ -243,7 +259,9 @@ internal class TwitchMedia(
     fun forgetAvoided() { avoided.clear() }
 
     fun follow(handle: MPVHandle, positionMillis: Long) {
-        window = timeline.update(handle.getPropertyString("demuxer-cache-state"), positionMillis)
+        val state = handle.getPropertyString("demuxer-cache-state")
+        val loaded = timeline.update(state, positionMillis)
+        window = disk?.follow(clock(), RewindDisk.written(state), loaded) ?: loaded
     }
 
     fun seekLive(handle: MPVHandle, targetMillis: Long) {
@@ -634,6 +652,7 @@ internal fun NativeTwitchChat(
                 OwnChatComposer(account, item.broadcasterId, state, assets, people, settings, composing)
             } },
             assets = assets, people = people, me = session?.login, composing = composing.takeIf { writer != null },
+            moderator = rememberModerator(writer, item.broadcasterId),
         ) }
     }
 }

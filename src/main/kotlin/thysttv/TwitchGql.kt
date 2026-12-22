@@ -81,6 +81,7 @@ internal class PlaybackToken(val signature: String, val value: String) {
 
 internal data class TwitchRecording(val videoId: String, val lengthMillis: Long)
 internal data class TwitchChapter(val title: String, val positionMillis: Long)
+internal data class EmoteOrigin(val type: String, val tier: String, val owner: String, val login: String)
 internal data class TwitchPerson(val login: String, val name: String, val picture: String, val created: Instant?)
 /** Who Twitch lists in a channel's chat: everyone with a role and some of the other viewers. */
 internal data class ChannelViewers(val count: Long, val groups: List<Pair<String, List<String>>>)
@@ -206,6 +207,23 @@ internal class TwitchGql(private val post: suspend (String) -> HelixReply = { gq
             listOf("team", "members"), after, "t" to JsonPrimitive(name)) { node, _ -> channel(node) }
     }
 
+    /** Live channels that people who watch this one watch too, as next to it on Twitch's page. */
+    suspend fun similar(login: String): List<HelixItem> {
+        val channel = login(login)
+        val sections = persisted("SideNav", "b9660765905e84e7b6a1ed18937b49ef0569e9b2a1c8f7a40a1bf289fbe2ced6") {
+            put("creatorAnniversariesFeature", false)
+            putJsonObject("input") {
+                put("contextChannelName", channel)
+                putJsonObject("recommendationContext") { put("channelName", channel); put("clientApp", "twilight"); put("location", "channel"); put("platform", "web") }
+            }
+            put("isLoggedIn", false)
+            put("withFreeformTags", true)
+        }.obj("sideNav")?.obj("sections") ?: notLoaded()
+        val found = nodes(sections).firstOrNull { it.text("id").orEmpty().startsWith("provider-side-nav-similar-streamer") }?.obj("content")
+        // These answers have no pictures of the streams.
+        return live(nodes(found).mapNotNull { it.obj("broadcaster")?.text("id") }).filterNot { it.login.equals(login, true) }
+    }
+
     /** Where a video changes category. A video with a single category has no chapters worth listing. */
     suspend fun chapters(videoId: String): List<TwitchChapter> = nodes(query(
         "query(\$id:ID!){video(id:\$id){moments(first:100,sort:ASC,types:[GAME_CHANGE],momentRequestType:VIDEO_CHAPTER_MARKERS)" +
@@ -321,6 +339,16 @@ internal class TwitchGql(private val post: suspend (String) -> HelixReply = { gq
             "id" to if (byId) id(userId) else JsonNull, "l" to if (byId) JsonNull else login(login)).obj("user") ?: return null
         val name = node.text("login")?.takeIf(loginName::matches) ?: return null
         return TwitchPerson(name, node.label("displayName").ifBlank { name }, image(node.text("profileImageURL")), node.time("createdAt"))
+    }
+
+    /** Where one of Twitch's own emotes comes from, or null when Twitch doesn't say. */
+    suspend fun emoteOrigin(emoteId: String): EmoteOrigin? {
+        if (chatEmoteUrl(emoteId) == null) return null
+        val node = query("query(\$id:ID!){emote(id:\$id){type subscriptionTier owner{login displayName}}}", "id" to JsonPrimitive(emoteId)).obj("emote") ?: return null
+        val owner = node.obj("owner")
+        val login = owner?.text("login")?.takeIf(loginName::matches).orEmpty()
+        return EmoteOrigin(node.text("type").orEmpty(), node.text("subscriptionTier")?.removePrefix("TIER_")?.takeIf { it in setOf("1", "2", "3") }.orEmpty(),
+            owner?.label("displayName")?.ifBlank { login }.orEmpty(), login)
     }
 
     suspend fun viewers(login: String): ChannelViewers? {

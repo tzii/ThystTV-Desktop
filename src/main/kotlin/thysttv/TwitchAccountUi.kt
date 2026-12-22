@@ -55,7 +55,7 @@ internal enum class TwitchSection(val label: String, val tab: String = label) {
     Games("Games", "Popular"), MyGames("Followed games", "Followed"),
     Search("Channels"), SearchStreams("Streams", "Live"), SearchVideos("Videos"), SearchGames("Games"),
     Streams("Streams", "Live"), GameVideos("Videos"), GameClips("Clips"),
-    Videos("Videos"), Clips("Clips"), About("About"), Team("Team"),
+    Videos("Videos"), Clips("Clips"), Similar("Similar channels", "Similar"), About("About"), Team("Team"),
     Saved("Saved"), History("History")
 }
 
@@ -78,9 +78,10 @@ internal data class CatalogPage(
 private const val SIGN_IN_ENDED = "Your Twitch sign-in has ended. Please sign in again."
 
 internal interface TwitchGateway {
-    suspend fun login(client: String, readChat: Boolean, writeChat: Boolean): TwitchSession
+    suspend fun login(client: String, readChat: Boolean, writeChat: Boolean, moderate: Boolean): TwitchSession
     /** Sign in by confirming a code on twitch.tv, without a Client ID of one's own. */
-    suspend fun deviceLogin(readChat: Boolean, writeChat: Boolean, show: (TwitchDevicePrompt) -> Unit): TwitchSession = login(THYSTTV_CLIENT_ID, readChat, writeChat)
+    suspend fun deviceLogin(readChat: Boolean, writeChat: Boolean, moderate: Boolean, show: (TwitchDevicePrompt) -> Unit): TwitchSession =
+        login(THYSTTV_CLIENT_ID, readChat, writeChat, moderate)
     suspend fun validate(session: TwitchSession): TwitchSession
     suspend fun revoke(session: TwitchSession)
     /** What only the account knows: the channels it follows, or those of them that are live. */
@@ -97,9 +98,9 @@ internal interface TwitchGateway {
 
 private class RealTwitchGateway : TwitchGateway {
     private val oauth = TwitchOAuth()
-    override suspend fun login(client: String, readChat: Boolean, writeChat: Boolean) = oauth.signIn(client, readChat, writeChat)
-    override suspend fun deviceLogin(readChat: Boolean, writeChat: Boolean, show: (TwitchDevicePrompt) -> Unit) =
-        oauth.deviceSignIn(THYSTTV_CLIENT_ID, signInScopes(readChat, writeChat), show)
+    override suspend fun login(client: String, readChat: Boolean, writeChat: Boolean, moderate: Boolean) = oauth.signIn(client, readChat, writeChat, moderate)
+    override suspend fun deviceLogin(readChat: Boolean, writeChat: Boolean, moderate: Boolean, show: (TwitchDevicePrompt) -> Unit) =
+        oauth.deviceSignIn(THYSTTV_CLIENT_ID, signInScopes(readChat, writeChat, moderate), show)
     override suspend fun validate(session: TwitchSession) = oauth.validate(session)
     override suspend fun revoke(session: TwitchSession) { oauth.revoke(session) }
     override suspend fun liveArchive(session: TwitchSession, item: HelixItem): TwitchLiveArchive? =
@@ -127,6 +128,7 @@ private class RealTwitchGateway : TwitchGateway {
         TwitchSection.Videos -> public.videos(page.argument, page.options, after)
         TwitchSection.Clips -> public.clips(page.argument, page.options, after)
         TwitchSection.Team -> public.team(page.argument, after)
+        TwitchSection.Similar -> CatalogRows(public.similar(page.subject?.login ?: page.argument))
         TwitchSection.About, TwitchSection.MyGames, TwitchSection.Saved, TwitchSection.History -> CatalogRows(emptyList())
     }
     override suspend fun about(channelId: String) = public.about(channelId)
@@ -192,6 +194,11 @@ internal class TwitchAccountState(
     }
 
     fun toggleFollow(item: HelixItem) = updateShelf(shelf.toggleFollow(item))
+    fun toggleNotices(item: HelixItem) = updateShelf(shelf.toggleNotices(item.broadcasterId))
+    /** Whether a channel is announced when it goes live, or null for one that isn't followed. */
+    fun notices(item: HelixItem): Boolean? = if (item.kind != HelixKind.GAME && (shelf.isFollowing(item) || item.broadcasterId in accountFollows)) item.broadcasterId !in shelf.quiet else null
+    /** Those that were seen in the account's own lists so far. */
+    private var accountFollows by mutableStateOf(emptySet<String>())
     fun toggleSaved(item: HelixItem) = updateShelf(shelf.toggleSaved(item))
     fun watched(item: HelixItem) = updateShelf(shelf.watched(item))
     fun clearHistory(forgetPositions: Boolean) {
@@ -234,6 +241,7 @@ internal class TwitchAccountState(
     var clientId by mutableStateOf(initialClientId.take(128))
     var wantChat by mutableStateOf(true)
     var wantChatWrite by mutableStateOf(false)
+    var wantModerate by mutableStateOf(false)
     /** Whether the next sign-in is kept, encrypted, for the next launch. */
     var staySignedIn by mutableStateOf(true)
     val canStaySignedIn get() = vault != null
@@ -404,7 +412,7 @@ internal class TwitchAccountState(
 
     /** Sign in with a code confirmed on twitch.tv. */
     fun signInWithCode() = start { run ->
-        gateway.deviceLogin(wantChat, wantChat && wantChatWrite) { if (epoch == run) devicePrompt = it }
+        gateway.deviceLogin(wantChat, wantChat && wantChatWrite, wantModerate) { if (epoch == run) devicePrompt = it }
     }
 
     /** Sign in through the viewer's own Twitch app. */
@@ -414,7 +422,7 @@ internal class TwitchAccountState(
             accountError = "Enter the public Client ID of your Twitch desktop app."
             return
         }
-        start { gateway.login(id, wantChat, wantChat && wantChatWrite) }
+        start { gateway.login(id, wantChat, wantChat && wantChatWrite, wantModerate) }
     }
 
     private fun start(login: suspend (Long) -> TwitchSession) {
@@ -521,6 +529,7 @@ internal class TwitchAccountState(
         validationJob?.cancel()
         liveJob?.cancel()
         liveNow = emptyList()
+        accountFollows = emptySet()
         loadingLive = false
         loginJob = null
         loadJob = null
@@ -686,6 +695,7 @@ internal class TwitchAccountState(
         else {
             val videos = target.section == TwitchSection.NewVideos
             val own = fromAccount(if (videos) CatalogPage(TwitchSection.Channels) else target, run) ?: return null
+            accountFollows = accountFollows + own.map { it.broadcasterId }
             // Channels followed on this computer are listed next to the account's own follows.
             if (videos) gateway.browse(target, own + shelf.follows)
             else if (shelf.follows.isEmpty()) CatalogRows(own)
@@ -1267,6 +1277,10 @@ private fun AmethystTopBar(
                         active = following,
                         compact = true,
                     ) { account.toggleFollow(subject) }
+                    if (settings.liveNotices) account.notices(subject)?.let { on ->
+                        val says = if (on) "Don’t tell me when this channel goes live" else "Tell me when this channel goes live"
+                        THint(says, below = true) { TIconButton(if (on) TIcon.Bell else TIcon.BellOff, says, active = on, size = 32.dp, iconSize = 16.dp) { account.toggleNotices(subject) } }
+                    }
                     if (subject.kind == HelixKind.CHANNEL) {
                         TButton("Record", ButtonVariant.Subtle, icon = TIcon.Record, compact = true) { account.downloading = subject }
                     }
@@ -1498,6 +1512,10 @@ private fun LoginView(account: TwitchAccountState, modifier: Modifier) {
                     "Allow sending chat messages and creating clips", account.wantChatWrite,
                     "Messages and clips are posted from your Twitch account.",
                 ) { account.wantChatWrite = it }
+                if (account.wantChat && account.wantChatWrite) LoginOption(
+                    "Allow moderating", account.wantModerate,
+                    "For commands such as /timeout and /ban in channels where you’re a moderator.",
+                ) { account.wantModerate = it }
                 if (account.canStaySignedIn) LoginOption(
                     "Stay signed in on this PC", account.staySignedIn,
                     "Windows encrypts the sign-in for your Windows account.",
@@ -1558,7 +1576,7 @@ private fun LoginOption(label: String, checked: Boolean, detail: String? = null,
 }
 
 @Composable
-private fun TwitchInput(
+internal fun TwitchInput(
     value: String, hint: String, modifier: Modifier = Modifier,
     onChange: (String) -> Unit, submit: () -> Unit,
 ) {
@@ -1721,6 +1739,8 @@ private fun ColumnScope.Catalog(
                             chat = { account.chatRoom = item },
                             following = account.shelf.isFollowing(item),
                             onFollow = if (item.broadcasterId.isNotBlank() || item.kind == HelixKind.GAME) { { account.toggleFollow(item) } } else null,
+                            notices = if (settings.liveNotices && (item.kind == HelixKind.CHANNEL || item.kind == HelixKind.STREAM)) account.notices(item) else null,
+                            onNotices = { account.toggleNotices(item) },
                             openChannel = item.broadcasterId.isNotBlank() && item.broadcasterId != account.page.subject?.id,
                             saved = account.shelf.isSaved(item),
                             keeps = account.page.section == TwitchSection.Saved,
@@ -1768,6 +1788,9 @@ private fun CatalogCard(
     chat: () -> Unit,
     following: Boolean,
     onFollow: (() -> Unit)?,
+    /** Whether this channel is announced when it goes live. Null where that isn't a question. */
+    notices: Boolean?,
+    onNotices: () -> Unit,
     openChannel: Boolean,
     saved: Boolean,
     keeps: Boolean,
@@ -1944,12 +1967,14 @@ private fun CatalogCard(
                             onClick = { menuOpen = false; follow() },
                         )
                     }
+                    if (notices != null) DropdownMenuItem({ Text(if (notices) "Don’t tell me when it’s live" else "Tell me when it’s live") }, { menuOpen = false; onNotices() })
                     if (channel || openChannel) {
                         if (onWatch != null || openChannel) {
                             DropdownMenuItem({ Text("Channel videos") }, { menuOpen = false; drill(TwitchSection.Videos) })
                         }
                         if (channel) {
                             DropdownMenuItem({ Text("Channel clips") }, { menuOpen = false; drill(TwitchSection.Clips) })
+                            DropdownMenuItem({ Text("Similar channels") }, { menuOpen = false; drill(TwitchSection.Similar) })
                             DropdownMenuItem({ Text("About channel") }, { menuOpen = false; drill(TwitchSection.About) })
                         }
                     }

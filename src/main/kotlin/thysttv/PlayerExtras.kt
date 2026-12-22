@@ -11,6 +11,8 @@ import androidx.compose.ui.text.font.FontWeight
 import androidx.compose.ui.text.style.TextOverflow
 import androidx.compose.ui.unit.dp
 
+private val WatchBack = listOf("30 seconds" to 30_000L, "1 minute" to 60_000L, "3 minutes" to 180_000L, "5 minutes" to 300_000L)
+
 /** Clean, uniform channel & stream header actions: Follow, Record/Download, and one unified overflow menu. */
 @Composable
 internal fun PlayerHeaderActions(
@@ -19,7 +21,8 @@ internal fun PlayerHeaderActions(
     settings: DesktopSettings,
     onPage: () -> Unit,
     onTwitchChat: () -> Unit,
-    onFromStart: (() -> Unit)? = null,
+    /** Goes back by so many milliseconds, or to the start of the stream without a number. */
+    onWatchBack: ((Long?) -> Unit)? = null,
     onGoLive: (() -> Unit)? = null,
     onTwitchPlayer: (() -> Unit)? = null,
     sharedMillis: Long? = null,
@@ -29,6 +32,7 @@ internal fun PlayerHeaderActions(
     var listingViewers by remember { mutableStateOf(false) }
     var clipping by remember { mutableStateOf(false) }
     var switchingLive by remember { mutableStateOf(false) }
+    var goingBack by remember { mutableStateOf(false) }
     var moreOpen by remember { mutableStateOf(false) }
     var spoilers by remember { mutableStateOf(false) }
 
@@ -96,7 +100,10 @@ internal fun PlayerHeaderActions(
             if (canClip) {
                 DropdownMenuItem({ Text("Create clip…") }, { moreOpen = false; clipping = true })
             }
-            onFromStart?.let { DropdownMenuItem({ Text("Watch from beginning") }, { moreOpen = false; it() }) }
+            onWatchBack?.let {
+                DropdownMenuItem({ Text("Watch the last…") }, { moreOpen = false; goingBack = true })
+                DropdownMenuItem({ Text("Watch from beginning") }, { moreOpen = false; it(null) })
+            }
             onTwitchPlayer?.let { DropdownMenuItem({ Text("Open in Twitch’s player") }, { moreOpen = false; it() }) }
             HorizontalDivider()
             DropdownMenuItem(
@@ -105,6 +112,9 @@ internal fun PlayerHeaderActions(
             )
         }
         SpoilerMenu(account.shield, item, view, spoilers) { spoilers = false }
+        DropdownMenu(goingBack, { goingBack = false }) {
+            for ((label, back) in WatchBack) DropdownMenuItem({ Text(label) }, { goingBack = false; onWatchBack?.invoke(back) })
+        }
         DropdownMenu(switchingLive, { switchingLive = false }, Modifier.widthIn(min = 260.dp, max = 340.dp).heightIn(max = 420.dp)) {
             val rows = account.liveNow.filter { it.broadcasterId != item.broadcasterId }
             Text(

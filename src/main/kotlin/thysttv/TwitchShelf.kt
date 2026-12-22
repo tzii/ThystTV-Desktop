@@ -18,6 +18,8 @@ internal data class TwitchShelf(
     val games: List<HelixItem> = emptyList(),
     val searches: List<String> = emptyList(),
     val filters: List<SavedFilter> = emptyList(),
+    /** Channels whose streams aren't announced, by id. */
+    val quiet: Set<String> = emptySet(),
 ) {
     fun isFollowing(item: HelixItem) = if (item.kind == HelixKind.GAME) games.any { it.id == item.id }
         else item.broadcasterId.isNotBlank() && follows.any { it.id == item.broadcasterId }
@@ -29,6 +31,8 @@ internal data class TwitchShelf(
         if (isFollowing(item)) return copy(follows = follows.filterNot { it.id == item.broadcasterId })
         return copy(follows = (listOf(channelOf(item) ?: return this) + follows).take(MAX_FOLLOWS))
     }
+
+    fun toggleNotices(channelId: String) = copy(quiet = if (channelId in quiet) quiet - channelId else (quiet + channelId).toList().takeLast(MAX_FOLLOWS).toSet())
 
     fun searched(text: String) = copy(searches = (listOf(text) + searches.filterNot { it.equals(text, true) }).take(MAX_SEARCHES))
     fun keep(filter: SavedFilter) = copy(filters = (filters.filterNot { it.page == filter.page || it.name == filter.name } + filter).takeLast(MAX_FILTERS))
@@ -74,6 +78,7 @@ internal class TwitchShelfStore(private val file: Path = LocalData.path("twitch-
         put("format", FORMAT)
         for ((name, items) in listOf("follows" to shelf.follows, "saved" to shelf.saved, "history" to shelf.history, "games" to shelf.games))
             putJsonArray(name) { items.forEach { add(helixItemJson(it)) } }
+        putJsonArray("quiet") { shelf.quiet.forEach { add(it) } }
         putJsonArray("searches") { shelf.searches.forEach { add(it) } }
         putJsonArray("filters") { shelf.filters.forEach { filter ->
             addJsonObject {
@@ -99,7 +104,8 @@ internal class TwitchShelfStore(private val file: Path = LocalData.path("twitch-
                 val game = row["game"]?.let { helixItem(it)?.takeIf { item -> item.kind == HelixKind.GAME } ?: return@mapNotNull null }
                 SavedFilter(name, game, BrowseOptions(StreamOrder.entries.find { it.name == (row["sort"] as? JsonPrimitive)?.contentOrNull } ?: StreamOrder.Most,
                     row.texts("languages").filter { it in streamLanguages }.toSet(), row.texts("tags").filter(streamTag::matches).take(MAX_TAGS).toSet()))
-            }.distinctBy { it.name }.take(TwitchShelf.MAX_FILTERS))
+            }.distinctBy { it.name }.take(TwitchShelf.MAX_FILTERS),
+            root.texts("quiet").filter { it.length <= 20 && it.isNotEmpty() && it.all(Char::isDigit) }.take(TwitchShelf.MAX_FOLLOWS).toSet())
     }
 
     private companion object {

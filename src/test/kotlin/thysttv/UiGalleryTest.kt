@@ -245,7 +245,7 @@ class UiGalleryTest {
     }
 
     private fun makeGateway(streams: List<HelixItem>, games: List<HelixItem>): TwitchGateway = object : TwitchGateway {
-        override suspend fun login(client: String, readChat: Boolean, writeChat: Boolean) =
+        override suspend fun login(client: String, readChat: Boolean, writeChat: Boolean, moderate: Boolean) =
             TwitchSession("galleryclient123", "token", "42", "reader", setOf("user:read:follows", "user:read:chat", CHAT_WRITE_SCOPE, CLIP_SCOPE), fixedNow + 86_400_000L)
         override suspend fun validate(session: TwitchSession) = session
         override suspend fun revoke(session: TwitchSession) {}
@@ -385,7 +385,7 @@ class UiGalleryTest {
                             composer = { TwitchChatComposer("reader", true, emptyList(), chatState.lines) { ChatSendResult.Sent } })
                     },
                     headerActions = {
-                        PlayerHeaderActions(account, livePlay, DesktopSettings(), onPage = {}, onTwitchChat = {}, onFromStart = {}, onTwitchPlayer = {})
+                        PlayerHeaderActions(account, livePlay, DesktopSettings(), onPage = {}, onTwitchChat = {}, onWatchBack = {}, onTwitchPlayer = {})
                     },
                     settingsMenu = { dismiss ->
                         TwitchSettingsMenuItems(liveMedia, {}, evenSound = true, onEvenSound = {}, captions = false, onCaptions = {}, dismiss = dismiss)

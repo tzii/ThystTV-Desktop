@@ -132,10 +132,11 @@ internal const val THYSTTV_CLIENT_ID = "yskgz407i6yxjv1hdy5ljfd3d056q0"
 internal const val CLIP_SCOPE = "clips:edit"
 internal const val EMOTES_SCOPE = "user:read:emotes"
 
-internal fun signInScopes(readChat: Boolean, writeChat: Boolean): Set<String> = buildSet {
+internal fun signInScopes(readChat: Boolean, writeChat: Boolean, moderate: Boolean = false): Set<String> = buildSet {
     add("user:read:follows")
     if (readChat || writeChat) add("user:read:chat")
     if (writeChat) { add("user:write:chat"); add(EMOTES_SCOPE); add(CLIP_SCOPE) }
+    if (writeChat && moderate) addAll(MODERATOR_SCOPES)
 }
 
 /**
@@ -154,10 +155,10 @@ internal class TwitchOAuth(
         private val clientIdPattern = Regex("[a-zA-Z0-9]{1,128}")
     }
 
-    suspend fun signIn(clientId: String, readChat: Boolean = true, writeChat: Boolean = false): TwitchSession {
+    suspend fun signIn(clientId: String, readChat: Boolean = true, writeChat: Boolean = false, moderate: Boolean = false): TwitchSession {
         val client = clientId.trim()
         if (!clientIdPattern.matches(client)) throw TwitchAuthException("Enter a public Twitch client ID.")
-        val scopes = signInScopes(readChat, writeChat)
+        val scopes = signInScopes(readChat, writeChat, moderate)
         val attempt = TwitchPkce()
         val code = withTimeoutOrNull(loginTimeoutMillis) { browserCode(attempt, client, scopes) }
             ?: throw TwitchAuthException("Twitch sign-in timed out. Please try again.")

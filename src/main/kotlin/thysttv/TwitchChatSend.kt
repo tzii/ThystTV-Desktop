@@ -26,7 +26,7 @@ internal fun chatMessageError(message: String): String? = when {
     message.isBlank() -> "Type a message first."
     // Bound UTF-16 units conservatively, without clipping a surrogate pair.
     message.length > CHAT_DRAFT_LIMIT -> "Keep chat messages to 500 characters."
-    message.trimStart().startsWith('/') -> "Slash commands aren't available here."
+    message.trimStart().startsWith('/') -> MODERATE_SIGN_IN
     message.any { it.isISOControl() || it == '\u2028' || it == '\u2029' } ->
         "Chat messages must fit on one line."
     else -> null
@@ -34,6 +34,8 @@ internal fun chatMessageError(message: String): String? = when {
 
 internal sealed interface ChatSendResult {
     data object Sent : ChatSendResult
+    /** A moderator command worked. */
+    data class Done(val text: String) : ChatSendResult
     data class Rejected(val text: String) : ChatSendResult
     // Do not invite a replay: the server may have sent or held the message.
     data class AwaitingConfirmation(val text: String) : ChatSendResult
@@ -108,6 +110,15 @@ private fun unconfirmed() = ChatSendResult.AwaitingConfirmation(
     "Delivery not confirmed. Check chat before sending again."
 )
 
+/** The newest sign-in of this account, if it can still be used for [scope]. Call it while holding the grant's lock. */
+internal fun TwitchSession.usable(scope: String): TwitchSession? {
+    val current = grant.latest ?: this
+    return current.takeUnless {
+        grant.signedOut || grant.pending != null || it.userId != userId || !channelId.matches(it.userId) ||
+            it.expiresAtMillis <= System.currentTimeMillis() || scope !in it.scopes || scope !in scopes
+    }
+}
+
 internal suspend fun sendTwitchChatMessage(
     session: TwitchSession,
     broadcasterId: String,
@@ -120,12 +131,8 @@ internal suspend fun sendTwitchChatMessage(
     val message = draft.trim()
     chatMessageError(draft)?.let { return ChatSendResult.Rejected(it) }
     return session.grant.mutex.withLock {
-        val grant = session.grant
-        val current = grant.latest ?: session
-        if (grant.signedOut || grant.pending != null || current.userId != session.userId ||
-            !channelId.matches(current.userId) || current.expiresAtMillis <= System.currentTimeMillis() ||
-            CHAT_WRITE_SCOPE !in current.scopes || CHAT_WRITE_SCOPE !in session.scopes
-        ) return@withLock ChatSendResult.Rejected("Sign in with permission to send chat messages.")
+        val current = session.usable(CHAT_WRITE_SCOPE)
+            ?: return@withLock ChatSendResult.Rejected("Sign in with permission to send chat messages.")
         currentCoroutineContext().ensureActive()
         val body = buildJsonObject {
             put("broadcaster_id", broadcasterId)

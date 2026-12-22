@@ -69,6 +69,8 @@ internal enum class TIcon {
     Heart,
     HeartFilled,
     Info,
+    Bell,
+    BellOff,
     TextSize,
 }
 
@@ -176,6 +178,18 @@ internal fun TIconGlyph(
                 drawCircle(tint, 8.5f * u, Offset(12f * u, 12f * u), style = stroke)
                 line(12f, 11.2f, 12f, 16.2f)
                 drawCircle(tint, 1.15f * u, Offset(12f * u, 8f * u))
+            }
+            TIcon.Bell, TIcon.BellOff -> {
+                path {
+                    moveTo(5f * u, 17f * u)
+                    cubicTo(6.8f * u, 15f * u, 6.6f * u, 13f * u, 6.6f * u, 10f * u)
+                    cubicTo(6.6f * u, 6.6f * u, 9f * u, 4.4f * u, 12f * u, 4.4f * u)
+                    cubicTo(15f * u, 4.4f * u, 17.4f * u, 6.6f * u, 17.4f * u, 10f * u)
+                    cubicTo(17.4f * u, 13f * u, 17.2f * u, 15f * u, 19f * u, 17f * u)
+                    close()
+                }
+                line(10.4f, 20.2f, 13.6f, 20.2f)
+                if (icon == TIcon.BellOff) line(4f, 4f, 20f, 20.5f)
             }
             TIcon.Moon -> {
                 path {
