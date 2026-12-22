@@ -19,9 +19,13 @@ import androidx.compose.ui.text.TextStyle
 import androidx.compose.ui.text.font.FontFamily
 import androidx.compose.ui.text.font.FontWeight
 import androidx.compose.ui.unit.dp
+import androidx.compose.ui.unit.TextUnit
 import androidx.compose.ui.unit.sp
 
-enum class ThemeChoice { System, Dark, Black, Light }
+enum class ThemeChoice { System, Dark, Black, Light;
+
+    val shown get() = when (this) { System -> tr("System"); Dark -> tr("Dark"); Black -> tr("Black"); Light -> tr("Light") }
+}
 
 /** Consistent shape scale across the desktop shell, cards, controls, and overlays. */
 internal object ThystShape {
@@ -40,19 +44,22 @@ internal val ThystShapes = Shapes(
 
 /** Semantic typography scale tuned for desktop readability, tight line heights, and tabular numerals. */
 internal object ThystType {
-    val display = TextStyle(
+    /** Arabic letters are joined. Closer together, they are also measured too narrow and lose their end. */
+    private fun tight(spacing: TextUnit) = if (spokenLanguage == AppLanguage.Arabic) TextUnit.Unspecified else spacing
+
+    val display get() = TextStyle(
         fontFamily = FontFamily.SansSerif,
         fontWeight = FontWeight.SemiBold,
         fontSize = 24.sp,
         lineHeight = 30.sp,
-        letterSpacing = (-0.3).sp,
+        letterSpacing = tight((-0.3).sp),
     )
-    val heading = TextStyle(
+    val heading get() = TextStyle(
         fontFamily = FontFamily.SansSerif,
         fontWeight = FontWeight.SemiBold,
         fontSize = 17.sp,
         lineHeight = 24.sp,
-        letterSpacing = (-0.2).sp,
+        letterSpacing = tight((-0.2).sp),
     )
     val title = TextStyle(
         fontFamily = FontFamily.SansSerif,
@@ -105,12 +112,12 @@ internal object ThystType {
         fontSize = 12.sp,
         lineHeight = 16.sp,
     )
-    val metric = TextStyle(
+    val metric get() = TextStyle(
         fontFamily = FontFamily.SansSerif,
         fontWeight = FontWeight.SemiBold,
         fontSize = 24.sp,
         lineHeight = 32.sp,
-        letterSpacing = (-0.4).sp,
+        letterSpacing = tight((-0.4).sp),
         fontFeatureSettings = "tnum",
     )
     val tabular = TextStyle(

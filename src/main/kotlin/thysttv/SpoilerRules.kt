@@ -116,7 +116,7 @@ internal class SpoilerShield(private val store: SpoilerRulesStore? = null, priva
     private fun key(item: HelixItem) = "${item.kind}:${item.id}"
 }
 
-internal val ShieldDurations = listOf("Until I turn it off" to null, "For 1 day" to 1, "For 3 days" to 3, "For 7 days" to 7)
+internal val ShieldDurations = listOf(word("Until I turn it off") to null, word("For 1 day") to 1, word("For 3 days") to 3, word("For 7 days") to 7)
 
 /** Spoiler choices for one card or player: reveal it, or protect its channel or category for a while. */
 @Composable
@@ -125,16 +125,16 @@ internal fun SpoilerMenu(shield: SpoilerShield, item: HelixItem, view: SpoilerVi
     DropdownMenu(open, dismiss) {
         val category = choosing
         if (category != null) {
-            Text("Hide spoilers from ${if (category) item.gameName else item.login}", Modifier.padding(horizontal = 12.dp, vertical = 8.dp), fontSize = 12.sp)
-            for ((label, days) in ShieldDurations) DropdownMenuItem({ Text(label) }, { shield.protect(item, category, days); dismiss() })
+            Text(tr("Hide spoilers from {0}", if (category) item.gameName else item.login), Modifier.padding(horizontal = 12.dp, vertical = 8.dp), fontSize = 12.sp)
+            for ((label, days) in ShieldDurations) DropdownMenuItem({ Text(tr(label)) }, { shield.protect(item, category, days); dismiss() })
             return@DropdownMenu
         }
-        if (view.covered) DropdownMenuItem({ Text(if (view.hidden) "Show this one" else "Hide this one again") }, { shield.toggleReveal(item); dismiss() })
+        if (view.covered) DropdownMenuItem({ Text(if (view.hidden) tr("Show this one") else tr("Hide this one again")) }, { shield.toggleReveal(item); dismiss() })
         for (kind in listOf(false, true)) {
             val name = if (kind) item.gameName else item.login
             if (name.isBlank()) continue
             val rule = shield.ruleFor(item, kind)
-            DropdownMenuItem({ Text(if (rule == null) "Hide spoilers from $name…" else "Stop hiding spoilers from $name", maxLines = 1, overflow = TextOverflow.Ellipsis) }, {
+            DropdownMenuItem({ Text(if (rule == null) tr("Hide spoilers from {0}…", name) else tr("Stop hiding spoilers from {0}", name), maxLines = 1, overflow = TextOverflow.Ellipsis) }, {
                 if (rule == null) choosing = kind else { shield.update(shield.rules.without(rule)); dismiss() }
             })
         }
@@ -143,7 +143,7 @@ internal fun SpoilerMenu(shield: SpoilerShield, item: HelixItem, view: SpoilerVi
 
 @Composable
 internal fun SpoilerShieldDialog(shield: SpoilerShield, everywhere: Boolean, onEverywhere: (Boolean) -> Unit, onDismiss: () -> Unit) {
-    AlertDialog(onDismissRequest = onDismiss, title = { Text("Spoiler Shield") }, confirmButton = { TextButton(onDismiss) { Text("Done") } }, text = {
+    AlertDialog(onDismissRequest = onDismiss, title = { Text(tr("Spoiler Shield")) }, confirmButton = { TextButton(onDismiss) { Text(tr("Done")) } }, text = {
         SpoilerShieldContent(shield, everywhere, onEverywhere)
     })
 }
@@ -157,29 +157,29 @@ internal fun SpoilerShieldContent(shield: SpoilerShield, everywhere: Boolean, on
         if (text.isNotEmpty()) { shield.update(rules.with(SpoilerRule(category, "", text))); name = "" }
     }
     Column(Modifier.fillMaxWidth().verticalScroll(rememberScrollState()), verticalArrangement = Arrangement.spacedBy(10.dp)) {
-        Text("Titles and previews stay hidden for what you choose here. Channel and category names stay visible.", fontSize = 13.sp)
-        SettingSwitch("Hide spoilers everywhere", everywhere, onEverywhere)
-        SettingSwitch("Hide titles", rules.hideTitles) { shield.update(rules.copy(hideTitles = it)) }
-        SettingSwitch("Hide previews", rules.hideThumbnails) { shield.update(rules.copy(hideThumbnails = it)) }
+        Text(tr("Titles and previews stay hidden for what you choose here. Channel and category names stay visible."), fontSize = 13.sp)
+        SettingSwitch(tr("Hide spoilers everywhere"), everywhere, onEverywhere)
+        SettingSwitch(tr("Hide titles"), rules.hideTitles) { shield.update(rules.copy(hideTitles = it)) }
+        SettingSwitch(tr("Hide previews"), rules.hideThumbnails) { shield.update(rules.copy(hideThumbnails = it)) }
         HorizontalDivider()
-        OutlinedTextField(name, { name = it.take(60) }, Modifier.fillMaxWidth().keepTyping(), singleLine = true, label = { Text("Channel or category name") })
+        OutlinedTextField(name, { name = it.take(60) }, Modifier.fillMaxWidth().keepTyping(), singleLine = true, label = { Text(tr("Channel or category name")) })
         Row(horizontalArrangement = Arrangement.spacedBy(8.dp)) {
-            OutlinedButton({ add(false) }, enabled = name.isNotBlank()) { Text("Add channel") }
-            OutlinedButton({ add(true) }, enabled = name.isNotBlank()) { Text("Add category") }
+            OutlinedButton({ add(false) }, enabled = name.isNotBlank()) { Text(tr("Add channel")) }
+            OutlinedButton({ add(true) }, enabled = name.isNotBlank()) { Text(tr("Add category")) }
         }
-        if (rules.rules.isEmpty()) Text("Nothing is hidden yet. Use Spoilers on any stream or video, or add a name here.", fontSize = 13.sp)
+        if (rules.rules.isEmpty()) Text(tr("Nothing is hidden yet. Use Spoilers on any stream or video, or add a name here."), fontSize = 13.sp)
         for (rule in rules.rules) Row(Modifier.fillMaxWidth(), verticalAlignment = Alignment.CenterVertically) {
             Column(Modifier.weight(1f)) {
                 Text(rule.name.ifBlank { rule.login }, maxLines = 1, overflow = TextOverflow.Ellipsis)
-                val limit = rule.expiresAt?.let { " · ${timeLeft(it - now)} left" }.orEmpty()
-                Text((if (rule.category) "Category" else "Channel") + limit, fontSize = 12.sp, color = MaterialTheme.colorScheme.onSurfaceVariant)
+                val limit = rule.expiresAt?.let { " · " + tr("{0} left", timeLeft(it - now)) }.orEmpty()
+                Text((if (rule.category) tr("Category") else tr("Channel")) + limit, fontSize = 12.sp, color = MaterialTheme.colorScheme.onSurfaceVariant)
             }
-            TextButton({ shield.update(rules.without(rule)) }) { Text("Remove") }
+            TextButton({ shield.update(rules.without(rule)) }) { Text(tr("Remove")) }
         }
     }
 }
 
 internal fun timeLeft(millis: Long): String {
     val hours = (millis + 3_599_999) / 3_600_000
-    return if (hours > 48) "${(hours + 23) / 24} days" else if (hours == 1L) "1 hour" else "$hours hours"
+    return if (hours > 48) tr("{0} days", (hours + 23) / 24) else if (hours == 1L) tr("1 hour") else tr("{0} hours", hours)
 }

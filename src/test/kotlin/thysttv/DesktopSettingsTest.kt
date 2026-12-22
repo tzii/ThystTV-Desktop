@@ -57,7 +57,7 @@ class DesktopSettingsTest {
     fun allModesAndSizesRoundTripWithReplacementAndNoLeftoverFiles() = withStore { store, file ->
         for (mode in ChatMode.entries) for (size in ChatFontSize.entries) {
             val custom = DesktopSettings(47, 47, mode, size, timestamps = true, spoilerShield = true, evenSound = true, captions = true, chatInput = false,
-                pictureFit = PictureFit.Stretch, chatShade = 40, chatBold = true, chatRows = true, chatFades = true, emoteSize = EmoteSize.Large, rewindKeep = RewindKeep.TwoHours, subNotices = false, miniChat = true)
+                pictureFit = PictureFit.Stretch, chatShade = 40, chatBold = true, chatRows = true, chatFades = true, emoteSize = EmoteSize.Large, rewindKeep = RewindKeep.TwoHours, language = AppLanguage.TraditionalChinese, subNotices = false, miniChat = true)
             assertTrue(store.save(custom))
             assertEquals(custom, DesktopSettingsStore(file).load())
         }

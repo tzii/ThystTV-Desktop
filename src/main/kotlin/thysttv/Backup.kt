@@ -110,17 +110,17 @@ internal class Backup(private val folder: Path = LocalData.path("settings-v1.txt
 }
 
 internal suspend fun chooseBackupTarget(): Path? =
-    FileWindows.save("Save a backup", "ThystTV backup ${LocalDate.now()}.json", "ThystTV backup", "json")
+    FileWindows.save(tr("Save a backup"), "ThystTV backup ${LocalDate.now()}.json", "ThystTV backup", "json")
 
-internal suspend fun chooseBackup(): Path? = FileWindows.open("Restore a backup", "ThystTV backup", "json")
+internal suspend fun chooseBackup(): Path? = FileWindows.open(tr("Restore a backup"), "ThystTV backup", "json")
 
 @Composable
 internal fun BackupSection(result: String?, onSave: () -> Unit, onRestore: () -> Unit) {
     SettingLine()
-    SettingRow("Backup", "Settings, follows on this device, saved items, history, rules and stats. Not your Twitch sign-in or downloads.") {
+    SettingRow(tr("Backup"), tr("Settings, follows on this device, saved items, history, rules and stats. Not your Twitch sign-in or downloads.")) {
         Row(horizontalArrangement = Arrangement.spacedBy(8.dp)) {
-            TButton("Save…", compact = true, description = "Save a backup", onClick = onSave)
-            TButton("Restore…", compact = true, description = "Restore a backup", onClick = onRestore)
+            TButton(tr("Save…"), compact = true, description = tr("Save a backup"), onClick = onSave)
+            TButton(tr("Restore…"), compact = true, description = tr("Restore a backup"), onClick = onRestore)
         }
     }
     result?.let { Text(it, Modifier.padding(bottom = 12.dp), color = LocalLook.current.good, style = ThystType.bodySmall) }
@@ -129,11 +129,12 @@ internal fun BackupSection(result: String?, onSave: () -> Unit, onRestore: () ->
 @Composable
 internal fun RestoreDialog(canRestart: Boolean, onRestart: () -> Unit, onDismiss: () -> Unit) = AlertDialog(
     onDismissRequest = onDismiss,
-    title = { Text("Replace what’s saved on this PC?") },
+    title = { Text(tr("Replace what’s saved on this PC?")) },
     text = {
-        Text("ThystTV " + (if (canRestart) "restarts" else "closes") + " and takes over the settings, follows, saved items, history and stats from the backup. " +
-            "Your Twitch sign-in and downloads stay as they are. A copy of the current data is kept as before-restore.json in the app’s data folder.")
+        Text((if (canRestart) tr("ThystTV restarts and takes over the settings, follows, saved items, history and stats from the backup.")
+            else tr("ThystTV closes and takes over the settings, follows, saved items, history and stats from the backup.")) + " " +
+            tr("Your Twitch sign-in and downloads stay as they are. A copy of the current data is kept as before-restore.json in the app’s data folder."))
     },
-    confirmButton = { Button(onRestart) { Text(if (canRestart) "Restore and restart" else "Restore and close") } },
-    dismissButton = { TextButton(onDismiss) { Text("Cancel") } },
+    confirmButton = { Button(onRestart) { Text(if (canRestart) tr("Restore and restart") else tr("Restore and close")) } },
+    dismissButton = { TextButton(onDismiss) { Text(tr("Cancel")) } },
 )

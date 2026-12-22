@@ -39,11 +39,11 @@ internal class ModeratorAct(
     companion object {
         /** Without [seconds] it is for good. */
         fun ban(login: String, seconds: Long?, reason: String = "", userId: String? = null) = ModeratorAct(
-            "POST", "moderation/bans", BAN_SCOPE, if (seconds == null) "$login is banned." else "$login is timed out for ${spokenSeconds(seconds)}.",
+            "POST", "moderation/bans", BAN_SCOPE, if (seconds == null) tr("{0} is banned.", login) else tr("{0} is timed out for {1}.", login, spokenSeconds(seconds)),
             buildJsonObject { if (seconds != null) put("duration", seconds); if (reason.isNotEmpty()) put("reason", reason) }, login, userId)
 
-        fun unban(login: String, userId: String? = null) = ModeratorAct("DELETE", "moderation/bans", BAN_SCOPE, "$login can chat again.", null, login, userId)
-        fun delete(messageId: String) = ModeratorAct("DELETE", "moderation/chat", DELETE_SCOPE, "Message deleted.", extra = "message_id" to messageId)
+        fun unban(login: String, userId: String? = null) = ModeratorAct("DELETE", "moderation/bans", BAN_SCOPE, tr("{0} can chat again.", login), null, login, userId)
+        fun delete(messageId: String) = ModeratorAct("DELETE", "moderation/chat", DELETE_SCOPE, tr("Message deleted."), extra = "message_id" to messageId)
     }
 }
 
@@ -63,33 +63,33 @@ internal class ChatCommand private constructor(val act: ModeratorAct?, val probl
                 val login = name(words.getOrNull(0))
                 // Twitch bans for good without a duration, so one that can't be read must not be left out.
                 val seconds = if (words.size < 2) 600L else seconds(words[1], 1)?.takeIf { it <= MAX_TIMEOUT }
-                if (login == null) null else if (seconds == null) wrong("Write a time such as 30s, 10m, 1h or 2d, up to 2 weeks.")
+                if (login == null) null else if (seconds == null) wrong(tr("Write a time such as 30s, 10m, 1h or 2d, up to 2 weeks."))
                 else does(ModeratorAct.ban(login, seconds, words.drop(2).joinToString(" ")))
             },
             Kind("untimeout", "/untimeout name") { words -> name(words.singleOrNull())?.let { does(ModeratorAct.unban(it)) } },
             Kind("ban", "/ban name reason") { words -> name(words.getOrNull(0))?.let { does(ModeratorAct.ban(it, null, words.drop(1).joinToString(" "))) } },
             Kind("unban", "/unban name") { words -> name(words.singleOrNull())?.let { does(ModeratorAct.unban(it)) } },
-            Kind("clear", "/clear") { words -> if (words.isEmpty()) does(ModeratorAct("DELETE", "moderation/chat", DELETE_SCOPE, "The chat is cleared.")) else null },
+            Kind("clear", "/clear") { words -> if (words.isEmpty()) does(ModeratorAct("DELETE", "moderation/chat", DELETE_SCOPE, tr("The chat is cleared."))) else null },
             Kind("slow", "/slow 30s") { words ->
                 val seconds = if (words.isEmpty()) 30L else words.singleOrNull()?.let { seconds(it, 1) } ?: 0
-                if (seconds in 3..120) setting("Slow mode is on.") { put("slow_mode", true); put("slow_mode_wait_time", seconds) } else wrong("Slow mode can be 3 to 120 seconds.")
+                if (seconds in 3..120) setting(tr("Slow mode is on.")) { put("slow_mode", true); put("slow_mode_wait_time", seconds) } else wrong(tr("Slow mode can be 3 to 120 seconds."))
             },
-            Kind("slowoff", "/slowoff") { setting("Slow mode is off.") { put("slow_mode", false) } },
+            Kind("slowoff", "/slowoff") { setting(tr("Slow mode is off.")) { put("slow_mode", false) } },
             Kind("followers", "/followers 10m") { words ->
                 val minutes = if (words.isEmpty()) 0L else words.singleOrNull()?.let { if (it == "0") 0 else seconds(it, 60)?.div(60) }
-                if (minutes == null || minutes > 129_600) wrong("Write how long they must have followed, such as 10m, 1h or 7d, up to 90 days.")
-                else setting("Only followers can chat.") { put("follower_mode", true); put("follower_mode_duration", minutes) }
+                if (minutes == null || minutes > 129_600) wrong(tr("Write how long they must have followed, such as 10m, 1h or 7d, up to 90 days."))
+                else setting(tr("Only followers can chat.")) { put("follower_mode", true); put("follower_mode_duration", minutes) }
             },
-            Kind("followersoff", "/followersoff") { setting("Everyone can chat, not only followers.") { put("follower_mode", false) } },
-            Kind("subscribers", "/subscribers") { setting("Only subscribers can chat.") { put("subscriber_mode", true) } },
-            Kind("subscribersoff", "/subscribersoff") { setting("Everyone can chat, not only subscribers.") { put("subscriber_mode", false) } },
-            Kind("emoteonly", "/emoteonly") { setting("Only emotes can be sent.") { put("emote_mode", true) } },
-            Kind("emoteonlyoff", "/emoteonlyoff") { setting("Text can be sent again.") { put("emote_mode", false) } },
-            Kind("uniquechat", "/uniquechat") { setting("Messages can’t be repeated.") { put("unique_chat_mode", true) } },
-            Kind("uniquechatoff", "/uniquechatoff") { setting("Messages can be repeated.") { put("unique_chat_mode", false) } },
+            Kind("followersoff", "/followersoff") { setting(tr("Everyone can chat, not only followers.")) { put("follower_mode", false) } },
+            Kind("subscribers", "/subscribers") { setting(tr("Only subscribers can chat.")) { put("subscriber_mode", true) } },
+            Kind("subscribersoff", "/subscribersoff") { setting(tr("Everyone can chat, not only subscribers.")) { put("subscriber_mode", false) } },
+            Kind("emoteonly", "/emoteonly") { setting(tr("Only emotes can be sent.")) { put("emote_mode", true) } },
+            Kind("emoteonlyoff", "/emoteonlyoff") { setting(tr("Text can be sent again.")) { put("emote_mode", false) } },
+            Kind("uniquechat", "/uniquechat") { setting(tr("Messages can’t be repeated.")) { put("unique_chat_mode", true) } },
+            Kind("uniquechatoff", "/uniquechatoff") { setting(tr("Messages can be repeated.")) { put("unique_chat_mode", false) } },
         ) + listOf("", "blue", "green", "orange", "purple").map { color ->
             Kind("announce$color", "/announce$color message") { words ->
-                if (words.isEmpty()) null else does(ModeratorAct("POST", "chat/announcements", ANNOUNCE_SCOPE, "Announced.",
+                if (words.isEmpty()) null else does(ModeratorAct("POST", "chat/announcements", ANNOUNCE_SCOPE, tr("Announced."),
                     buildJsonObject { put("message", words.joinToString(" ")); if (color.isNotEmpty()) put("color", color) }))
             }
         }
@@ -100,7 +100,7 @@ internal class ChatCommand private constructor(val act: ModeratorAct?, val probl
             val words = draft.trim().split(Regex("\\s+"))
             val typed = words[0].removePrefix("/")
             val kind = kinds.firstOrNull { it.name.equals(typed, true) } ?: return kinds.filter { typed.isNotEmpty() && it.name.startsWith(typed, true) }.take(3)
-                .let { near -> wrong(if (near.isEmpty()) "ThystTV doesn’t know this command." else near.joinToString("   ") { it.usage }) }
+                .let { near -> wrong(if (near.isEmpty()) tr("ThystTV doesn’t know this command.") else near.joinToString("   ") { it.usage }) }
             return kind.read(words.drop(1)) ?: wrong(kind.usage)
         }
 
@@ -131,7 +131,7 @@ private object HelixModerator : ModeratorTransport {
 
 /** Does it once. Like a message, it is never repeated by itself. */
 internal suspend fun moderateChat(session: TwitchSession, broadcasterId: String, act: ModeratorAct, transport: ModeratorTransport = HelixModerator): ChatSendResult {
-    if (!room.matches(broadcasterId)) return ChatSendResult.Rejected("This chat room is unavailable.")
+    if (!room.matches(broadcasterId)) return ChatSendResult.Rejected(tr("This chat room is unavailable."))
     return session.grant.mutex.withLock {
         val current = session.usable(act.scope) ?: return@withLock ChatSendResult.Rejected(MODERATE_SIGN_IN)
         currentCoroutineContext().ensureActive()
@@ -141,7 +141,7 @@ internal suspend fun moderateChat(session: TwitchSession, broadcasterId: String,
                 val found = transport.send(current, "GET", uri("users", "login" to login), null)
                 if (found.status != 200) return@withLock refusal(found, login)
                 ((Json.parseToJsonElement(found.body) as? JsonObject)?.get("data") as? JsonArray)?.firstOrNull()?.let { (it as? JsonObject)?.get("id") as? JsonPrimitive }?.content?.takeIf(room::matches)
-                    ?: return@withLock ChatSendResult.Rejected("There is nobody called $login on Twitch.")
+                    ?: return@withLock ChatSendResult.Rejected(tr("There is nobody called {0} on Twitch.", login))
             }
             val banning = act.method == "POST" && target != null
             val body = when { banning -> buildJsonObject { putJsonObject("data") { put("user_id", target); act.body?.forEach { (key, value) -> put(key, value) } } }; else -> act.body }
@@ -151,28 +151,28 @@ internal suspend fun moderateChat(session: TwitchSession, broadcasterId: String,
         } catch (cancelled: CancellationException) {
             throw cancelled
         } catch (_: Exception) {
-            ChatSendResult.AwaitingConfirmation("Twitch didn’t confirm this. Check the chat before you try again.")
+            ChatSendResult.AwaitingConfirmation(tr("Twitch didn’t confirm this. Check the chat before you try again."))
         }
     }
 }
 
-internal const val MODERATE_SIGN_IN = "For moderator commands, sign in again and allow them."
+internal val MODERATE_SIGN_IN get() = tr("For moderator commands, sign in again and allow them.")
 
 private fun refusal(reply: HelixReply, login: String?): ChatSendResult {
     val said = try { ((Json.parseToJsonElement(reply.body) as? JsonObject)?.get("message") as? JsonPrimitive)?.content.orEmpty() } catch (_: IllegalArgumentException) { "" }
     return ChatSendResult.Rejected(when (reply.status) {
         400 -> when {
-            login != null && "already banned" in said -> "$login is banned already."
-            login != null && "not banned" in said -> "$login isn’t banned or timed out."
-            login != null && "may not be banned" in said -> "$login can’t be banned or timed out."
-            else -> "Twitch didn’t accept this."
+            login != null && "already banned" in said -> tr("{0} is banned already.", login)
+            login != null && "not banned" in said -> tr("{0} isn’t banned or timed out.", login)
+            login != null && "may not be banned" in said -> tr("{0} can’t be banned or timed out.", login)
+            else -> tr("Twitch didn’t accept this.")
         }
-        401 -> "Your chat session expired. Sign in again."
-        403 -> "Only moderators of this channel can do this."
-        404 -> "This message is gone already, or too old to delete."
-        409 -> "Another moderator is doing something about this person right now."
-        429 -> "Twitch’s request limit was reached. Wait a minute before retrying."
-        else -> return ChatSendResult.AwaitingConfirmation("Twitch didn’t confirm this. Check the chat before you try again.")
+        401 -> tr("Your chat session expired. Sign in again.")
+        403 -> tr("Only moderators of this channel can do this.")
+        404 -> tr("This message is gone already, or too old to delete.")
+        409 -> tr("Another moderator is doing something about this person right now.")
+        429 -> tr("Twitch’s request limit was reached. Wait a minute before retrying.")
+        else -> return ChatSendResult.AwaitingConfirmation(tr("Twitch didn’t confirm this. Check the chat before you try again."))
     })
 }
 

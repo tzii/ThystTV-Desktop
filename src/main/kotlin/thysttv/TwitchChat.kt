@@ -61,10 +61,10 @@ internal fun chatThread(line: TwitchChatLine, lines: List<TwitchChatLine>): List
 }
 
 internal fun chatLabel(first: Boolean, highlighted: Boolean, reward: Boolean, bits: Int?): String? = when {
-    first -> "First message here"
-    bits != null && bits > 0 -> "Cheered $bits Bits"
-    highlighted -> "Highlighted message"
-    reward -> "Channel Points reward"
+    first -> tr("First message here")
+    bits != null && bits > 0 -> tr("Cheered {0} Bits", bits)
+    highlighted -> tr("Highlighted message")
+    reward -> tr("Channel Points reward")
     else -> null
 }
 
@@ -99,7 +99,7 @@ internal fun chatEmoteSpans(message: JsonObject, text: String): List<ChatEmoteSp
 }
 
 internal data class TwitchChatState(
-    val status: String = "Connecting…",
+    val status: String = tr("Connecting…"),
     val lines: List<TwitchChatLine> = emptyList(),
     val online: Boolean = false,
     val stopped: Boolean = false,
@@ -141,7 +141,7 @@ private object EventSubTransport : TwitchChatTransport {
             continuation.invokeOnCancellation { call.cancel(true) }
             call.whenComplete { response, failure ->
                 continuation.resumeWith(
-                    if (failure != null) Result.failure(IOException("Chat subscription unavailable"))
+                    if (failure != null) Result.failure(IOException(tr("Chat subscription unavailable")))
                     else Result.success(response.statusCode())
                 )
             }
@@ -344,11 +344,11 @@ private suspend fun subscribeRoom(transport: TwitchChatTransport, session: Twitc
     suspend fun add(type: String) {
         when (transport.subscribe(session, chatSubscription(type, room, session.userId, socketId))) {
             202 -> Unit
-            401 -> throw ChatStopped("Session expired. Sign in again to read chat.")
-            403 -> throw ChatStopped("Twitch didn’t allow this account to join this room.")
-            429 -> throw ChatStopped("Twitch chat limit reached. Try again later.")
-            409, in 500..599 -> throw IOException("Reconnect")
-            else -> throw ChatStopped("Twitch couldn’t enable chat for this channel.")
+            401 -> throw ChatStopped(tr("Session expired. Sign in again to read chat."))
+            403 -> throw ChatStopped(tr("Twitch didn’t allow this account to join this room."))
+            429 -> throw ChatStopped(tr("Twitch chat limit reached. Try again later."))
+            409, in 500..599 -> throw IOException(tr("Reconnect"))
+            else -> throw ChatStopped(tr("Twitch couldn’t enable chat for this channel."))
         }
     }
     // Establish the mandatory primary subscription inside the welcome deadline.
@@ -365,11 +365,11 @@ internal fun twitchChat(
     history: suspend () -> List<TwitchChatLine> = { emptyList() },
 ): Flow<TwitchChatState> = flow {
     if ("user:read:chat" !in session.scopes) {
-        emit(TwitchChatState("Sign in with Read chat enabled.", stopped = true))
+        emit(TwitchChatState(tr("Sign in with Read chat enabled."), stopped = true))
         return@flow
     }
     if (!Regex("[0-9]{1,32}").matches(broadcasterId)) {
-        emit(TwitchChatState("Channel unavailable.", stopped = true))
+        emit(TwitchChatState(tr("Channel unavailable."), stopped = true))
         return@flow
     }
     val buffer = TwitchChatBuffer(broadcasterId, session.userId, keepRemoved)
@@ -388,7 +388,7 @@ internal fun twitchChat(
             // token before connecting, so the welcome deadline never waits on
             // a refresh. A handover reuses the server's existing subscriptions.
             val credential = session.grant.mutex.withLock {
-                if (session.grant.signedOut) throw ChatStopped("Signed out.")
+                if (session.grant.signedOut) throw ChatStopped(tr("Signed out."))
                 session.grant.latest ?: session
             }
             active = transport.connect(origin)
@@ -404,7 +404,7 @@ internal fun twitchChat(
                         to?.frames?.onReceiveCatching { to to it.getOrNull() }
                         from?.frames?.onReceiveCatching { from to it.getOrNull() }
                     }
-                } ?: throw IOException("Chat timed out")
+                } ?: throw IOException(tr("Chat timed out"))
                 val (source, raw) = frame
                 if (raw == null) {
                     if (source === from && to != null) {
@@ -412,7 +412,7 @@ internal fun twitchChat(
                         active = null
                         continue
                     }
-                    throw IOException("Chat disconnected")
+                    throw IOException(tr("Chat disconnected"))
                 }
                 val envelope = Json.parseToJsonElement(raw) as? JsonObject ?: continue
                 val metadata = envelope.obj("metadata") ?: continue
@@ -443,7 +443,7 @@ internal fun twitchChat(
                             expires = started + timeout
                             online = true
                         }
-                        emit(TwitchChatState("Connected", buffer.snapshot(), online = true))
+                        emit(TwitchChatState(tr("Connected"), buffer.snapshot(), online = true))
                     }
                     "session_keepalive" -> expires = now() + timeout
                     "session_reconnect" -> if (to == null) {
@@ -451,13 +451,13 @@ internal fun twitchChat(
                             ?: throw IOException("Invalid handover")
                         pending = transport.connect(uri)
                         switchBy = now() + firstFrameTimeoutMillis
-                        emit(TwitchChatState("Reconnecting…", buffer.snapshot()))
+                        emit(TwitchChatState(tr("Reconnecting…"), buffer.snapshot()))
                     }
-                    "revocation" -> throw ChatStopped("Twitch revoked chat access. Sign in again or choose another channel.")
+                    "revocation" -> throw ChatStopped(tr("Twitch revoked chat access. Sign in again or choose another channel."))
                     "notification" -> {
                         expires = now() + timeout
                         if (buffer.apply(metadata, payload)) {
-                            emit(TwitchChatState(if (to == null) "Connected" else "Reconnecting…",
+                            emit(TwitchChatState(if (to == null) tr("Connected") else tr("Reconnecting…"),
                                 buffer.snapshot(), online = to == null))
                         }
                     }
@@ -471,7 +471,7 @@ internal fun twitchChat(
             currentCoroutineContext().ensureActive()
             if (online && now() - started > 60_000) failures = 0
             failures++
-            if (failures > 4) stop = "Connection lost. Check your network and retry."
+            if (failures > 4) stop = tr("Connection lost. Check your network and retry.")
         } finally {
             pending?.close()
             active?.close()
@@ -480,7 +480,7 @@ internal fun twitchChat(
             emit(TwitchChatState(stop, stopped = true))
             return@flow
         }
-        emit(TwitchChatState("Reconnecting…", buffer.snapshot()))
+        emit(TwitchChatState(tr("Reconnecting…"), buffer.snapshot()))
         delay(retryDelayMillis * (1L shl (failures - 1).coerceIn(0, 3)))
     }
 }.flowOn(Dispatchers.IO).conflate()

@@ -11,9 +11,11 @@ import java.nio.file.Files
 import java.nio.file.Path
 
 /** How far back a live stream can be rewound. [Memory] keeps what fits there, usually some minutes. */
-enum class RewindKeep(val label: String, val millis: Long) {
-    Memory("A few minutes", 0), HalfHour("30 minutes", 30 * 60_000L), Hour("1 hour", 60 * 60_000L),
-    TwoHours("2 hours", 120 * 60_000L), FourHours("4 hours", 240 * 60_000L),
+enum class RewindKeep(private val text: String, val millis: Long) {
+    Memory(word("A few minutes"), 0), HalfHour(word("30 minutes"), 30 * 60_000L), Hour(word("1 hour"), 60 * 60_000L),
+    TwoHours(word("2 hours"), 120 * 60_000L), FourHours(word("4 hours"), 240 * 60_000L);
+
+    val label get() = tr(text)
 }
 
 /**

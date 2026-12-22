@@ -92,7 +92,7 @@ internal fun WindowsResumeFolderDialog(settings: WindowsResumeFolderSettings, us
             error = false
             try {
                 val path = if (pick) {
-                    FileWindows.folder("Choose a locally synced resume folder", selected) ?: return@launch
+                    FileWindows.folder(tr("Choose a locally synced resume folder"), selected) ?: return@launch
                 } else null
                 val saved = withContext(Dispatchers.IO) { settings.select(userId, path) }
                 if (saved) selected = path else error = true
@@ -101,16 +101,16 @@ internal fun WindowsResumeFolderDialog(settings: WindowsResumeFolderSettings, us
     }
     AlertDialog(
         onDismissRequest = { if (!busy) onDismiss() },
-        title = { Text("Shared VoD progress") },
+        title = { Text(tr("Shared VoD progress")) },
         text = {
             Column(verticalArrangement = Arrangement.spacedBy(12.dp)) {
-                Text("Choose a locally mirrored folder for this Twitch account. ThystTV checks it when you open a VoD and saves progress as you watch. No credentials or raw account IDs are copied.")
-                Text(if (selected == null) "Off" else "Folder: ${selected?.fileName ?: "selected folder"}")
-                if (error) Text("Couldn’t open this folder. Choose a readable, writable local folder.")
-                if (selected != null) TextButton(onClick = { setFolder(false) }, enabled = !busy) { Text("Turn off on this device") }
+                Text(tr("Choose a locally mirrored folder for this Twitch account. ThystTV checks it when you open a VoD and saves progress as you watch. No credentials or raw account IDs are copied."))
+                Text(if (selected == null) tr("Off") else tr("Folder: {0}", selected?.fileName ?: tr("selected folder")))
+                if (error) Text(tr("Couldn’t open this folder. Choose a readable, writable local folder."))
+                if (selected != null) TextButton(onClick = { setFolder(false) }, enabled = !busy) { Text(tr("Turn off on this device")) }
             }
         },
-        confirmButton = { Button(onClick = { setFolder(true) }, enabled = !busy) { Text("Choose folder") } },
-        dismissButton = { TextButton(onClick = onDismiss, enabled = !busy) { Text("Close") } },
+        confirmButton = { Button(onClick = { setFolder(true) }, enabled = !busy) { Text(tr("Choose folder")) } },
+        dismissButton = { TextButton(onClick = onDismiss, enabled = !busy) { Text(tr("Close")) } },
     )
 }

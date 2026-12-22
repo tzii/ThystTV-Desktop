@@ -53,14 +53,14 @@ private const val HELIX_MAX_PAGE_BYTES = 2 * 1024 * 1024
 private val numericId = Regex("[0-9]{1,20}")
 private val validLogin = Regex("[A-Za-z0-9_]{1,25}")
 
-private fun invalidHelix(): Nothing = throw HelixException("Twitch returned an unreadable response. Try again.")
+private fun invalidHelix(): Nothing = throw HelixException(tr("Twitch returned an unreadable response. Try again."))
 private fun httpError(status: Int) = HelixException(
     when (status) {
-        401 -> "Your Twitch session is no longer valid. Sign in again."
-        403 -> "Twitch denied access. Check this account’s permissions."
-        429 -> "Twitch’s request limit was reached. Wait a minute before retrying."
-        in 500..599 -> "Twitch is temporarily unavailable. Try again shortly."
-        else -> "Twitch couldn’t complete the request. Try again."
+        401 -> tr("Your Twitch session is no longer valid. Sign in again.")
+        403 -> tr("Twitch denied access. Check this account’s permissions.")
+        429 -> tr("Twitch’s request limit was reached. Wait a minute before retrying.")
+        in 500..599 -> tr("Twitch is temporarily unavailable. Try again shortly.")
+        else -> tr("Twitch couldn’t complete the request. Try again.")
     },
     status
 )
@@ -107,7 +107,7 @@ internal class TwitchHelix(
     init {
         require(numericId.matches(userId) && clientId.isNotBlank() && accessToken.isNotBlank() &&
             clientId.all { it in '!'..'~' } && accessToken.all { it in '!'..'~' }) {
-            "A validated Twitch account is required."
+            tr("A validated Twitch account is required.")
         }
     }
 
@@ -156,7 +156,7 @@ internal class TwitchHelix(
             query["after"] = cursor?.takeIf { it != query["after"] } ?: break
         }
         found.values.toList()
-    } ?: throw HelixException("Twitch took too long to respond. Try again.")
+    } ?: throw HelixException(tr("Twitch took too long to respond. Try again."))
 
     /** Whether this account is a moderator of the channel. */
     suspend fun moderates(channelId: String): Boolean {
@@ -170,7 +170,7 @@ internal class TwitchHelix(
     }
 
     private fun checkedId(value: String): String {
-        if (!numericId.matches(value)) throw HelixException("Choose a valid Twitch channel or category.")
+        if (!numericId.matches(value)) throw HelixException(tr("Choose a valid Twitch channel or category."))
         return value
     }
 
@@ -189,7 +189,7 @@ internal class TwitchHelix(
             throw e
         } catch (_: Exception) {
             currentCoroutineContext().ensureActive()
-            throw HelixException("Couldn’t reach Twitch. Check your connection and retry.")
+            throw HelixException(tr("Couldn’t reach Twitch. Check your connection and retry."))
         }
         currentCoroutineContext().ensureActive()
         if (response.status != 200) throw httpError(response.status)
@@ -225,7 +225,7 @@ internal class TwitchHelix(
             query["after"] = cursor
         }
         items.values.toList()
-    } ?: throw HelixException("Twitch took too long to respond. Try again.")
+    } ?: throw HelixException(tr("Twitch took too long to respond. Try again."))
 
     private fun stream(row: JsonObject): HelixItem? {
         val id = row.id("id") ?: return null
@@ -252,7 +252,7 @@ internal class TwitchHelix(
         val user = row.id("user_id") ?: return null
         val login = row.login("user_login") ?: return null
         return HelixItem(
-            HelixKind.VIDEO, id, row.label("title").ifBlank { "Video $id" },
+            HelixKind.VIDEO, id, row.label("title").ifBlank { tr("Video {0}", id) },
             details(row.label("user_name").ifBlank { login }, row.label("created_at").take(10)),
             user, login, thumbnail = row.thumbnail(), url = "https://www.twitch.tv/videos/$id",
             archiveStreamId = row.id("stream_id").takeIf { row.str("type") == "archive" && row.str("viewable") == "public" },

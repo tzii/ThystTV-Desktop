@@ -100,15 +100,15 @@ private fun hostFailure(code: String): TwitchEmbedEvent.Failure {
         else -> "host-failed"
     }
     val message = when (safeCode) {
-        "native-unavailable" -> "The Windows Twitch player helper isn’t available. Open on Twitch in your browser."
-        "invalid-request" -> "This video or channel couldn’t be opened here. Try Twitch in your browser."
-        "invalid-parent" -> "The player can’t open inside this window. Try a separate player window or open Twitch."
-        "runtime-missing" -> "Microsoft Edge WebView2 Runtime is missing. Install it or open Twitch in your browser."
-        "player-timeout" -> "Twitch’s player didn’t load in time. Retry or open Twitch in your browser."
-        "player-navigation", "embed-script" -> "The embedded Twitch player couldn’t load. Open Twitch in your browser."
-        "disconnected" -> "The Twitch player closed unexpectedly. Reopen it or open Twitch in your browser."
-        "host-busy" -> "Another playback session is still closing. Try again."
-        else -> "The Twitch player couldn’t start or continue. Try again or open Twitch in your browser."
+        "native-unavailable" -> tr("The Windows Twitch player helper isn’t available. Open on Twitch in your browser.")
+        "invalid-request" -> tr("This video or channel couldn’t be opened here. Try Twitch in your browser.")
+        "invalid-parent" -> tr("The player can’t open inside this window. Try a separate player window or open Twitch.")
+        "runtime-missing" -> tr("Microsoft Edge WebView2 Runtime is missing. Install it or open Twitch in your browser.")
+        "player-timeout" -> tr("Twitch’s player didn’t load in time. Retry or open Twitch in your browser.")
+        "player-navigation", "embed-script" -> tr("The embedded Twitch player couldn’t load. Open Twitch in your browser.")
+        "disconnected" -> tr("The Twitch player closed unexpectedly. Reopen it or open Twitch in your browser.")
+        "host-busy" -> tr("Another playback session is still closing. Try again.")
+        else -> tr("The Twitch player couldn’t start or continue. Try again or open Twitch in your browser.")
     }
     return TwitchEmbedEvent.Failure(message, safeCode)
 }

@@ -89,14 +89,14 @@ internal data class TwitchPlayerPresentation(
         TwitchPlayerPhase.Blocked, TwitchPlayerPhase.Failed, TwitchPlayerPhase.Closed
     )
     val summary: String get() = when (phase) {
-        TwitchPlayerPhase.Opening -> "Opening the Twitch player…"
-        TwitchPlayerPhase.PlayerReady -> "Player window ready"
-        TwitchPlayerPhase.Playing -> "Playing"
-        TwitchPlayerPhase.Paused -> "Paused"
-        TwitchPlayerPhase.Ended -> "Playback ended"
-        TwitchPlayerPhase.Blocked -> "Twitch couldn’t start playback"
-        TwitchPlayerPhase.Failed -> "Couldn’t open the player"
-        TwitchPlayerPhase.Closed -> "Player window closed"
+        TwitchPlayerPhase.Opening -> tr("Opening the Twitch player…")
+        TwitchPlayerPhase.PlayerReady -> tr("Player window ready")
+        TwitchPlayerPhase.Playing -> tr("Playing")
+        TwitchPlayerPhase.Paused -> tr("Paused")
+        TwitchPlayerPhase.Ended -> tr("Playback ended")
+        TwitchPlayerPhase.Blocked -> tr("Twitch couldn’t start playback")
+        TwitchPlayerPhase.Failed -> tr("Couldn’t open the player")
+        TwitchPlayerPhase.Closed -> tr("Player window closed")
     }
 }
 
@@ -141,19 +141,19 @@ internal fun TwitchPlaybackContent(
         // On very narrow layouts switch to a stacked layout without covering the player.
         val wide = maxWidth >= 820.dp
         val inset = if (wide) 24.dp else 12.dp
-        val liveBrowserLabel = "Twitch site for rewind ↗"
+        val liveBrowserLabel = tr("Twitch site for rewind ↗")
         val liveSelection = selection.target.kind == TwitchWatchTarget.Kind.Live
         val controls: @Composable (Modifier) -> Unit = { modifier ->
             Column(if (inAppVideo == null) modifier.verticalScroll(rememberScrollState()) else modifier,
                 verticalArrangement = Arrangement.spacedBy(12.dp)) {
                 Row(Modifier.fillMaxWidth(), verticalAlignment = Alignment.CenterVertically,
                     horizontalArrangement = Arrangement.spacedBy(10.dp)) {
-                    LibraryAction("Back", false, onBack)
+                    LibraryAction(tr("Back"), false, onBack)
                     Text(
                         when {
                             !settings.spoilerShield -> selection.item.title
                             selection.target.kind == TwitchWatchTarget.Kind.Live -> "@${selection.target.value}"
-                            else -> "Video title hidden"
+                            else -> tr("Video title hidden")
                         },
                         modifier = Modifier.weight(1f), color = playbackText, fontSize = if (wide) 23.sp else 18.sp,
                         fontWeight = FontWeight.Bold, maxLines = 1, overflow = TextOverflow.Ellipsis,
@@ -171,15 +171,15 @@ internal fun TwitchPlaybackContent(
                     if (state.phase == TwitchPlayerPhase.Opening)
                         LinearProgressIndicator(Modifier.fillMaxWidth(), color = playbackAccent)
                     Text(state.detail ?: if (selection.target.kind == TwitchWatchTarget.Kind.Live)
-                        "Video opens in a separate ThystTV window. The chat stays here."
-                    else "Video opens in a separate ThystTV window. Twitch video chat replay isn’t available here.",
+                        tr("Video opens in a separate ThystTV window. The chat stays here.")
+                    else tr("Video opens in a separate ThystTV window. Twitch video chat replay isn’t available here."),
                         color = playbackQuiet, fontSize = 14.sp, lineHeight = 19.sp)
-                    if (state.canRetry) LibraryAction("Try the player again", true, onRetry)
-                    onStartOver?.let { LibraryAction("Start from beginning", false, it) }
-                    LibraryAction(if (liveSelection) liveBrowserLabel else "Open in browser ↗", false, onOpenBrowser)
-                    if (liveSelection) Text("Rewind on twitch.tv depends on the channel and your subscription.",
+                    if (state.canRetry) LibraryAction(tr("Try the player again"), true, onRetry)
+                    onStartOver?.let { LibraryAction(tr("Start from beginning"), false, it) }
+                    LibraryAction(if (liveSelection) liveBrowserLabel else tr("Open in browser ↗"), false, onOpenBrowser)
+                    if (liveSelection) Text(tr("Rewind on twitch.tv depends on the channel and your subscription."),
                         color = playbackQuiet, fontSize = 12.sp)
-                    if (browserError) Text("Couldn’t open your default browser.", color = playbackWarning,
+                    if (browserError) Text(tr("Couldn’t open your default browser."), color = playbackWarning,
                         fontSize = 13.sp)
                 }
                 if (inAppVideo != null) {
@@ -191,18 +191,18 @@ internal fun TwitchPlaybackContent(
                         Text(state.summary, color = if (state.canRetry) playbackWarning else playbackQuiet,
                             modifier = Modifier.weight(1f).semantics { liveRegion = LiveRegionMode.Polite },
                             fontSize = 12.sp, maxLines = 1, overflow = TextOverflow.Ellipsis)
-                        if (state.canRetry) LibraryAction("Retry", true, onRetry)
-                        onDetach?.let { LibraryAction("Separate window", false, it) }
-                        onStartOver?.let { LibraryAction("Start over", false, it) }
-                        LibraryAction(if (liveSelection) liveBrowserLabel else "Browser ↗", false, onOpenBrowser)
+                        if (state.canRetry) LibraryAction(tr("Retry"), true, onRetry)
+                        onDetach?.let { LibraryAction(tr("Separate window"), false, it) }
+                        onStartOver?.let { LibraryAction(tr("Start over"), false, it) }
+                        LibraryAction(if (liveSelection) liveBrowserLabel else tr("Browser ↗"), false, onOpenBrowser)
                         onToggleChat?.let {
-                            LibraryAction(if (chat == null) "Show chat" else "Hide chat", false, it)
+                            LibraryAction(if (chat == null) tr("Show chat") else tr("Hide chat"), false, it)
                         }
                     }
-                    val notice = if (browserError) "Couldn’t open your default browser." else state.detail
+                    val notice = if (browserError) tr("Couldn’t open your default browser.") else state.detail
                     notice?.let { Text(it, color = playbackWarning, fontSize = 12.sp, maxLines = 1, overflow = TextOverflow.Ellipsis) }
                 } else if (onToggleChat != null)
-                    LibraryAction(if (chat == null) "Show live chat" else "Hide live chat", false, onToggleChat)
+                    LibraryAction(if (chat == null) tr("Show live chat") else tr("Hide live chat"), false, onToggleChat)
             }
         }
         if (wide) {
@@ -315,7 +315,7 @@ internal fun TwitchPlaybackUi(
 
         LaunchedEffect(restart, canEmbed, canvas, fullPage) {
             if (destination == null) {
-                state = TwitchPlayerPresentation(TwitchPlayerPhase.Failed, "This Twitch item cannot play here.")
+                state = TwitchPlayerPresentation(TwitchPlayerPhase.Failed, tr("This Twitch item cannot play here."))
                 return@LaunchedEffect
             }
             val surface = canvas
@@ -324,7 +324,7 @@ internal fun TwitchPlaybackUi(
                     while (!surface.isDisplayable || !surface.isShowing) delay(25)
                     true
                 } == null) {
-                state = TwitchPlayerPresentation(TwitchPlayerPhase.Failed, "The video surface isn’t available.")
+                state = TwitchPlayerPresentation(TwitchPlayerPhase.Failed, tr("The video surface isn’t available."))
                 return@LaunchedEffect
             }
 
@@ -365,7 +365,7 @@ internal fun TwitchPlaybackUi(
                 reset = null
                 val checkpoint = TwitchResumeCheckpoint()
                 var resumeRefused = false
-                fun resumeNotice() = if (resumeRefused) "Twitch couldn’t confirm the requested timestamp. Try the player’s seek bar or open Twitch." else null
+                fun resumeNotice() = if (resumeRefused) tr("Twitch couldn’t confirm the requested timestamp. Try the player’s seek bar or open Twitch.") else null
                 fun currentFolder() = use != null && !ignoreFolder && resumes.permitsFolder(user) &&
                     use.root == resumes.folder.selected(user.userId)
                 val writes = TwitchVodCheckpointWriter(
@@ -389,7 +389,7 @@ internal fun TwitchPlaybackUi(
                         when (event) {
                             TwitchEmbedEvent.Ready, TwitchEmbedEvent.FrameLoaded -> {
                                 state = TwitchPlayerPresentation(TwitchPlayerPhase.PlayerReady,
-                                    if (fullPage) "Twitch’s VoD page opened. Replay availability depends on the video." else null)
+                                    if (fullPage) tr("Twitch’s VoD page opened. Replay availability depends on the video.") else null)
                             }
                             TwitchEmbedEvent.Playing -> {
                                 writes.playing()
@@ -431,7 +431,7 @@ internal fun TwitchPlaybackUi(
                 } catch (e: CancellationException) {
                     throw e
                 } catch (_: Exception) {
-                    state = TwitchPlayerPresentation(TwitchPlayerPhase.Failed, "Twitch playback couldn’t start.")
+                    state = TwitchPlayerPresentation(TwitchPlayerPhase.Failed, tr("Twitch playback couldn’t start."))
                 } finally {
                     probe?.cancel()
                     withContext(NonCancellable) { record(force = true) }
@@ -467,7 +467,7 @@ internal fun TwitchPlaybackUi(
                         factory = {
                             Canvas().apply {
                                 background = java.awt.Color.BLACK
-                                accessibleContext?.accessibleName = "Twitch video"
+                                accessibleContext?.accessibleName = tr("Twitch video")
                                 canvas = this
                             }
                         },
@@ -490,14 +490,14 @@ internal fun TwitchPlaybackUi(
                 extraControls?.invoke()
                 if (!live && !isCatchUp) Row(Modifier.fillMaxWidth().horizontalScroll(rememberScrollState()),
                     horizontalArrangement = Arrangement.spacedBy(7.dp)) {
-                    LibraryAction(if (fullPage) "Back to ThystTV player" else "Twitch page & chat replay", false) {
+                    LibraryAction(if (fullPage) tr("Back to ThystTV player") else tr("Twitch page & chat replay"), false) {
                         fullPage = !fullPage
                     }
                     if (!fullPage) TwitchVodHandoffCopyAction(selection.target.value, latestPosition, user)
                     val offered = folderOffer
                     if (!fullPage && !settings.spoilerShield && !acceptedFolderOffer && offered != null &&
                         offered.usable(latestPosition ?: initialPosition, playerDuration) && resumes.permitsFolder(user)) {
-                        LibraryAction(if (folderBusy) "Checking shared position…" else "Resume from shared folder", false) {
+                        LibraryAction(if (folderBusy) tr("Checking shared position…") else tr("Resume from shared folder"), false) {
                             if (!folderBusy && offered.usable(latestPosition ?: initialPosition, playerDuration)) {
                                 scope.launch {
                                     folderBusy = true

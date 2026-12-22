@@ -20,7 +20,7 @@ internal class MediaPlaylist(val segments: List<MediaSegment>, val ended: Boolea
 /** The part of a recording that covers a time range. Whole segments only, so it can start a little early. */
 internal class SegmentRange(val first: Int, val count: Int, val startMillis: Long, val millis: Long)
 
-internal const val UNSUPPORTED_MEDIA = "Twitch uses a format here that can’t be saved."
+internal val UNSUPPORTED_MEDIA get() = tr("Twitch uses a format here that can’t be saved.")
 private val uriAttribute = Regex("URI=\"([^\"]+)\"")
 
 /** Reads one quality's segments. Encrypted or byte-range media is refused instead of being saved broken. */

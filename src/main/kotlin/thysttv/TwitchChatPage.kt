@@ -75,13 +75,13 @@ internal fun TwitchChatSection(page: TwitchChatPage) {
     val scope = rememberCoroutineScope()
     if (!kept && result == null) return
     SettingLine()
-    SettingRow("Twitch’s own chat window", result ?: "Remembers its sign-in on this PC") {
-        if (kept) TButton("Forget it", compact = true, enabled = !busy) {
+    SettingRow(tr("Twitch’s own chat window"), result ?: tr("Remembers its sign-in on this PC")) {
+        if (kept) TButton(tr("Forget it"), compact = true, enabled = !busy) {
             busy = true
             scope.launch {
                 try {
                     kept = !page.forget().await()
-                    result = if (kept) "Part of it couldn’t be deleted. Try again in a moment." else "Deleted. Twitch’s chat asks you to sign in next time."
+                    result = if (kept) tr("Part of it couldn’t be deleted. Try again in a moment.") else tr("Deleted. Twitch’s chat asks you to sign in next time.")
                 } finally { busy = false } // Also when the chat was opened meanwhile.
             }
         }

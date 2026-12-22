@@ -55,7 +55,7 @@ internal suspend fun webRequest(
         val status = connection.responseCode
         val stream = if (status in 200..299) connection.inputStream else connection.errorStream
         val bytes = stream?.use { it.readNBytes(limit + 1) } ?: ByteArray(0)
-        if (bytes.size > limit) throw HelixException("Twitch returned an unreadable response. Try again.")
+        if (bytes.size > limit) throw HelixException(tr("Twitch returned an unreadable response. Try again."))
         HelixReply(status, bytes.toString(Charsets.UTF_8))
     } finally {
         connection.disconnect()
@@ -191,7 +191,7 @@ internal class TwitchGql(private val post: suspend (String) -> HelixReply = { gq
         fun role(key: String) = (roles?.get(key) as? JsonPrimitive)?.booleanOrNull == true
         return ChannelAbout(channel(user) ?: return null, user.prose("description", 2_000), user.obj("followers")?.whole("totalCount"),
             user.time("createdAt"), user.obj("lastBroadcast")?.time("startedAt"),
-            if (role("isPartner")) "Twitch Partner" else if (role("isAffiliate")) "Twitch Affiliate" else null,
+            if (role("isPartner")) tr("Twitch Partner") else if (role("isAffiliate")) tr("Twitch Affiliate") else null,
             (user.obj("channel")?.get("socialMedias") as? JsonArray).orEmpty().mapNotNull { row ->
                 (row as? JsonObject)?.let { it.label("title").ifBlank { null } to it.web("url") }?.let { (title, url) -> if (url == null) null else (title ?: url) to url }
             }.take(30),
@@ -202,7 +202,7 @@ internal class TwitchGql(private val post: suspend (String) -> HelixReply = { gq
     }
 
     suspend fun team(name: String, after: String? = null): CatalogRows {
-        if (!teamName.matches(name)) throw HelixException("That team isn’t available on Twitch.")
+        if (!teamName.matches(name)) throw HelixException(tr("That team isn’t available on Twitch."))
         return listing("query(\$t:String!,\$n:Int,\$a:Cursor){team(name:\$t){members(first:\$n,after:\$a){${rows(CHANNEL)}}}}",
             listOf("team", "members"), after, "t" to JsonPrimitive(name)) { node, _ -> channel(node) }
     }
@@ -281,16 +281,16 @@ internal class TwitchGql(private val post: suspend (String) -> HelixReply = { gq
             put("platform", "web"); put("playerType", "site")
         }
         val token = data.obj(if (login.isNotEmpty()) "streamPlaybackAccessToken" else "videoPlaybackAccessToken")
-            ?: throw PlaybackUnavailable(if (login.isNotEmpty()) "This channel isn’t available." else "This video isn’t available.")
+            ?: throw PlaybackUnavailable(if (login.isNotEmpty()) tr("This channel isn’t available.") else tr("This video isn’t available."))
         return PlaybackToken(token.text("signature") ?: unreadable(), token.text("value") ?: unreadable())
     }
 
     suspend fun clipQualities(slug: String): List<TwitchQuality> {
-        if (!clipSlug.matches(slug)) throw PlaybackUnavailable("This clip isn’t available.")
+        if (!clipSlug.matches(slug)) throw PlaybackUnavailable(tr("This clip isn’t available."))
         val clip = query("query(\$s:ID!){clip(slug:\$s){playbackAccessToken(params:{platform:\"web\",playerType:\"site\"}){signature value} " +
             "assets{aspectRatio videoQualities{frameRate quality sourceURL}}}}", "s" to JsonPrimitive(slug)).obj("clip")
-            ?: throw PlaybackUnavailable("This clip isn’t available.")
-        val token = clip.obj("playbackAccessToken") ?: throw PlaybackUnavailable("This clip isn’t available.")
+            ?: throw PlaybackUnavailable(tr("This clip isn’t available."))
+        val token = clip.obj("playbackAccessToken") ?: throw PlaybackUnavailable(tr("This clip isn’t available."))
         val credentials = "sig=${encode(token.text("signature") ?: unreadable())}&token=${encode(token.text("value") ?: unreadable())}"
         val assets = (clip["assets"] as? JsonArray).orEmpty().filterIsInstance<JsonObject>()
         // A portrait recut can be listed next to the original landscape video.
@@ -302,7 +302,7 @@ internal class TwitchGql(private val post: suspend (String) -> HelixReply = { gq
             val fps = (row["frameRate"] as? JsonPrimitive)?.doubleOrNull?.let { Math.round(it).toInt() }
             TwitchQuality(qualityLabel(height, fps) ?: "Clip", "$url${if ('?' in url) '&' else '?'}$credentials", height, fps)
         }.distinctBy { it.name }.sortedByDescending { it.height ?: 0 }
-            .ifEmpty { throw PlaybackUnavailable("This clip isn’t available.") }
+            .ifEmpty { throw PlaybackUnavailable(tr("This clip isn’t available.")) }
     }
 
     /** One page of recorded chat, from a position in the video or a previous page's cursor. */
@@ -354,7 +354,7 @@ internal class TwitchGql(private val post: suspend (String) -> HelixReply = { gq
     suspend fun viewers(login: String): ChannelViewers? {
         val found = query("query(\$l:String!){user(login:\$l){channel{chatters{count broadcasters{login} moderators{login} vips{login} viewers{login}}}}}",
             "l" to login(login)).obj("user")?.obj("channel")?.obj("chatters") ?: return null
-        return ChannelViewers(found.whole("count") ?: 0, listOf("Broadcaster" to "broadcasters", "Moderators" to "moderators", "VIPs" to "vips", "Viewers" to "viewers")
+        return ChannelViewers(found.whole("count") ?: 0, listOf(word("Broadcaster") to "broadcasters", word("Moderators") to "moderators", "VIPs" to "vips", word("Viewers") to "viewers")
             .map { (label, key) -> label to (found[key] as? JsonArray).orEmpty().mapNotNull { (it as? JsonObject)?.text("login")?.takeIf(loginName::matches) }.distinct() }
             .filter { it.second.isNotEmpty() })
     }
@@ -378,7 +378,7 @@ internal class TwitchGql(private val post: suspend (String) -> HelixReply = { gq
         notLoaded()
     }
 
-    private fun notLoaded(): Nothing = throw HelixException("Twitch couldn’t load this list. Try again.", 503)
+    private fun notLoaded(): Nothing = throw HelixException(tr("Twitch couldn’t load this list. Try again."), 503)
     private fun cursor(value: String?): JsonElement = value?.let(::JsonPrimitive) ?: JsonNull
     private fun JsonObject.more() = (obj("pageInfo")?.get("hasNextPage") as? JsonPrimitive)?.booleanOrNull == true
 
@@ -409,10 +409,10 @@ internal class TwitchGql(private val post: suspend (String) -> HelixReply = { gq
             throw e
         } catch (_: Exception) {
             currentCoroutineContext().ensureActive()
-            throw HelixException("Couldn’t reach Twitch. Check your connection and retry.")
+            throw HelixException(tr("Couldn’t reach Twitch. Check your connection and retry."))
         }
-        if (reply.status == 429) throw HelixException("Twitch’s request limit was reached. Wait a minute before retrying.", 429)
-        if (reply.status !in 200..299) throw HelixException("Twitch is temporarily unavailable. Try again shortly.", reply.status)
+        if (reply.status == 429) throw HelixException(tr("Twitch’s request limit was reached. Wait a minute before retrying."), 429)
+        if (reply.status !in 200..299) throw HelixException(tr("Twitch is temporarily unavailable. Try again shortly."), reply.status)
         return try { Json.parseToJsonElement(reply.body) as? JsonObject } catch (_: IllegalArgumentException) { null } ?: unreadable()
     }
 
@@ -496,22 +496,22 @@ internal class TwitchGql(private val post: suspend (String) -> HelixReply = { gq
             (row as? JsonObject)?.let { "${it.text("setID")}/${it.text("version")}" }
         }
         return TwitchChatLine(id, author?.text("id").orEmpty(), author?.label("displayName")?.ifBlank { author.label("login") }
-            ?.ifBlank { null } ?: "Deleted user", text.toString(), null, chatColor(message.text("userColor")),
+            ?.ifBlank { null } ?: tr("Deleted user"), text.toString(), null, chatColor(message.text("userColor")),
             chatRole(badges.map { it.substringBefore('/') }), emotes, at * 1000, badges)
     }
 
     private fun id(value: String): JsonPrimitive {
-        if (!digits.matches(value)) throw HelixException("Choose a valid Twitch channel or category.")
+        if (!digits.matches(value)) throw HelixException(tr("Choose a valid Twitch channel or category."))
         return JsonPrimitive(value)
     }
 
     private fun login(value: String): JsonPrimitive {
-        if (!loginName.matches(value)) throw HelixException("Choose a valid Twitch channel or category.")
+        if (!loginName.matches(value)) throw HelixException(tr("Choose a valid Twitch channel or category."))
         return JsonPrimitive(value.lowercase())
     }
 
     private fun term(value: String): JsonPrimitive {
-        if (value.trim().length !in 1..150) throw HelixException("Use a shorter search term.")
+        if (value.trim().length !in 1..150) throw HelixException(tr("Use a shorter search term."))
         return JsonPrimitive(value.trim())
     }
 
@@ -527,7 +527,7 @@ internal class TwitchGql(private val post: suspend (String) -> HelixReply = { gq
     }
 }
 
-private fun unreadable(): Nothing = throw HelixException("Twitch returned an unreadable response. Try again.")
+private fun unreadable(): Nothing = throw HelixException(tr("Twitch returned an unreadable response. Try again."))
 internal fun encode(value: String): String = java.net.URLEncoder.encode(value, Charsets.UTF_8).replace("+", "%20")
 private fun JsonObject.obj(key: String) = get(key) as? JsonObject
 private fun JsonObject.text(key: String) = (get(key) as? JsonPrimitive)?.takeIf { it.isString }?.content

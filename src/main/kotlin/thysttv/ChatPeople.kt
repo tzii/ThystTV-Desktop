@@ -99,7 +99,7 @@ private object OverChat : PopupPositionProvider {
 }
 
 private val day = DateTimeFormatter.ofLocalizedDate(FormatStyle.MEDIUM)
-internal fun shownDay(at: Instant): String = day.format(at.atZone(ZoneId.systemDefault()))
+internal fun shownDay(at: Instant): String = day.withLocale(textLocale).format(at.atZone(ZoneId.systemDefault()))
 
 /** Something about the chat, on top of it. */
 @Composable
@@ -120,7 +120,7 @@ internal fun ChatThreadCard(line: TwitchChatLine, lines: List<TwitchChatLine>, c
     val thread = remember(line, lines) { chatThread(line, lines) }
     ChatCard(onClose) {
         Row(verticalAlignment = Alignment.CenterVertically) {
-            Text("Conversation", Modifier.weight(1f), color = look.text, fontSize = 15.sp, fontWeight = FontWeight.SemiBold)
+            Text(tr("Conversation"), Modifier.weight(1f), color = look.text, fontSize = 15.sp, fontWeight = FontWeight.SemiBold)
             ChatAction("✕", onClick = onClose)
         }
         LazyColumn(Modifier.weight(1f, fill = false).fillMaxWidth(), reverseLayout = true, verticalArrangement = Arrangement.spacedBy(6.dp, Alignment.Bottom)) {
@@ -128,7 +128,7 @@ internal fun ChatThreadCard(line: TwitchChatLine, lines: List<TwitchChatLine>, c
             thread.first().reply?.let { earlier -> item("earlier") { Text("${earlier.author}  ${earlier.text}", color = look.quiet, fontSize = 13.sp, lineHeight = 18.sp) } }
         }
         val last = thread.lastOrNull { !it.removed }
-        if (composing != null && last != null) ChatAction("Reply to ${last.author}") { composing.answer(last); onClose() }
+        if (composing != null && last != null) ChatAction(tr("Reply to {0}", last.author)) { composing.answer(last); onClose() }
     }
 }
 
@@ -147,13 +147,13 @@ internal fun emotePage(url: String): Pair<EmoteService, String>? {
 }
 
 internal fun emoteOriginText(origin: EmoteOrigin?): String = when {
-    origin == null -> "Twitch emote"
-    origin.type == "GLOBALS" || origin.type == "SMILIES" -> "Twitch emote for everyone"
-    origin.owner.isEmpty() -> "Twitch emote"
-    origin.type == "SUBSCRIPTIONS" -> "For subscribers of ${origin.owner}" + if (origin.tier.isEmpty() || origin.tier == "1") "" else ", tier ${origin.tier}"
-    origin.type == "FOLLOWER" -> "For followers of ${origin.owner}"
-    origin.type == "BITS_BADGE_TIERS" -> "For Bits given to ${origin.owner}"
-    else -> "Twitch emote of ${origin.owner}"
+    origin == null -> tr("Twitch emote")
+    origin.type == "GLOBALS" || origin.type == "SMILIES" -> tr("Twitch emote for everyone")
+    origin.owner.isEmpty() -> tr("Twitch emote")
+    origin.type == "SUBSCRIPTIONS" -> if (origin.tier.isEmpty() || origin.tier == "1") tr("For subscribers of {0}", origin.owner) else tr("For subscribers of {0}, tier {1}", origin.owner, origin.tier)
+    origin.type == "FOLLOWER" -> tr("For followers of {0}", origin.owner)
+    origin.type == "BITS_BADGE_TIERS" -> tr("For Bits given to {0}", origin.owner)
+    else -> tr("Twitch emote of {0}", origin.owner)
 }
 
 @Composable
@@ -170,14 +170,14 @@ internal fun ChatEmoteCard(
                 Box(Modifier.size(56.dp)) { EmotePicture(ChatEmote(pick.emote.url ?: chatEmoteUrl(pick.emote.id).orEmpty()), animate, ticker, Modifier.fillMaxSize()) }
                 Column(Modifier.widthIn(max = 200.dp)) {
                     Text(pick.name, color = look.text, fontSize = 15.sp, fontWeight = FontWeight.SemiBold, maxLines = 2, overflow = TextOverflow.Ellipsis)
-                    Text(if (page != null) "${page.first.label} emote ${pick.scope}" else emoteOriginText(origin), color = look.quiet, fontSize = 12.sp, lineHeight = 16.sp)
+                    Text(if (page != null) tr(pick.scope, page.first.label) else emoteOriginText(origin), color = look.quiet, fontSize = 12.sp, lineHeight = 16.sp)
                 }
             }
             FlowRow(horizontalArrangement = Arrangement.spacedBy(6.dp), verticalArrangement = Arrangement.spacedBy(6.dp)) {
-                if (composing != null) ChatAction("Use") { composing.use(pick.name); onClose() }
-                ChatAction("Copy name") { copy(pick.name); onClose() }
-                if (page != null) ChatAction("Open on ${page.first.label}") { openInBrowser(page.second); onClose() }
-                else origin?.login?.ifEmpty { null }?.let { login -> ChatAction("Open ${origin?.owner} on Twitch") { openInBrowser("https://www.twitch.tv/${encode(login)}"); onClose() } }
+                if (composing != null) ChatAction(tr("Use")) { composing.use(pick.name); onClose() }
+                ChatAction(tr("Copy name")) { copy(pick.name); onClose() }
+                if (page != null) ChatAction(tr("Open on {0}", page.first.label)) { openInBrowser(page.second); onClose() }
+                else origin?.login?.ifEmpty { null }?.let { login -> ChatAction(tr("Open {0} on Twitch", origin?.owner)) { openInBrowser("https://www.twitch.tv/${encode(login)}"); onClose() } }
             }
         }
     }
@@ -204,11 +204,11 @@ private fun ModeratorActions(line: TwitchChatLine, login: String, moderator: Cha
         }
     }
     FlowRow(horizontalArrangement = Arrangement.spacedBy(6.dp), verticalArrangement = Arrangement.spacedBy(6.dp)) {
-        if (away) ChatAction("Undo") { run(ModeratorAct.unban(login, line.userId), false) }
+        if (away) ChatAction(tr("Undo")) { run(ModeratorAct.unban(login, line.userId), false) }
         else {
-            if (!line.removed) ChatAction("Delete message") { run(ModeratorAct.delete(line.id)) }
-            ChatAction("Time out 10 min") { run(ModeratorAct.ban(login, 600, userId = line.userId), true) }
-            ChatAction(if (sure) "Really ban?" else "Ban") { if (sure) run(ModeratorAct.ban(login, null, userId = line.userId), true) else sure = true }
+            if (!line.removed) ChatAction(tr("Delete message")) { run(ModeratorAct.delete(line.id)) }
+            ChatAction(tr("Time out 10 min")) { run(ModeratorAct.ban(login, 600, userId = line.userId), true) }
+            ChatAction(if (sure) tr("Really ban?") else tr("Ban")) { if (sure) run(ModeratorAct.ban(login, null, userId = line.userId), true) else sure = true }
         }
     }
     said?.let { Text(it, color = LocalLook.current.quiet, fontSize = 12.sp) }
@@ -236,7 +236,7 @@ internal fun ChatPersonCard(
                 Column(Modifier.weight(1f)) {
                     Text(if (login.isEmpty() || login.equals(line.author, true)) line.author else "${line.author} ($login)", color = look.text, fontSize = 15.sp, fontWeight = FontWeight.SemiBold,
                         maxLines = 1, overflow = TextOverflow.Ellipsis)
-                    Text(person?.created?.let { "On Twitch since ${shownDay(it)}" } ?: " ", color = look.quiet, fontSize = 12.sp, maxLines = 1)
+                    Text(person?.created?.let { tr("On Twitch since {0}", shownDay(it)) } ?: " ", color = look.quiet, fontSize = 12.sp, maxLines = 1)
                 }
                 ChatAction("✕", onClick = onClose)
             }
@@ -244,11 +244,11 @@ internal fun ChatPersonCard(
                 items(said.asReversed(), key = { it.id }) { message(it) }
             }
             FlowRow(horizontalArrangement = Arrangement.spacedBy(6.dp), verticalArrangement = Arrangement.spacedBy(6.dp)) {
-                if (composing != null && !line.removed) ChatAction("Reply") { composing.answer(line); onClose() }
-                if (composing != null) ChatAction("Mention") { composing.name(login.ifEmpty { line.author }); onClose() }
-                if (onThread != null) ChatAction("Conversation", onClick = onThread)
-                ChatAction("Copy message") { copy(line.text); onClose() }
-                if (login.isNotEmpty()) ChatAction("Open on Twitch") { openInBrowser("https://www.twitch.tv/${encode(login)}"); onClose() }
+                if (composing != null && !line.removed) ChatAction(tr("Reply")) { composing.answer(line); onClose() }
+                if (composing != null) ChatAction(tr("Mention")) { composing.name(login.ifEmpty { line.author }); onClose() }
+                if (onThread != null) ChatAction(tr("Conversation"), onClick = onThread)
+                ChatAction(tr("Copy message")) { copy(line.text); onClose() }
+                if (login.isNotEmpty()) ChatAction(tr("Open on Twitch")) { openInBrowser("https://www.twitch.tv/${encode(login)}"); onClose() }
             }
             if (moderator != null && moderator.over(line)) ModeratorActions(line, login.ifEmpty { line.author }, moderator)
     }
@@ -259,29 +259,29 @@ internal fun ChatPersonCard(
 internal fun ViewerListDialog(login: String, load: suspend () -> ChannelViewers? = { TwitchGql().viewers(login) }, onClose: () -> Unit) {
     var attempt by remember { mutableIntStateOf(0) }
     var found by remember { mutableStateOf<ChannelViewers?>(null) }
-    var status by remember { mutableStateOf("Loading…") }
+    var status by remember { mutableStateOf(tr("Loading…")) }
     var query by remember { mutableStateOf("") }
     LaunchedEffect(attempt) {
-        status = "Loading…"
+        status = tr("Loading…")
         status = try {
             found = load()
-            found?.let { "${NumberFormat.getIntegerInstance().format(it.count)} in chat" } ?: "Twitch has no list for this channel."
+            found?.let { tr("{0} in chat", NumberFormat.getIntegerInstance().format(it.count)) } ?: tr("Twitch has no list for this channel.")
         } catch (e: HelixException) {
             e.message.orEmpty()
         }
     }
-    AlertDialog(onClose, title = { Text("People in @$login’s chat") }, text = {
+    AlertDialog(onClose, title = { Text(tr("People in @{0}’s chat", login)) }, text = {
         Column(verticalArrangement = Arrangement.spacedBy(10.dp)) {
             Text(status, color = LocalLook.current.quiet, fontSize = 13.sp)
-            OutlinedTextField(query, { query = it.take(60) }, Modifier.fillMaxWidth().keepTyping(), singleLine = true, placeholder = { Text("Find a name") })
+            OutlinedTextField(query, { query = it.take(60) }, Modifier.fillMaxWidth().keepTyping(), singleLine = true, placeholder = { Text(tr("Find a name")) })
             LazyColumn(Modifier.fillMaxWidth().height(320.dp)) {
                 for ((label, names) in found?.groups.orEmpty()) {
                     val shown = names.filter { it.contains(query.trim(), true) }
                     if (shown.isEmpty()) continue
-                    item(label) { Text("$label  ${shown.size}", Modifier.padding(top = 8.dp, bottom = 4.dp), color = LocalLook.current.accent, fontSize = 13.sp, fontWeight = FontWeight.Bold) }
+                    item(label) { Text("${tr(label)}  ${shown.size}", Modifier.padding(top = 8.dp, bottom = 4.dp), color = LocalLook.current.accent, fontSize = 13.sp, fontWeight = FontWeight.Bold) }
                     items(shown, key = { "$label/$it" }) { Text(it, Modifier.padding(vertical = 3.dp), fontSize = 14.sp) }
                 }
             }
         }
-    }, confirmButton = { TextButton(onClose) { Text("Close") } }, dismissButton = { TextButton({ attempt++ }) { Text("Refresh") } })
+    }, confirmButton = { TextButton(onClose) { Text(tr("Close")) } }, dismissButton = { TextButton({ attempt++ }) { Text(tr("Refresh")) } })
 }

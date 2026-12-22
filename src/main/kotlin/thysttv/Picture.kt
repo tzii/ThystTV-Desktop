@@ -20,6 +20,8 @@ import kotlin.math.pow
 /** What happens to the space the picture leaves free: bars, cut edges or a stretched picture. */
 enum class PictureFit { Fit, Fill, Stretch;
 
+    val shown get() = when (this) { Fit -> tr("Fit"); Fill -> tr("Fill"); Stretch -> tr("Stretch") }
+
     /** Size of a picture that is [aspect] times as wide as it is high. */
     internal fun size(aspect: Float, stage: Size): Size {
         if (stage.width <= 0f || stage.height <= 0f || aspect <= 0f) return stage

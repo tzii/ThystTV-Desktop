@@ -36,8 +36,8 @@ internal class LiveNotices(private val clock: () -> Long = { System.nanoTime() /
 
         /** Title and text of the notice. [hidden] is for channels whose titles the Spoiler Shield covers. */
         fun text(streams: List<HelixItem>, hidden: (HelixItem) -> Boolean): Pair<String, String> {
-            val only = streams.singleOrNull() ?: return "${streams.size} channels are live" to streams.joinToString(", ") { it.title }.take(200)
-            return "${only.title} is live" to if (hidden(only)) only.gameName else only.subtitle.take(200)
+            val only = streams.singleOrNull() ?: return tr("{0} channels are live", streams.size) to streams.joinToString(", ") { it.title }.take(200)
+            return tr("{0} is live", only.title) to if (hidden(only)) only.gameName else only.subtitle.take(200)
         }
     }
 }

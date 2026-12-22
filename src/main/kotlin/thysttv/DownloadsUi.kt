@@ -28,14 +28,14 @@ import java.util.Locale
 private val videosFolder: Path by lazy {
     val known = if (System.getProperty("os.name").startsWith("Windows"))
         runCatching { Path.of(Shell32Util.getKnownFolderPath(KnownFolders.FOLDERID_Videos)) }.getOrNull() else null
-    known ?: Path.of(System.getProperty("user.home"), "Videos")
+    known ?: Path.of(System.getProperty("user.home"), tr("Videos"))
 }
 
 internal fun downloadFolder(settings: DesktopSettings): Path =
     settings.downloadFolder.ifBlank { null }?.let { runCatching { Path.of(it) }.getOrNull() }?.takeIf { it.isAbsolute } ?: videosFolder.resolve("ThystTV")
 
 internal suspend fun chooseDownloadFolder(current: Path): Path? =
-    FileWindows.folder("Choose where to save videos", generateSequence(current) { it.parent }.firstOrNull { Files.isDirectory(it) })
+    FileWindows.folder(tr("Choose where to save videos"), generateSequence(current) { it.parent }.firstOrNull { Files.isDirectory(it) })
 
 /** "1:02:03", "62:03" or plain seconds. */
 internal fun parseClock(text: String): Long? {
@@ -83,7 +83,7 @@ internal fun DownloadDialog(
         try {
             qualities = downloads.qualities(item).also { quality = pickQuality(it, settings.quality.ifBlank { null }) }
         } catch (e: CancellationException) { throw e } catch (_: ChannelOffline) { offline = true } catch (e: Exception) {
-            problem = (e as? PlaybackUnavailable)?.message ?: (e as? HelixException)?.message ?: "Couldn’t reach Twitch. Try again."
+            problem = (e as? PlaybackUnavailable)?.message ?: (e as? HelixException)?.message ?: tr("Couldn’t reach Twitch. Try again.")
         }
     }
     val start = if (video) parseClock(from) else 0L
@@ -91,49 +91,49 @@ internal fun DownloadDialog(
     val end = if (!video || to.isBlank() || to == length?.let(::clockText)) null else parseClock(to)
     val rangeProblem = when {
         !video -> null
-        start == null || (end == null && to.isNotBlank() && to != length?.let(::clockText)) -> "Use hours:minutes:seconds, for example 1:30:00."
-        end != null && end <= start -> "The end has to come after the start."
-        length != null && start >= length -> "The video isn’t that long."
+        start == null || (end == null && to.isNotBlank() && to != length?.let(::clockText)) -> tr("Use hours:minutes:seconds, for example 1:30:00.")
+        end != null && end <= start -> tr("The end has to come after the start.")
+        length != null && start >= length -> tr("The video isn’t that long.")
         else -> null
     }
     AlertDialog(
         onDismissRequest = onDismiss,
-        title = { Text(if (live) "Record @${item.login}" else "Download") },
+        title = { Text(if (live) tr("Record @{0}", item.login) else tr("Download")) },
         text = {
             Column(Modifier.fillMaxWidth().verticalScroll(rememberScrollState()), verticalArrangement = Arrangement.spacedBy(12.dp)) {
-                if (offline) Text("@${item.login} is offline. ThystTV can wait and start recording once the channel goes live. Keep ThystTV open and the PC on until then.", fontSize = 13.sp)
-                else if (live) Text("Records from now until the stream ends or you stop it. Ads aren’t saved. Keep ThystTV open while it records.", fontSize = 13.sp)
+                if (offline) Text(tr("@{0} is offline. ThystTV can wait and start recording once the channel goes live. Keep ThystTV open and the PC on until then.", item.login), fontSize = 13.sp)
+                else if (live) Text(tr("Records from now until the stream ends or you stop it. Ads aren’t saved. Keep ThystTV open while it records."), fontSize = 13.sp)
                 else Text(if (hideTitle) "@${item.login}" else item.title, maxLines = 2, overflow = TextOverflow.Ellipsis, fontWeight = FontWeight.SemiBold)
-                if (qualities == null && problem == null && !offline) { LinearProgressIndicator(Modifier.fillMaxWidth()); Text("Loading qualities…", fontSize = 13.sp) }
+                if (qualities == null && problem == null && !offline) { LinearProgressIndicator(Modifier.fillMaxWidth()); Text(tr("Loading qualities…"), fontSize = 13.sp) }
                 problem?.let { Text(it, color = MaterialTheme.colorScheme.error) }
                 if (offline) {
-                    Text("Quality: ${settings.quality.takeUnless { it == AUTO_QUALITY || it == BEST_QUALITY } ?: "the best available"}", fontSize = 13.sp)
-                    SettingSwitch("Save the chat with it", chat) { chat = it }
+                    Text(tr("Quality: {0}", settings.quality.takeUnless { it == AUTO_QUALITY || it == BEST_QUALITY } ?: tr("the best available")), fontSize = 13.sp)
+                    SettingSwitch(tr("Save the chat with it"), chat) { chat = it }
                 }
                 quality?.let { chosen ->
                     Row(verticalAlignment = Alignment.CenterVertically) {
-                        Text("Quality", Modifier.weight(1f))
+                        Text(tr("Quality"), Modifier.weight(1f))
                         Box {
-                            OutlinedButton({ choosing = true }, Modifier.semantics { contentDescription = "Download quality" }) { Text(chosen.name) }
+                            OutlinedButton({ choosing = true }, Modifier.semantics { contentDescription = tr("Download quality") }) { Text(chosen.name) }
                             DropdownMenu(choosing, { choosing = false }) {
                                 for (option in qualities.orEmpty()) DropdownMenuItem({ Text(option.name) }, { quality = option; choosing = false })
                             }
                         }
                     }
                     if (video) Row(horizontalArrangement = Arrangement.spacedBy(10.dp)) {
-                        OutlinedTextField(from, { from = it.take(10) }, Modifier.weight(1f).keepTyping(), singleLine = true, label = { Text("From") }, isError = rangeProblem != null)
-                        OutlinedTextField(to, { to = it.take(10) }, Modifier.weight(1f).keepTyping(), singleLine = true, label = { Text("To") }, isError = rangeProblem != null)
+                        OutlinedTextField(from, { from = it.take(10) }, Modifier.weight(1f).keepTyping(), singleLine = true, label = { Text(tr("From")) }, isError = rangeProblem != null)
+                        OutlinedTextField(to, { to = it.take(10) }, Modifier.weight(1f).keepTyping(), singleLine = true, label = { Text(tr("To")) }, isError = rangeProblem != null)
                     }
                     rangeProblem?.let { Text(it, color = MaterialTheme.colorScheme.error, fontSize = 13.sp) }
-                    if (item.kind != HelixKind.CLIP || item.sourceVodId.isNotEmpty()) SettingSwitch("Save the chat with it", chat) { chat = it }
+                    if (item.kind != HelixKind.CLIP || item.sourceVodId.isNotEmpty()) SettingSwitch(tr("Save the chat with it"), chat) { chat = it }
                     val span = if (video && start != null) (end ?: length)?.minus(start)?.takeIf { it > 0 } else null
                     val size = span?.let { time -> chosen.bitrate?.let { it / 8 * (time / 1000) } }
-                    Text(listOfNotNull(size?.let { "Up to ${sizeText(it)}" }, free?.let { "${sizeText(it)} free" }).joinToString(" · "), fontSize = 13.sp,
+                    Text(listOfNotNull(size?.let { tr("Up to {0}", sizeText(it)) }, free?.let { tr("{0} free", sizeText(it)) }).joinToString(" · "), fontSize = 13.sp,
                         color = if (size != null && free != null && size > free!!) MaterialTheme.colorScheme.error else MaterialTheme.colorScheme.onSurfaceVariant)
                 }
                 Row(verticalAlignment = Alignment.CenterVertically) {
-                    Text("Saved in $folder", Modifier.weight(1f), fontSize = 13.sp, maxLines = 2, overflow = TextOverflow.Ellipsis)
-                    TextButton(onFolder) { Text("Change") }
+                    Text(tr("Saved in {0}", folder), Modifier.weight(1f), fontSize = 13.sp, maxLines = 2, overflow = TextOverflow.Ellipsis)
+                    TextButton(onFolder) { Text(tr("Change")) }
                 }
             }
         },
@@ -142,9 +142,9 @@ internal fun DownloadDialog(
                 downloads.start(DownloadRequest(item, if (offline) settings.quality else quality!!.name, start ?: 0, end,
                     chat && (item.kind != HelixKind.CLIP || item.sourceVodId.isNotEmpty()), wait = offline), folder, hideTitle)
                 onStarted()
-            }, enabled = offline || quality != null && rangeProblem == null) { Text(if (offline) "Wait and record" else if (live) "Start recording" else "Download") }
+            }, enabled = offline || quality != null && rangeProblem == null) { Text(if (offline) tr("Wait and record") else if (live) tr("Start recording") else tr("Download")) }
         },
-        dismissButton = { TextButton(onDismiss) { Text("Cancel") } },
+        dismissButton = { TextButton(onDismiss) { Text(tr("Cancel")) } },
     )
 }
 
@@ -164,18 +164,18 @@ internal fun DownloadsView(
     BoxWithConstraints(Modifier.fillMaxSize().background(look.page)) {
         val gutter = if (maxWidth < 640.dp) 14.dp else 28.dp
         Column(Modifier.fillMaxSize()) {
-            PageHeader("Downloads", gutter) {
-                TButton("Open folder", ButtonVariant.Subtle, icon = TIcon.Folder, compact = true) {
+            PageHeader(tr("Downloads"), gutter) {
+                TButton(tr("Open folder"), ButtonVariant.Subtle, icon = TIcon.Folder, compact = true) {
                     scope.launch(Dispatchers.IO) { runCatching { Files.createDirectories(folder); java.awt.Desktop.getDesktop().open(folder.toFile()) } }
                 }
-                TButton("Change folder", ButtonVariant.Subtle, compact = true, onClick = onFolder)
-                onClose?.let { TButton("Done", ButtonVariant.Secondary, compact = true, onClick = it) }
+                TButton(tr("Change folder"), ButtonVariant.Subtle, compact = true, onClick = onFolder)
+                onClose?.let { TButton(tr("Done"), ButtonVariant.Secondary, compact = true, onClick = it) }
             }
             Column(
                 Modifier.fillMaxSize().verticalScroll(rememberScrollState()).padding(horizontal = gutter, vertical = 20.dp),
                 verticalArrangement = Arrangement.spacedBy(12.dp),
             ) {
-                Text("Saving to $folder", color = look.quiet, style = ThystType.caption, maxLines = 1, overflow = TextOverflow.Ellipsis)
+                Text(tr("Saving to {0}", folder), color = look.quiet, style = ThystType.caption, maxLines = 1, overflow = TextOverflow.Ellipsis)
                 DownloadsContent(downloads, shield, settings, onPlay)
             }
         }
@@ -191,12 +191,12 @@ internal fun DownloadsDialog(
     val folder = downloadFolder(settings)
     AlertDialog(
         onDismissRequest = onDismiss,
-        title = { Text("Downloads", style = ThystType.heading) },
-        confirmButton = { TextButton(onDismiss) { Text("Done") } },
+        title = { Text(tr("Downloads"), style = ThystType.heading) },
+        confirmButton = { TextButton(onDismiss) { Text(tr("Done")) } },
         dismissButton = {
             Row {
-                TextButton({ scope.launch(Dispatchers.IO) { runCatching { Files.createDirectories(folder); java.awt.Desktop.getDesktop().open(folder.toFile()) } } }) { Text("Open folder") }
-                TextButton(onFolder) { Text("Change folder") }
+                TextButton({ scope.launch(Dispatchers.IO) { runCatching { Files.createDirectories(folder); java.awt.Desktop.getDesktop().open(folder.toFile()) } } }) { Text(tr("Open folder")) }
+                TextButton(onFolder) { Text(tr("Change folder")) }
             }
         },
         text = { DownloadsContent(downloads, shield, settings, onPlay) },
@@ -209,8 +209,8 @@ internal fun DownloadsContent(downloads: TwitchDownloads, shield: SpoilerShield,
     Column(Modifier.fillMaxWidth(), verticalArrangement = Arrangement.spacedBy(12.dp)) {
         if (downloads.all.isEmpty()) {
             TSectionCard(
-                title = "Nothing downloaded yet",
-                subtitle = "Open the ⋯ menu on a video, clip or live stream to save it here.",
+                title = tr("Nothing downloaded yet"),
+                subtitle = tr("Open the ⋯ menu on a video, clip or live stream to save it here."),
             ) {}
         }
         for (download in downloads.all) key(download.id) {
@@ -224,16 +224,16 @@ internal fun DownloadsContent(downloads: TwitchDownloads, shield: SpoilerShield,
                         Text(downloadState(download), color = look.quiet, style = ThystType.caption)
                     }
                     when (download.status) {
-                        DownloadStatus.Done -> TButton("Play", ButtonVariant.Primary, icon = TIcon.Play, compact = true) { onPlay(download) }
+                        DownloadStatus.Done -> TButton(tr("Play"), ButtonVariant.Primary, icon = TIcon.Play, compact = true) { onPlay(download) }
                         DownloadStatus.Waiting, DownloadStatus.Running -> TButton(
-                            label = if (!download.live) "Pause" else if (download.idle) "Stop waiting" else "Stop",
+                            label = if (!download.live) tr("Pause") else if (download.idle) tr("Stop waiting") else tr("Stop"),
                             variant = ButtonVariant.Secondary,
                             compact = true,
                         ) { downloads.stop(download) }
-                        else -> if (!download.live) TButton("Resume", ButtonVariant.Primary, compact = true) { downloads.resume(download) }
+                        else -> if (!download.live) TButton(tr("Resume"), ButtonVariant.Primary, compact = true) { downloads.resume(download) }
                     }
                     if (!(download.live && download.active)) {
-                        TButton(if (download.status == DownloadStatus.Done) "Remove" else "Delete", ButtonVariant.Ghost, compact = true) {
+                        TButton(if (download.status == DownloadStatus.Done) tr("Remove") else tr("Delete"), ButtonVariant.Ghost, compact = true) {
                             downloads.remove(download)
                         }
                     }
@@ -255,10 +255,10 @@ internal fun downloadState(download: TwitchDownload): String {
     val size = download.bytes.takeIf { it > 0 }?.let(::sizeText)
     val percent = download.fraction?.let { "${(it * 100).toInt()}%" }
     return when (download.status) {
-        DownloadStatus.Waiting -> listOf(if (download.idle) "Waiting for the channel to go live" else "Waiting")
-        DownloadStatus.Running -> if (download.live) listOf(if (saved == null) "Waiting for the stream" else "Recording", saved, size) else listOf("Downloading", percent, size)
-        DownloadStatus.Paused -> listOf("Paused", percent, size)
-        DownloadStatus.Failed -> listOf("Stopped", percent)
-        DownloadStatus.Done -> listOf(if (download.chatFile != null) "Saved with chat" else "Saved", download.quality, saved, size)
+        DownloadStatus.Waiting -> listOf(if (download.idle) tr("Waiting for the channel to go live") else tr("Waiting"))
+        DownloadStatus.Running -> if (download.live) listOf(if (saved == null) tr("Waiting for the stream") else tr("Recording"), saved, size) else listOf(tr("Downloading"), percent, size)
+        DownloadStatus.Paused -> listOf(tr("Paused"), percent, size)
+        DownloadStatus.Failed -> listOf(tr("Stopped"), percent)
+        DownloadStatus.Done -> listOf(if (download.chatFile != null) tr("Saved with chat") else tr("Saved"), download.quality, saved, size)
     }.filterNotNull().filter { it.isNotEmpty() }.joinToString(" · ")
 }

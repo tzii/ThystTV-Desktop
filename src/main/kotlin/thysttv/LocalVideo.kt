@@ -13,12 +13,12 @@ import java.util.HexFormat
 
 private val supportedVideo = arrayOf("mp4", "m4v", "mov", "mkv", "webm", "avi", "ts")
 
-internal suspend fun chooseLocalVideo(): Path? = FileWindows.open("Open a local video", "Videos", *supportedVideo)
+internal suspend fun chooseLocalVideo(): Path? = FileWindows.open(tr("Open a local video"), tr("Videos"), *supportedVideo)
 
 /** No path, filename or shell input is sent to Twitch, saved in the history or printed by toString. */
 internal class LocalVideo private constructor(val uri: String, val title: String, val resumeKey: String) {
     override fun toString(): String = "LocalVideo"
-    fun asItem() = DemoItem("local-file", title, "Local video", "", true, 0L, "")
+    fun asItem() = DemoItem("local-file", title, tr("Local video"), "", true, 0L, "")
 
     companion object {
         private const val TS_PACKET = 188

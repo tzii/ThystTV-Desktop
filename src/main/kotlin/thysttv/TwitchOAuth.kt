@@ -59,8 +59,8 @@ internal class TwitchAuthException(message: String, val retryable: Boolean = fal
 internal class TwitchAuthReply(val status: Int, val body: String)
 
 private const val OAUTH_HOST = "https://id.twitch.tv/oauth2/"
-private const val CONNECTION_ERROR = "Couldn’t reach Twitch sign-in. Check your connection and try again."
-private const val INVALID_SESSION = "Twitch couldn’t verify this session. Please sign in again."
+private val CONNECTION_ERROR get() = tr("Couldn’t reach Twitch sign-in. Check your connection and try again.")
+private val INVALID_SESSION get() = tr("Twitch couldn’t verify this session. Please sign in again.")
 private fun invalidSession(): Nothing = throw TwitchAuthException(INVALID_SESSION)
 private fun encodeForm(vararg fields: Pair<String, String>): String =
     fields.joinToString("&") { (k, v) -> "$k=" + URLEncoder.encode(v, Charsets.UTF_8) }
@@ -115,7 +115,7 @@ internal class TwitchPkce {
         if (!MessageDigest.isEqual(state.toByteArray(), returned.toByteArray())) return null
         if ("error" in fields) {
             if ("code" in fields) return null
-            return Result.failure(TwitchAuthException("Twitch sign-in was declined."))
+            return Result.failure(TwitchAuthException(tr("Twitch sign-in was declined.")))
         }
         val code = fields["code"]?.takeIf { it.length in 1..2048 && it.all { c -> c.code in 33..126 } } ?: return null
         return Result.success(code)
@@ -157,11 +157,11 @@ internal class TwitchOAuth(
 
     suspend fun signIn(clientId: String, readChat: Boolean = true, writeChat: Boolean = false, moderate: Boolean = false): TwitchSession {
         val client = clientId.trim()
-        if (!clientIdPattern.matches(client)) throw TwitchAuthException("Enter a public Twitch client ID.")
+        if (!clientIdPattern.matches(client)) throw TwitchAuthException(tr("Enter a public Twitch client ID."))
         val scopes = signInScopes(readChat, writeChat, moderate)
         val attempt = TwitchPkce()
         val code = withTimeoutOrNull(loginTimeoutMillis) { browserCode(attempt, client, scopes) }
-            ?: throw TwitchAuthException("Twitch sign-in timed out. Please try again.")
+            ?: throw TwitchAuthException(tr("Twitch sign-in timed out. Please try again."))
         return exchange(client, scopes, null, encodeForm(
             "client_id" to client, "code" to code, "code_verifier" to attempt.verifier,
             "grant_type" to "authorization_code", "redirect_uri" to REDIRECT_URI,
@@ -173,10 +173,10 @@ internal class TwitchOAuth(
      * https://dev.twitch.tv/docs/authentication/getting-tokens-oauth/#device-code-grant-flow
      */
     suspend fun deviceSignIn(clientId: String, scopes: Set<String>, show: (TwitchDevicePrompt) -> Unit): TwitchSession {
-        if (!clientIdPattern.matches(clientId)) throw TwitchAuthException("Enter a public Twitch client ID.")
+        if (!clientIdPattern.matches(clientId)) throw TwitchAuthException(tr("Enter a public Twitch client ID."))
         val requested = scopes.joinToString(" ")
         val started = request("device", form = encodeForm("client_id" to clientId, "scopes" to requested))
-        if (started.status != 200) throw TwitchAuthException("Twitch couldn’t start sign-in. Please try again later.")
+        if (started.status != 200) throw TwitchAuthException(tr("Twitch couldn’t start sign-in. Please try again later."))
         val json = started.parse()
         fun seconds(key: String, fallback: Long, range: LongRange) =
             ((json[key] as? JsonPrimitive)?.content?.toLongOrNull() ?: fallback).coerceIn(range)
@@ -201,11 +201,11 @@ internal class TwitchOAuth(
             when (reason) {
                 "authorization_pending" -> {}
                 "slow_down" -> interval = (interval + 5).coerceAtMost(60)
-                "access_denied" -> throw TwitchAuthException("Twitch sign-in was declined.")
+                "access_denied" -> throw TwitchAuthException(tr("Twitch sign-in was declined."))
                 else -> break
             }
         }
-        throw TwitchAuthException("The sign-in code expired. Please try again.")
+        throw TwitchAuthException(tr("The sign-in code expired. Please try again."))
     }
 
     private suspend fun browserCode(attempt: TwitchPkce, clientId: String, scopes: Set<String>) = withContext(Dispatchers.IO) {
@@ -214,10 +214,10 @@ internal class TwitchOAuth(
         val server = try {
             HttpServer.create(InetSocketAddress(InetAddress.getByName("127.0.0.1"), port), 8)
         } catch (_: Exception) {
-            throw TwitchAuthException("Can’t open localhost:$port. Close any other sign-in window and try again.")
+            throw TwitchAuthException(tr("Can’t open localhost:{0}. Close any other sign-in window and try again.", port))
         }
         val executor = Executors.newFixedThreadPool(2) { task ->
-            Thread(task, "ThystTV sign-in").apply { isDaemon = true }
+            Thread(task, tr("ThystTV sign-in")).apply { isDaemon = true }
         }
         try {
             server.executor = executor
@@ -239,7 +239,7 @@ internal class TwitchOAuth(
             try {
                 runInterruptible { browse(attempt.authorization(clientId, scopes)) }
             } catch (e: CancellationException) { throw e }
-            catch (_: Exception) { throw TwitchAuthException("Couldn’t open your default browser. Check your browser settings.") }
+            catch (_: Exception) { throw TwitchAuthException(tr("Couldn’t open your default browser. Check your browser settings.")) }
             result.await().getOrThrow()
         } finally {
             server.stop(0)
@@ -248,8 +248,8 @@ internal class TwitchOAuth(
     }
 
     private fun respond(request: HttpExchange, accepted: Boolean) {
-        val text = if (accepted) "Response received. Return to ThystTV and close this tab."
-            else "Not a valid ThystTV sign-in response."
+        val text = if (accepted) tr("Response received. Return to ThystTV and close this tab.")
+            else tr("Not a valid ThystTV sign-in response.")
         request.responseHeaders.apply {
             set("Content-Type", "text/plain; charset=utf-8")
             set("Cache-Control", "no-store")
@@ -299,7 +299,7 @@ internal class TwitchOAuth(
             val response = request("revoke", form = encodeForm("client_id" to current.clientId, "token" to token))
             if (response.status == 200) return@withLock
             // 400: Twitch no longer knows this one.
-            if (response.status != 400) throw TwitchAuthException("Twitch couldn’t confirm sign-out.")
+            if (response.status != 400) throw TwitchAuthException(tr("Twitch couldn’t confirm sign-out."))
         }
     }
 
@@ -343,7 +343,7 @@ internal class TwitchOAuth(
             runInterruptible(Dispatchers.IO) { send(endpoint, access, form) }
         } catch (e: CancellationException) { throw e }
         catch (_: Exception) { throw TwitchAuthException(CONNECTION_ERROR, retryable = true) }
-        if (response.status == 429 || response.status >= 500) throw TwitchAuthException("Twitch sign-in is busy. Please try again later.", retryable = true)
+        if (response.status == 429 || response.status >= 500) throw TwitchAuthException(tr("Twitch sign-in is busy. Please try again later."), retryable = true)
         return response
     }
 

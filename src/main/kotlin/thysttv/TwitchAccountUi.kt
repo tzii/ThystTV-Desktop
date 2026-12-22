@@ -50,13 +50,16 @@ import javax.imageio.stream.MemoryCacheImageInputStream
 import javax.net.ssl.HttpsURLConnection
 
 /** A list in the library. [tab] names it next to the lists about the same thing. */
-internal enum class TwitchSection(val label: String, val tab: String = label) {
-    Following("Following"), Channels("Channels"), NewVideos("New videos"), Popular("Popular"),
-    Games("Games", "Popular"), MyGames("Followed games", "Followed"),
-    Search("Channels"), SearchStreams("Streams", "Live"), SearchVideos("Videos"), SearchGames("Games"),
-    Streams("Streams", "Live"), GameVideos("Videos"), GameClips("Clips"),
-    Videos("Videos"), Clips("Clips"), Similar("Similar channels", "Similar"), About("About"), Team("Team"),
-    Saved("Saved"), History("History")
+internal enum class TwitchSection(private val text: String, private val short: String = text) {
+    Following(word("Following")), Channels(word("Channels")), NewVideos(word("New videos")), Popular(word("Popular")),
+    Games(word("Games"), word("Popular")), MyGames(word("Followed games"), word("Followed")),
+    Search(word("Channels")), SearchStreams(word("Streams"), word("Live")), SearchVideos(word("Videos")), SearchGames(word("Games")),
+    Streams(word("Streams"), word("Live")), GameVideos(word("Videos")), GameClips(word("Clips")),
+    Videos(word("Videos")), Clips(word("Clips")), Similar(word("Similar channels"), word("Similar")), About(word("About")), Team(word("Team")),
+    Saved(word("Saved")), History(word("History"));
+
+    val label get() = tr(text)
+    val tab get() = tr(short)
 }
 
 internal data class CatalogPage(
@@ -75,7 +78,7 @@ internal data class CatalogPage(
     }
 }
 
-private const val SIGN_IN_ENDED = "Your Twitch sign-in has ended. Please sign in again."
+private val SIGN_IN_ENDED get() = tr("Your Twitch sign-in has ended. Please sign in again.")
 
 internal interface TwitchGateway {
     suspend fun login(client: String, readChat: Boolean, writeChat: Boolean, moderate: Boolean): TwitchSession
@@ -300,12 +303,12 @@ internal class TwitchAccountState(
                 currentCoroutineContext().ensureActive()
                 if (epoch == run && watchSelection === selection) {
                     liveArchive = match
-                    archiveNotice = if (match == null) "No public recording for this broadcast yet. Twitch may publish one after it ends." else null
+                    archiveNotice = if (match == null) tr("No public recording for this broadcast yet. Twitch may publish one after it ends.") else null
                 }
             } catch (e: CancellationException) {
                 throw e
             } catch (_: Exception) {
-                if (epoch == run && watchSelection === selection) archiveNotice = "Couldn’t check the live recording."
+                if (epoch == run && watchSelection === selection) archiveNotice = tr("Couldn’t check the live recording.")
             } finally {
                 if (epoch == run && watchSelection === selection) checkingArchive = false
             }
@@ -386,7 +389,7 @@ internal class TwitchAccountState(
                         if (!e.retryable) throw e
                         // Offline: keep using a sign-in that has not expired, and check it as soon as possible.
                         if (saved.expiresAtMillis <= System.currentTimeMillis()) {
-                            if (epoch == run) accountError = "Couldn’t reach Twitch to restore your sign-in. Restart the app to try again."
+                            if (epoch == run) accountError = tr("Couldn’t reach Twitch to restore your sign-in. Restart the app to try again.")
                             return@launch
                         }
                         saved
@@ -419,7 +422,7 @@ internal class TwitchAccountState(
     fun signIn() {
         val id = clientId.trim()
         if (!signingIn && session == null && !id.matches(Regex("[A-Za-z0-9]{1,128}"))) {
-            accountError = "Enter the public Client ID of your Twitch desktop app."
+            accountError = tr("Enter the public Client ID of your Twitch desktop app.")
             return
         }
         start { gateway.login(id, wantChat, wantChat && wantChatWrite, wantModerate) }
@@ -448,7 +451,7 @@ internal class TwitchAccountState(
                 throw e
             } catch (e: Exception) {
                 if (epoch == run) accountError = (e as? TwitchAuthException)?.message
-                    ?: "Sign-in failed. Check your network, then retry."
+                    ?: tr("Sign-in failed. Check your network, then retry.")
             } finally {
                 if (epoch == run) { signingIn = false; devicePrompt = null }
             }
@@ -482,7 +485,7 @@ internal class TwitchAccountState(
             currentCoroutineContext().ensureActive()
             if (epoch != run) return@withLock null
             if (replacement.userId != active.userId || replacement.clientId != active.clientId) {
-                clear("Account changed. Please sign in again.")
+                clear(tr("Account changed. Please sign in again."))
                 return@withLock null
             }
             session = replacement
@@ -513,7 +516,7 @@ internal class TwitchAccountState(
                     throw e
                 } catch (_: Exception) {
                     if (run == epoch) accountError =
-                        "Signed out here. Twitch couldn’t confirm disconnection. Check your Twitch connections."
+                        tr("Signed out here. Twitch couldn’t confirm disconnection. Check your Twitch connections.")
                 }
             }
         }
@@ -565,7 +568,7 @@ internal class TwitchAccountState(
         if (q.isEmpty()) return
         if ('/' in q && openLink(q)) return
         updateShelf(shelf.searched(q))
-        load(CatalogPage(section, q, "Results for “$q”"))
+        load(CatalogPage(section, q, tr("Results for “{0}”", q)))
     }
 
     /** A pasted channel, video or clip link opens directly, including a video's ?t= position. */
@@ -584,7 +587,7 @@ internal class TwitchAccountState(
             try {
                 val item = gateway.resolve(link)
                 if (serial != request) return@launch
-                if (item == null) pageError = "That link isn’t available on Twitch."
+                if (item == null) pageError = tr("That link isn’t available on Twitch.")
                 else {
                     rows = listOf(item)
                     play(item, handoff?.positionMillis)
@@ -592,7 +595,7 @@ internal class TwitchAccountState(
             } catch (e: CancellationException) {
                 throw e
             } catch (e: Exception) {
-                if (serial == request) pageError = (e as? HelixException)?.message ?: "Couldn’t open that link."
+                if (serial == request) pageError = (e as? HelixException)?.message ?: tr("Couldn’t open that link.")
             } finally {
                 if (serial == request) loading = false
             }
@@ -731,9 +734,9 @@ internal class TwitchAccountState(
         private set
 
     private fun describe(e: Exception) = when (e) {
-        is TwitchAuthException -> "Couldn’t verify access with Twitch. Check your connection and retry."
+        is TwitchAuthException -> tr("Couldn’t verify access with Twitch. Check your connection and retry.")
         is HelixException -> e.message
-        else -> "Unable to load Twitch. Please try again."
+        else -> tr("Unable to load Twitch. Please try again.")
     }
 
     /** Add the next rows to the list, when its end comes into view. */
@@ -790,7 +793,7 @@ internal class TwitchAccountState(
                     val found = gateway.about(target.argument)
                     if (!isActive || serial != request) return@launch
                     about = found
-                    if (found == null) pageError = "That channel isn’t available on Twitch."
+                    if (found == null) pageError = tr("That channel isn’t available on Twitch.")
                     return@launch
                 }
                 val result = fetch(target, run) ?: return@launch
@@ -968,14 +971,14 @@ internal fun TwitchAccountUi(
                         ThystLogo(size = 18.dp)
                         Text("ThystTV", color = MainText, style = ThystType.title)
                         Spacer(Modifier.weight(1f))
-                        TButton("Sign out", ButtonVariant.Ghost, compact = true) { account.disconnect() }
+                        TButton(tr("Sign out"), ButtonVariant.Ghost, compact = true) { account.disconnect() }
                     }
                     HorizontalDivider(color = look.line)
                     key(account.epoch, selection) {
                         TwitchPlaybackUi(
                             selection, user, settings, embedHost, account.watchProgress, account::stopWatching,
                             extraControls = if (selection.returnLive != null) ({
-                                TButton("Back to live channel", ButtonVariant.Primary, compact = true, onClick = account::goLive)
+                                TButton(tr("Back to live channel"), ButtonVariant.Primary, compact = true, onClick = account::goLive)
                             }) else if (selection.target.kind == TwitchWatchTarget.Kind.Live) ({
                                 LiveArchiveControls(account)
                             }) else null,
@@ -991,11 +994,11 @@ internal fun TwitchAccountUi(
                         verticalAlignment = Alignment.CenterVertically,
                         horizontalArrangement = Arrangement.spacedBy(8.dp),
                     ) {
-                        TIconButton(TIcon.Back, "Back to browse") {
+                        TIconButton(TIcon.Back, tr("Back to browse")) {
                             if (account.signingIn) account.disconnect()
                             account.showLogin = false
                         }
-                        Text("Sign in to Twitch", color = MainText, style = ThystType.heading)
+                        Text(tr("Sign in to Twitch"), color = MainText, style = ThystType.heading)
                     }
                     HorizontalDivider(color = look.line)
                     LoginView(
@@ -1084,7 +1087,7 @@ private fun AmethystSidebar(
     onSelectShellView: (ShellView) -> Unit,
 ) {
     val look = LocalLook.current
-    val downloads = if (downloadsActive > 0) "Downloads, $downloadsActive active" else "Downloads"
+    val downloads = if (downloadsActive > 0) tr("Downloads, {0} active", downloadsActive) else tr("Downloads")
     Column(Modifier.width(if (expanded) 232.dp else 56.dp).fillMaxHeight().padding(bottom = 8.dp)) {
         // As high as the page's own top row, so that both line up.
         Row(
@@ -1093,8 +1096,8 @@ private fun AmethystSidebar(
             horizontalArrangement = if (expanded) Arrangement.spacedBy(4.dp) else Arrangement.Center,
         ) {
             if (expanded) SearchField(account, search, onSearch, onFrame = true, modifier = Modifier.weight(1f))
-            THint(if (expanded) "Collapse sidebar" else "Expand sidebar", below = true) {
-                TIconButton(TIcon.SidebarToggle, if (expanded) "Collapse sidebar" else "Expand sidebar", size = 32.dp, iconSize = 16.dp, tint = Quiet, onClick = onToggleExpand)
+            THint(if (expanded) tr("Collapse sidebar") else tr("Expand sidebar"), below = true) {
+                TIconButton(TIcon.SidebarToggle, if (expanded) tr("Collapse sidebar") else tr("Expand sidebar"), size = 32.dp, iconSize = 16.dp, tint = Quiet, onClick = onToggleExpand)
             }
         }
 
@@ -1119,14 +1122,14 @@ private fun AmethystSidebar(
 
             if (showLiveList) {
                 HorizontalDivider(Modifier.padding(vertical = 8.dp, horizontal = 10.dp), color = look.text.copy(alpha = .09f))
-                Text("Live now", color = Quiet, style = ThystType.overline, modifier = Modifier.padding(start = 10.dp, bottom = 4.dp))
+                Text(tr("Live now"), color = Quiet, style = ThystType.overline, modifier = Modifier.padding(start = 10.dp, bottom = 4.dp))
                 liveChannels.forEach { channel ->
                     val hidden = shield.view(channel, spoilerShield).title
                     SidebarLiveRow(channel, hidden) { onPlayLive(channel) }
                 }
                 if (hiddenLiveCount > 0) {
                     TButton(
-                        label = "Show $hiddenLiveCount more",
+                        label = tr("Show {0} more", hiddenLiveCount),
                         variant = ButtonVariant.Ghost,
                         compact = true,
                         modifier = Modifier.padding(top = 2.dp),
@@ -1144,8 +1147,8 @@ private fun AmethystSidebar(
                     if (downloadsActive > 0) Box(Modifier.align(Alignment.TopEnd).padding(6.dp).size(7.dp).background(look.accent, CircleShape))
                 }
             }
-            if (hasStats) THint("Watch stats") { SidebarTool(TIcon.Stats, "Watch stats", activeShellView == ShellView.Stats) { onSelectShellView(ShellView.Stats) } }
-            if (hasSettings) THint("Settings") { SidebarTool(TIcon.Settings, "Settings", activeShellView == ShellView.Settings) { onSelectShellView(ShellView.Settings) } }
+            if (hasStats) THint(tr("Watch stats")) { SidebarTool(TIcon.Stats, tr("Watch stats"), activeShellView == ShellView.Stats) { onSelectShellView(ShellView.Stats) } }
+            if (hasSettings) THint(tr("Settings")) { SidebarTool(TIcon.Settings, tr("Settings"), activeShellView == ShellView.Settings) { onSelectShellView(ShellView.Settings) } }
         }
         if (expanded) Row(Modifier.fillMaxWidth().padding(horizontal = 8.dp), horizontalArrangement = Arrangement.spacedBy(4.dp)) { tools() }
         else Column(Modifier.fillMaxWidth(), Arrangement.spacedBy(2.dp), Alignment.CenterHorizontally) { tools() }
@@ -1233,7 +1236,7 @@ private fun AmethystTopBar(
         ) {
             if (isCompact) {
                 Box {
-                    TIconButton(TIcon.Menu, "Navigation menu", size = 32.dp, iconSize = 17.dp) { navMenuOpen = true }
+                    TIconButton(TIcon.Menu, tr("Navigation menu"), size = 32.dp, iconSize = 17.dp) { navMenuOpen = true }
                     DropdownMenu(navMenuOpen, { navMenuOpen = false }) {
                         listOf(
                             TwitchSection.Following, TwitchSection.Popular, TwitchSection.Games,
@@ -1245,15 +1248,15 @@ private fun AmethystTopBar(
                             )
                         }
                         HorizontalDivider()
-                        DropdownMenuItem({ Text("Downloads") }, { navMenuOpen = false; onOpenShellView(ShellView.Downloads) })
-                        DropdownMenuItem({ Text("Watch stats") }, { navMenuOpen = false; onOpenShellView(ShellView.Stats) })
-                        DropdownMenuItem({ Text("Settings") }, { navMenuOpen = false; onOpenShellView(ShellView.Settings) })
+                        DropdownMenuItem({ Text(tr("Downloads")) }, { navMenuOpen = false; onOpenShellView(ShellView.Downloads) })
+                        DropdownMenuItem({ Text(tr("Watch stats")) }, { navMenuOpen = false; onOpenShellView(ShellView.Stats) })
+                        DropdownMenuItem({ Text(tr("Settings")) }, { navMenuOpen = false; onOpenShellView(ShellView.Settings) })
                     }
                 }
             }
 
             if (account.origin != null) {
-                TIconButton(TIcon.Back, "Back", size = 30.dp, iconSize = 16.dp) { account.back() }
+                TIconButton(TIcon.Back, tr("Back"), size = 30.dp, iconSize = 16.dp) { account.back() }
             }
 
             // Section / Page Heading
@@ -1271,23 +1274,23 @@ private fun AmethystTopBar(
                 if (!isCompact) {
                     val following = account.shelf.isFollowing(subject)
                     TButton(
-                        label = if (following) "Following" else "Follow",
+                        label = if (following) tr("Following") else tr("Follow"),
                         variant = ButtonVariant.Subtle,
                         icon = if (following) TIcon.HeartFilled else TIcon.Heart,
                         active = following,
                         compact = true,
                     ) { account.toggleFollow(subject) }
                     if (settings.liveNotices) account.notices(subject)?.let { on ->
-                        val says = if (on) "Don’t tell me when this channel goes live" else "Tell me when this channel goes live"
+                        val says = if (on) tr("Don’t tell me when this channel goes live") else tr("Tell me when this channel goes live")
                         THint(says, below = true) { TIconButton(if (on) TIcon.Bell else TIcon.BellOff, says, active = on, size = 32.dp, iconSize = 16.dp) { account.toggleNotices(subject) } }
                     }
                     if (subject.kind == HelixKind.CHANNEL) {
-                        TButton("Record", ButtonVariant.Subtle, icon = TIcon.Record, compact = true) { account.downloading = subject }
+                        TButton(tr("Record"), ButtonVariant.Subtle, icon = TIcon.Record, compact = true) { account.downloading = subject }
                     }
                 }
             }
             if (account.page.section == TwitchSection.History && account.rows.isNotEmpty() && !isCompact) {
-                TButton("Clear", ButtonVariant.Ghost, compact = true, onClick = onOpenClearHistory)
+                TButton(tr("Clear"), ButtonVariant.Ghost, compact = true, onClick = onOpenClearHistory)
             }
 
             if (!isCompact) {
@@ -1298,14 +1301,14 @@ private fun AmethystTopBar(
 
             // Right utility controls
             if (isCompact) {
-                TIconButton(TIcon.Search, "Search", active = compactSearchOpen, size = 32.dp, iconSize = 16.dp, onClick = onToggleCompactSearch)
+                TIconButton(TIcon.Search, tr("Search"), active = compactSearchOpen, size = 32.dp, iconSize = 16.dp, onClick = onToggleCompactSearch)
             } else {
-                TIconButton(TIcon.Refresh, "Refresh", size = 32.dp, iconSize = 16.dp) { account.reload() }
+                TIconButton(TIcon.Refresh, tr("Refresh"), size = 32.dp, iconSize = 16.dp) { account.reload() }
             }
 
             if (shieldActive && viewportWidth >= 860.dp) {
                 TButton(
-                    label = if (settings.spoilerShield) "Shield on" else "Shield rules",
+                    label = if (settings.spoilerShield) tr("Shield on") else tr("Shield rules"),
                     variant = ButtonVariant.Subtle,
                     icon = TIcon.Shield,
                     active = true,
@@ -1315,7 +1318,7 @@ private fun AmethystTopBar(
             } else {
                 TIconButton(
                     icon = if (shieldActive) TIcon.Shield else TIcon.ShieldOff,
-                    contentDescription = if (shieldActive) "Spoiler Shield active" else "Spoiler Shield off",
+                    contentDescription = if (shieldActive) tr("Spoiler Shield active") else tr("Spoiler Shield off"),
                     active = shieldActive,
                     size = 32.dp,
                     iconSize = 16.dp,
@@ -1324,17 +1327,17 @@ private fun AmethystTopBar(
             }
 
             Box {
-                TIconButton(TIcon.More, "More tools", size = 32.dp, iconSize = 16.dp) { toolsMenuOpen = true }
+                TIconButton(TIcon.More, tr("More tools"), size = 32.dp, iconSize = 16.dp) { toolsMenuOpen = true }
                 DropdownMenu(toolsMenuOpen, { toolsMenuOpen = false }) {
-                    if (isCompact) DropdownMenuItem({ Text("Refresh") }, { toolsMenuOpen = false; account.reload() })
-                    onOpenFile?.let { DropdownMenuItem({ Text("Open local video…") }, { toolsMenuOpen = false; it() }) }
-                    DropdownMenuItem({ Text("Offline previews") }, { toolsMenuOpen = false; onOpenPreviews() })
-                    onOpenLinks?.let { DropdownMenuItem({ Text("Saved Twitch links") }, { toolsMenuOpen = false; it() }) }
-                    onOpenHandoff?.let { DropdownMenuItem({ Text("Open VoD position…") }, { toolsMenuOpen = false; it() }) }
-                    onOpenFolder?.let { DropdownMenuItem({ Text("Shared VoD folder…") }, { toolsMenuOpen = false; it() }) }
+                    if (isCompact) DropdownMenuItem({ Text(tr("Refresh")) }, { toolsMenuOpen = false; account.reload() })
+                    onOpenFile?.let { DropdownMenuItem({ Text(tr("Open local video…")) }, { toolsMenuOpen = false; it() }) }
+                    DropdownMenuItem({ Text(tr("Offline previews")) }, { toolsMenuOpen = false; onOpenPreviews() })
+                    onOpenLinks?.let { DropdownMenuItem({ Text(tr("Saved Twitch links")) }, { toolsMenuOpen = false; it() }) }
+                    onOpenHandoff?.let { DropdownMenuItem({ Text(tr("Open VoD position…")) }, { toolsMenuOpen = false; it() }) }
+                    onOpenFolder?.let { DropdownMenuItem({ Text(tr("Shared VoD folder…")) }, { toolsMenuOpen = false; it() }) }
                     if (user != null) {
                         HorizontalDivider()
-                        DropdownMenuItem({ Text("Sign out (@${user.login})") }, { toolsMenuOpen = false; account.disconnect() })
+                        DropdownMenuItem({ Text(tr("Sign out (@{0})", user.login)) }, { toolsMenuOpen = false; account.disconnect() })
                     }
                 }
             }
@@ -1360,13 +1363,13 @@ private fun AmethystTopBar(
                         }
                     }
                     DropdownMenu(accountMenuOpen, { accountMenuOpen = false }) {
-                        DropdownMenuItem({ Text("Signed in as @${user.login}", color = Quiet) }, { accountMenuOpen = false }, enabled = false)
+                        DropdownMenuItem({ Text(tr("Signed in as @{0}", user.login), color = Quiet) }, { accountMenuOpen = false }, enabled = false)
                         HorizontalDivider()
-                        DropdownMenuItem({ Text("Sign out") }, { accountMenuOpen = false; account.disconnect() })
+                        DropdownMenuItem({ Text(tr("Sign out")) }, { accountMenuOpen = false; account.disconnect() })
                     }
                 }
             } else {
-                TButton("Sign in", ButtonVariant.Primary, compact = true) { account.showLogin = true }
+                TButton(tr("Sign in"), ButtonVariant.Primary, compact = true) { account.showLogin = true }
             }
         }
 
@@ -1377,7 +1380,7 @@ private fun AmethystTopBar(
                 horizontalArrangement = Arrangement.spacedBy(6.dp),
             ) {
                 SearchField(account, search, onSearch, onFrame = false, modifier = Modifier.weight(1f))
-                TButton("Go", ButtonVariant.Primary, compact = true, onClick = onSearch)
+                TButton(tr("Go"), ButtonVariant.Primary, compact = true, onClick = onSearch)
             }
         }
     }
@@ -1398,7 +1401,7 @@ private fun SearchField(account: TwitchAccountState, search: FocusRequester, onS
             .keepTyping()
             .focusRequester(search)
             .onFocusChanged { focused = it.isFocused }
-            .semantics { contentDescription = "Search Twitch or paste a link" }
+            .semantics { contentDescription = tr("Search Twitch or paste a link") }
             .clip(ThystShape.sm)
             .background(if (onFrame) onFrame(selected = false, hover = focused, resting = .07f) else look.control)
             .then(if (focused) Modifier.border(1.5.dp, Accent, ThystShape.sm) else Modifier)
@@ -1417,12 +1420,12 @@ private fun SearchField(account: TwitchAccountState, search: FocusRequester, onS
                 TIconGlyph(TIcon.Search, Quiet, size = 14.dp)
                 Box(Modifier.weight(1f), contentAlignment = Alignment.CenterStart) {
                     if (account.query.isEmpty()) {
-                        Text(if (onFrame) "Search or paste a link" else "Search Twitch or paste a link", color = Quiet, style = ThystType.bodySmall, maxLines = 1, overflow = TextOverflow.Ellipsis)
+                        Text(if (onFrame) tr("Search or paste a link") else tr("Search Twitch or paste a link"), color = Quiet, style = ThystType.bodySmall, maxLines = 1, overflow = TextOverflow.Ellipsis)
                     }
                     input()
                 }
                 if (account.query.isNotEmpty()) {
-                    TIconButton(TIcon.Close, "Clear search", size = 22.dp, iconSize = 12.dp) { account.query = "" }
+                    TIconButton(TIcon.Close, tr("Clear search"), size = 22.dp, iconSize = 12.dp) { account.query = "" }
                 }
                 RecentSearches(account, onSearch)
             }
@@ -1433,13 +1436,13 @@ private fun SearchField(account: TwitchAccountState, search: FocusRequester, onS
 @Composable
 private fun ClearHistoryDialog(account: TwitchAccountState, close: () -> Unit) {
     var positions by remember { mutableStateOf(false) }
-    AlertDialog(close, title = { Text("Clear history?") },
-        confirmButton = { TextButton({ close(); account.clearHistory(positions) }) { Text("Clear") } },
-        dismissButton = { TextButton(close) { Text("Cancel") } },
+    AlertDialog(close, title = { Text(tr("Clear history?")) },
+        confirmButton = { TextButton({ close(); account.clearHistory(positions) }) { Text(tr("Clear")) } },
+        dismissButton = { TextButton(close) { Text(tr("Cancel")) } },
         text = {
             Column(verticalArrangement = Arrangement.spacedBy(10.dp)) {
-                Text("This empties the list of what you watched on this PC. Watch stats are kept.")
-                SettingSwitch("Also forget where you stopped in videos", positions) { positions = it }
+                Text(tr("This empties the list of what you watched on this PC. Watch stats are kept."))
+                SettingSwitch(tr("Also forget where you stopped in videos"), positions) { positions = it }
             }
         })
 }
@@ -1453,14 +1456,14 @@ private fun LiveArchiveControls(account: TwitchAccountState) {
         verticalAlignment = Alignment.CenterVertically,
     ) {
         if (archive == null) {
-            if (account.checkingArchive) Text("Checking for a public recording…", color = Quiet, style = ThystType.caption)
-            else TButton("Check recording", ButtonVariant.Subtle, compact = true, onClick = account::checkLiveArchive)
+            if (account.checkingArchive) Text(tr("Checking for a public recording…"), color = Quiet, style = ThystType.caption)
+            else TButton(tr("Check recording"), ButtonVariant.Subtle, compact = true, onClick = account::checkLiveArchive)
             account.archiveNotice?.let { Text(it, color = Quiet, style = ThystType.caption) }
         } else {
-            TButton("Archive from start", ButtonVariant.Subtle, compact = true) { account.watchArchive(null) }
+            TButton(tr("Archive from start"), ButtonVariant.Subtle, compact = true) { account.watchArchive(null) }
             listOf(30L, 60L, 120L).forEach { seconds ->
                 val millis = seconds * 1000
-                if (archive.covers(millis)) TButton("${seconds}s behind archive", ButtonVariant.Subtle, compact = true) {
+                if (archive.covers(millis)) TButton(tr("{0}s behind archive", seconds), ButtonVariant.Subtle, compact = true) {
                     account.watchArchive(millis)
                 }
             }
@@ -1476,9 +1479,9 @@ private fun LoginView(account: TwitchAccountState, modifier: Modifier) {
             Modifier.widthIn(max = 640.dp).fillMaxWidth().clip(ThystShape.xl).background(look.card).padding(28.dp),
             verticalArrangement = Arrangement.spacedBy(14.dp),
         ) {
-            Text("See who’s live", style = ThystType.display, color = MainText)
+            Text(tr("See who’s live"), style = ThystType.display, color = MainText)
             Text(
-                "See the channels you follow on Twitch, write in chat and create clips. Watching and browsing work without an account.",
+                tr("See the channels you follow on Twitch, write in chat and create clips. Watching and browsing work without an account."),
                 style = ThystType.body, color = MainText,
             )
             val prompt = account.devicePrompt
@@ -1486,51 +1489,51 @@ private fun LoginView(account: TwitchAccountState, modifier: Modifier) {
             else if (account.signingIn) {
                 LinearProgressIndicator(Modifier.fillMaxWidth(), color = Accent)
                 Text(
-                    if (account.ownApp) "Finish signing in in your browser. This window will update automatically."
-                    else "Asking Twitch for a sign-in code…",
+                    if (account.ownApp) tr("Finish signing in in your browser. This window will update automatically.")
+                    else tr("Asking Twitch for a sign-in code…"),
                     color = Quiet, style = ThystType.body,
                 )
-                TButton("Cancel sign-in", ButtonVariant.Secondary) { account.disconnect() }
+                TButton(tr("Cancel sign-in"), ButtonVariant.Secondary) { account.disconnect() }
             } else {
                 if (account.ownApp) {
                     TwitchInput(
-                        account.clientId, "Public Twitch Client ID", Modifier.fillMaxWidth(),
+                        account.clientId, tr("Public Twitch Client ID"), Modifier.fillMaxWidth(),
                         onChange = { account.clientId = it.take(128) }, submit = account::signIn,
                     )
                     SelectionContainer {
                         Text(
-                            "Use a Public Twitch app with this exact redirect URL:\n${TwitchOAuth.REDIRECT_URI}",
+                            tr("Use a Public Twitch app with this exact redirect URL:\n{0}", TwitchOAuth.REDIRECT_URI),
                             color = Quiet, style = ThystType.bodySmall,
                         )
                     }
-                    LoginOption("Read live chat", account.wantChat) {
+                    LoginOption(tr("Read live chat"), account.wantChat) {
                         account.wantChat = it
                         if (!it) account.wantChatWrite = false
                     }
                 }
                 if (account.wantChat) LoginOption(
-                    "Allow sending chat messages and creating clips", account.wantChatWrite,
-                    "Messages and clips are posted from your Twitch account.",
+                    tr("Allow sending chat messages and creating clips"), account.wantChatWrite,
+                    tr("Messages and clips are posted from your Twitch account."),
                 ) { account.wantChatWrite = it }
                 if (account.wantChat && account.wantChatWrite) LoginOption(
-                    "Allow moderating", account.wantModerate,
-                    "For commands such as /timeout and /ban in channels where you’re a moderator.",
+                    tr("Allow moderating"), account.wantModerate,
+                    tr("For commands such as /timeout and /ban in channels where you’re a moderator."),
                 ) { account.wantModerate = it }
                 if (account.canStaySignedIn) LoginOption(
-                    "Stay signed in on this PC", account.staySignedIn,
-                    "Windows encrypts the sign-in for your Windows account.",
+                    tr("Stay signed in on this PC"), account.staySignedIn,
+                    tr("Windows encrypts the sign-in for your Windows account."),
                 ) { account.staySignedIn = it }
                 account.accountError?.let { Text(it, color = Warning, style = ThystType.body) }
                 FlowRow(horizontalArrangement = Arrangement.spacedBy(8.dp), verticalArrangement = Arrangement.spacedBy(8.dp)) {
-                    if (account.ownApp) TButton("Sign in with Twitch", ButtonVariant.Primary, onClick = account::signIn)
-                    else TButton("Sign in with a code", ButtonVariant.Primary) { account.signInWithCode() }
-                    TButton("Not now", ButtonVariant.Secondary) { account.showLogin = false }
-                    TButton(if (account.ownApp) "Use a code instead" else "Use your own Twitch app", ButtonVariant.Ghost) {
+                    if (account.ownApp) TButton(tr("Sign in with Twitch"), ButtonVariant.Primary, onClick = account::signIn)
+                    else TButton(tr("Sign in with a code"), ButtonVariant.Primary) { account.signInWithCode() }
+                    TButton(tr("Not now"), ButtonVariant.Secondary) { account.showLogin = false }
+                    TButton(if (account.ownApp) tr("Use a code instead") else tr("Use your own Twitch app"), ButtonVariant.Ghost) {
                         account.ownApp = !account.ownApp
                     }
                 }
                 Text(
-                    "Your password stays with Twitch." + if (account.canStaySignedIn) "" else " The sign-in is kept in memory until you quit.",
+                    tr("Your password stays with Twitch.") + if (account.canStaySignedIn) "" else " " + tr("The sign-in is kept in memory until you quit."),
                     color = Quiet, style = ThystType.caption,
                 )
             }
@@ -1538,7 +1541,7 @@ private fun LoginView(account: TwitchAccountState, modifier: Modifier) {
         if (!account.signingIn) {
             Spacer(Modifier.height(16.dp))
             Text(
-                "You can browse, watch and follow channels on this computer without signing in.",
+                tr("You can browse, watch and follow channels on this computer without signing in."),
                 color = Quiet, style = ThystType.bodySmall,
             )
         }
@@ -1549,18 +1552,18 @@ private fun LoginView(account: TwitchAccountState, modifier: Modifier) {
 @Composable
 private fun DeviceCodeView(prompt: TwitchDevicePrompt, cancel: () -> Unit) {
     var browserError by remember(prompt) { mutableStateOf(false) }
-    Text("Confirm this code on twitch.tv", color = MainText, style = ThystType.title)
+    Text(tr("Confirm this code on twitch.tv"), color = MainText, style = ThystType.title)
     SelectionContainer {
         Text(prompt.userCode, color = Accent, style = ThystType.metric.copy(fontSize = 36.sp, letterSpacing = 4.sp))
     }
-    Text("Your browser should open by itself. Approve only if the page shows this exact code.", color = Quiet, style = ThystType.body)
+    Text(tr("Your browser should open by itself. Approve only if the page shows this exact code."), color = Quiet, style = ThystType.body)
     LinearProgressIndicator(Modifier.fillMaxWidth(), color = Accent)
-    if (browserError) Text("Couldn’t open your browser. Go to twitch.tv/activate and enter the code.", color = Warning, style = ThystType.bodySmall)
+    if (browserError) Text(tr("Couldn’t open your browser. Go to twitch.tv/activate and enter the code."), color = Warning, style = ThystType.bodySmall)
     Row(horizontalArrangement = Arrangement.spacedBy(8.dp)) {
-        TButton("Open twitch.tv again", ButtonVariant.Primary, trailingIcon = TIcon.ExternalLink) {
+        TButton(tr("Open twitch.tv again"), ButtonVariant.Primary, trailingIcon = TIcon.ExternalLink) {
             browserError = runCatching { java.awt.Desktop.getDesktop().browse(prompt.url) }.isFailure
         }
-        TButton("Cancel sign-in", ButtonVariant.Secondary, onClick = cancel)
+        TButton(tr("Cancel sign-in"), ButtonVariant.Secondary, onClick = cancel)
     }
 }
 
@@ -1633,24 +1636,24 @@ private fun ColumnScope.Catalog(
             horizontalArrangement = Arrangement.spacedBy(8.dp),
         ) {
             Text(
-                accountProblem ?: "Restoring your sign-in…",
+                accountProblem ?: tr("Restoring your sign-in…"),
                 color = if (accountProblem != null) Warning else Quiet,
                 style = ThystType.bodySmall,
                 modifier = Modifier.weight(1f),
             )
-            if (accountProblem != null) TButton("Sign in", ButtonVariant.Primary, compact = true) { account.showLogin = true }
+            if (accountProblem != null) TButton(tr("Sign in"), ButtonVariant.Primary, compact = true) { account.showLogin = true }
         }
     }
 
     BrowseBar(account)
 
-    if (browserError) Text("Couldn’t open your default browser.", color = Warning, style = ThystType.bodySmall, modifier = Modifier.padding(bottom = 8.dp))
+    if (browserError) Text(tr("Couldn’t open your default browser."), color = Warning, style = ThystType.bodySmall, modifier = Modifier.padding(bottom = 8.dp))
 
     val about = account.about
     if (about != null) AboutPage(about, account::openTeam, Modifier.weight(1f))
     else if (account.loading) {
         LinearProgressIndicator(Modifier.fillMaxWidth(), color = Accent)
-        Text("Loading from Twitch…", color = Quiet, style = ThystType.bodySmall, modifier = Modifier.padding(vertical = 16.dp))
+        Text(tr("Loading from Twitch…"), color = Quiet, style = ThystType.bodySmall, modifier = Modifier.padding(vertical = 16.dp))
     } else if (account.rows.isEmpty()) {
         val error = account.pageError
         Column(
@@ -1662,20 +1665,20 @@ private fun ColumnScope.Catalog(
         ) {
             Text(
                 error ?: when (account.page.section) {
-                    TwitchSection.Following -> "Nobody you follow is live right now. Try Popular or browse your channels."
-                    TwitchSection.Channels -> "You don’t follow any channels yet. Use Follow on any channel to keep it here."
-                    TwitchSection.Saved -> "Nothing saved yet. Use Save on a video or clip to keep it here."
-                    TwitchSection.History -> "Streams and videos you watch appear here. History stays on this computer."
-                    TwitchSection.NewVideos -> "The channels you follow have no videos."
-                    TwitchSection.MyGames -> "You don’t follow any games yet. Use Follow on a game to keep it here."
-                    TwitchSection.Search, TwitchSection.SearchStreams, TwitchSection.SearchVideos, TwitchSection.SearchGames -> "No results. Try a different name."
-                    else -> if (account.page.options == BrowseOptions()) "There’s nothing to show here right now." else "Nothing fits what you chose above."
+                    TwitchSection.Following -> tr("Nobody you follow is live right now. Try Popular or browse your channels.")
+                    TwitchSection.Channels -> tr("You don’t follow any channels yet. Use Follow on any channel to keep it here.")
+                    TwitchSection.Saved -> tr("Nothing saved yet. Use Save on a video or clip to keep it here.")
+                    TwitchSection.History -> tr("Streams and videos you watch appear here. History stays on this computer.")
+                    TwitchSection.NewVideos -> tr("The channels you follow have no videos.")
+                    TwitchSection.MyGames -> tr("You don’t follow any games yet. Use Follow on a game to keep it here.")
+                    TwitchSection.Search, TwitchSection.SearchStreams, TwitchSection.SearchVideos, TwitchSection.SearchGames -> tr("No results. Try a different name.")
+                    else -> if (account.page.options == BrowseOptions()) tr("There’s nothing to show here right now.") else tr("Nothing fits what you chose above.")
                 },
                 color = if (error == null) Quiet else Warning,
                 style = ThystType.body,
             )
-            if (error != null) TButton("Retry", ButtonVariant.Primary) { account.reload() }
-            else TButton("Browse popular streams", ButtonVariant.Primary) { account.load(CatalogPage(TwitchSection.Popular)) }
+            if (error != null) TButton(tr("Retry"), ButtonVariant.Primary) { account.reload() }
+            else TButton(tr("Browse popular streams"), ButtonVariant.Primary) { account.load(CatalogPage(TwitchSection.Popular)) }
         }
     } else {
         val allowChat = user != null && "user:read:chat" in user.scopes
@@ -1753,7 +1756,7 @@ private fun ColumnScope.Catalog(
                         if (problem == null) LinearProgressIndicator(Modifier.fillMaxWidth(), color = Accent)
                         else Row(verticalAlignment = Alignment.CenterVertically, horizontalArrangement = Arrangement.spacedBy(10.dp)) {
                             Text(problem, color = Warning, style = ThystType.bodySmall)
-                            TButton("Retry", ButtonVariant.Primary, compact = true, onClick = account::loadMore)
+                            TButton(tr("Retry"), ButtonVariant.Primary, compact = true, onClick = account::loadMore)
                         }
                     }
                 }
@@ -1813,10 +1816,10 @@ private fun CatalogCard(
         else (onWatch ?: onOpen)()
     }
     val openLabel = when {
-        game -> "Browse ${item.title}"
-        onWatch != null -> "Watch ${item.title}"
-        channel -> "Open ${item.title} videos"
-        else -> "Open on Twitch"
+        game -> tr("Browse {0}", item.title)
+        onWatch != null -> tr("Watch {0}", item.title)
+        channel -> tr("Open {0} videos", item.title)
+        else -> tr("Open on Twitch")
     }
 
     if (game) {
@@ -1881,14 +1884,14 @@ private fun CatalogCard(
 
             // One label with all there is to know, away from the corners where streamers put their camera.
             val kind = when {
-                item.live -> "Live".takeIf { spoilers.title || item.viewers == null }
+                item.live -> tr("Live").takeIf { spoilers.title || item.viewers == null }
                 keeps && item.expiresAt != null -> keptFor(item.expiresAt)
-                item.kind == HelixKind.CLIP -> "Clip"
-                item.kind == HelixKind.CHANNEL -> "Offline"
+                item.kind == HelixKind.CLIP -> tr("Clip")
+                item.kind == HelixKind.CHANNEL -> tr("Offline")
                 else -> null
             }
             val facts = if (spoilers.title) emptyList() else listOfNotNull(
-                item.viewers?.let { if (item.live) compactCount(it) else "${compactCount(it)} views" }, time,
+                item.viewers?.let { if (item.live) compactCount(it) else tr("{0} views", compactCount(it)) }, time,
             )
             (listOfNotNull(kind) + facts).joinToString(" · ").takeIf { it.isNotBlank() }?.let {
                 TMediaPill(it, Modifier.align(Alignment.TopStart).padding(8.dp), live = item.live)
@@ -1913,14 +1916,14 @@ private fun CatalogCard(
                 if (spoilers.title) {
                     // When Spoiler Shield is active, elevate channel identity cleanly with zero redundant "Title hidden" filler or blank lines
                     Text(
-                        if (channel) item.title else "@${item.login}".ifBlank { "Channel" },
+                        if (channel) item.title else "@${item.login}".ifBlank { tr("Channel") },
                         color = MainText,
                         style = ThystType.title,
                         maxLines = 1,
                         overflow = TextOverflow.Ellipsis,
                     )
                     Text(
-                        item.gameName.ifBlank { "Spoilers hidden" },
+                        item.gameName.ifBlank { tr("Spoilers hidden") },
                         color = Quiet,
                         style = ThystType.bodySmall,
                         maxLines = 1,
@@ -1951,48 +1954,48 @@ private fun CatalogCard(
             Box {
                 TIconButton(
                     icon = TIcon.More,
-                    contentDescription = "More actions for ${item.title}",
+                    contentDescription = tr("More actions for {0}", item.title),
                     size = 28.dp,
                     iconSize = 15.dp,
                     tint = Quiet,
                 ) { menuOpen = true }
                 DropdownMenu(menuOpen, { menuOpen = false }) {
                     DropdownMenuItem(
-                        text = { Text(if (onWatch != null) "Watch now" else if (channel) "Browse videos" else "Open on Twitch ↗") },
+                        text = { Text(if (onWatch != null) tr("Watch now") else if (channel) tr("Browse videos") else tr("Open on Twitch ↗")) },
                         onClick = { menuOpen = false; open() },
                     )
                     onFollow?.let { follow ->
                         DropdownMenuItem(
-                            text = { Text(if (following) "Unfollow" else "Follow") },
+                            text = { Text(if (following) tr("Unfollow") else tr("Follow")) },
                             onClick = { menuOpen = false; follow() },
                         )
                     }
-                    if (notices != null) DropdownMenuItem({ Text(if (notices) "Don’t tell me when it’s live" else "Tell me when it’s live") }, { menuOpen = false; onNotices() })
+                    if (notices != null) DropdownMenuItem({ Text(if (notices) tr("Don’t tell me when it’s live") else tr("Tell me when it’s live")) }, { menuOpen = false; onNotices() })
                     if (channel || openChannel) {
                         if (onWatch != null || openChannel) {
-                            DropdownMenuItem({ Text("Channel videos") }, { menuOpen = false; drill(TwitchSection.Videos) })
+                            DropdownMenuItem({ Text(tr("Channel videos")) }, { menuOpen = false; drill(TwitchSection.Videos) })
                         }
                         if (channel) {
-                            DropdownMenuItem({ Text("Channel clips") }, { menuOpen = false; drill(TwitchSection.Clips) })
-                            DropdownMenuItem({ Text("Similar channels") }, { menuOpen = false; drill(TwitchSection.Similar) })
-                            DropdownMenuItem({ Text("About channel") }, { menuOpen = false; drill(TwitchSection.About) })
+                            DropdownMenuItem({ Text(tr("Channel clips")) }, { menuOpen = false; drill(TwitchSection.Clips) })
+                            DropdownMenuItem({ Text(tr("Similar channels")) }, { menuOpen = false; drill(TwitchSection.Similar) })
+                            DropdownMenuItem({ Text(tr("About channel")) }, { menuOpen = false; drill(TwitchSection.About) })
                         }
                     }
                     if (channel && allowChat) {
-                        DropdownMenuItem({ Text("Open live chat") }, { menuOpen = false; chat() })
+                        DropdownMenuItem({ Text(tr("Open live chat")) }, { menuOpen = false; chat() })
                     }
                     onSave?.let { save ->
-                        DropdownMenuItem({ Text(if (saved) "Remove from Saved" else "Save for later") }, { menuOpen = false; save() })
+                        DropdownMenuItem({ Text(if (saved) tr("Remove from Saved") else tr("Save for later")) }, { menuOpen = false; save() })
                     }
                     onDownload?.let { dl ->
-                        DropdownMenuItem({ Text(if (item.live) "Record stream…" else "Download…") }, { menuOpen = false; dl() })
+                        DropdownMenuItem({ Text(if (item.live) tr("Record stream…") else tr("Download…")) }, { menuOpen = false; dl() })
                     }
                     HorizontalDivider()
                     DropdownMenuItem(
-                        text = { Text(if (spoilers.covered) "Spoiler Shield options…" else "Hide spoilers…") },
+                        text = { Text(if (spoilers.covered) tr("Spoiler Shield options…") else tr("Hide spoilers…")) },
                         onClick = { menuOpen = false; spoilerMenu = true },
                     )
-                    DropdownMenuItem({ Text("Open on Twitch ↗") }, { menuOpen = false; onOpen() })
+                    DropdownMenuItem({ Text(tr("Open on Twitch ↗")) }, { menuOpen = false; onOpen() })
                 }
                 SpoilerMenu(shield, item, spoilers, spoilerMenu) { spoilerMenu = false }
             }
@@ -2015,13 +2018,13 @@ private fun Spotlight(item: HelixItem, spoilers: SpoilerView, following: Boolean
         Box(
             Modifier.fillMaxHeight().aspectRatio(16f / 9f).clip(ThystShape.xl).background(look.control)
                 .pointerHoverIcon(PointerIcon.Hand)
-                .clickable(source, null, role = Role.Button, onClickLabel = "Watch ${item.title}", onClick = onWatch),
+                .clickable(source, null, role = Role.Button, onClickLabel = tr("Watch {0}", item.title), onClick = onWatch),
             contentAlignment = Alignment.Center,
         ) {
             if (spoilers.thumbnail) SpoilerThumbnailPlaceholder()
             else if (picture != null) Image(picture, null, Modifier.fillMaxSize().scale(1f + .02f * lift), contentScale = ContentScale.Crop, filterQuality = FilterQuality.Medium)
-            val facts = if (spoilers.title) null else listOfNotNull(item.viewers?.let { "${compactCount(it)} viewers" }, uptime(item.startedAt)).joinToString(" · ")
-            TMediaPill(facts?.ifBlank { null } ?: "Live", Modifier.align(Alignment.TopStart).padding(10.dp), live = true)
+            val facts = if (spoilers.title) null else listOfNotNull(item.viewers?.let { tr("{0} viewers", compactCount(it)) }, uptime(item.startedAt)).joinToString(" · ")
+            TMediaPill(facts?.ifBlank { null } ?: tr("Live"), Modifier.align(Alignment.TopStart).padding(10.dp), live = true)
         }
         Column(Modifier.weight(1f), verticalArrangement = Arrangement.spacedBy(14.dp)) {
             Row(verticalAlignment = Alignment.CenterVertically, horizontalArrangement = Arrangement.spacedBy(10.dp)) {
@@ -2033,9 +2036,9 @@ private fun Spotlight(item: HelixItem, spoilers: SpoilerView, following: Boolean
             }
             if (!spoilers.title) Text(streamHeadline(item), color = look.text, style = ThystType.display, maxLines = 3, overflow = TextOverflow.Ellipsis)
             Row(verticalAlignment = Alignment.CenterVertically, horizontalArrangement = Arrangement.spacedBy(8.dp)) {
-                TButton("Watch", ButtonVariant.Primary, icon = TIcon.Play, onClick = onWatch)
-                TButton(if (following) "Following" else "Follow", ButtonVariant.Secondary, icon = if (following) TIcon.HeartFilled else TIcon.Heart, onClick = onFollow)
-                TIconButton(TIcon.Info, "About ${item.title}", size = 32.dp, tint = look.quiet, onClick = onAbout)
+                TButton(tr("Watch"), ButtonVariant.Primary, icon = TIcon.Play, onClick = onWatch)
+                TButton(if (following) tr("Following") else tr("Follow"), ButtonVariant.Secondary, icon = if (following) TIcon.HeartFilled else TIcon.Heart, onClick = onFollow)
+                TIconButton(TIcon.Info, tr("About {0}", item.title), size = 32.dp, tint = look.quiet, onClick = onAbout)
             }
         }
     }
@@ -2049,7 +2052,7 @@ private fun SpoilerThumbnailPlaceholder() {
         Modifier.fillMaxSize().background(look.control), Arrangement.spacedBy(6.dp, Alignment.CenterVertically), Alignment.CenterHorizontally,
     ) {
         TIconGlyph(TIcon.Shield, look.quiet, size = 20.dp)
-        Text("Preview hidden", color = look.quiet, style = ThystType.caption)
+        Text(tr("Preview hidden"), color = look.quiet, style = ThystType.caption)
     }
 }
 
@@ -2116,15 +2119,15 @@ private fun GameCoverCard(
             Column(Modifier.weight(1f), verticalArrangement = Arrangement.spacedBy(2.dp)) {
                 Text(item.title, color = MainText, style = ThystType.cardTitle, maxLines = 2, overflow = TextOverflow.Ellipsis)
                 item.viewers?.let {
-                    Text("${compactCount(it)} viewers", color = Quiet, style = ThystType.caption, maxLines = 1)
+                    Text(tr("{0} viewers", compactCount(it)), color = Quiet, style = ThystType.caption, maxLines = 1)
                 }
             }
             if (onFollow != null) {
                 Box {
-                    TIconButton(TIcon.More, "More options for ${item.title}", size = 24.dp, iconSize = 14.dp, tint = Quiet) { menuOpen = true }
+                    TIconButton(TIcon.More, tr("More options for {0}", item.title), size = 24.dp, iconSize = 14.dp, tint = Quiet) { menuOpen = true }
                     DropdownMenu(menuOpen, { menuOpen = false }) {
-                        DropdownMenuItem({ Text("Browse live streams") }, { menuOpen = false; onOpen() })
-                        DropdownMenuItem({ Text(if (following) "Unfollow game" else "Follow game") }, { menuOpen = false; onFollow() })
+                        DropdownMenuItem({ Text(tr("Browse live streams")) }, { menuOpen = false; onOpen() })
+                        DropdownMenuItem({ Text(if (following) tr("Unfollow game") else tr("Follow game")) }, { menuOpen = false; onFollow() })
                     }
                 }
             }

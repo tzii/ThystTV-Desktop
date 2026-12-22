@@ -100,13 +100,13 @@ internal class UpdateClient(
                     .let { it.statusCode() to it.body().use { body -> body.readNBytes(MAX_JSON) } }
             }
         } catch (e: IOException) {
-            throw UpdateProblem("Couldn’t reach GitHub. Check your connection.")
+            throw UpdateProblem(tr("Couldn’t reach GitHub. Check your connection."))
         }
         return when (response.first) {
-            200 -> parse(response.second.toString(Charsets.UTF_8)) ?: throw UpdateProblem("GitHub sent an answer ThystTV can’t read.")
+            200 -> parse(response.second.toString(Charsets.UTF_8)) ?: throw UpdateProblem(tr("GitHub sent an answer ThystTV can’t read."))
             404 -> null
-            403, 429 -> throw UpdateProblem("GitHub is answering too many requests. Try again later.")
-            else -> throw UpdateProblem("GitHub didn’t answer (${response.first}). Try again later.")
+            403, 429 -> throw UpdateProblem(tr("GitHub is answering too many requests. Try again later."))
+            else -> throw UpdateProblem(tr("GitHub didn’t answer ({0}). Try again later.", response.first))
         }
     }
 
@@ -127,14 +127,14 @@ internal class UpdateClient(
 
     /** Saves the release's ZIP and checks it against the checksum GitHub lists for it. */
     suspend fun download(release: AppRelease, target: Path, progress: (Float) -> Unit) {
-        val expected = release.sha256 ?: throw UpdateProblem("GitHub lists no checksum for this version. Download it from its page instead.")
+        val expected = release.sha256 ?: throw UpdateProblem(tr("GitHub lists no checksum for this version. Download it from its page instead."))
         val digest = MessageDigest.getInstance("SHA-256")
         val size = try {
             runInterruptible(Dispatchers.IO) {
                 val response = http.send(HttpRequest.newBuilder(URI.create(release.zip)).timeout(Duration.ofSeconds(30))
                     .header("User-Agent", "ThystTV-Desktop").build(), HttpResponse.BodyHandlers.ofInputStream())
                 response.body().use { body ->
-                    if (response.statusCode() != 200) throw UpdateProblem("The download didn’t start (${response.statusCode()}). Try again later.")
+                    if (response.statusCode() != 200) throw UpdateProblem(tr("The download didn’t start ({0}). Try again later.", response.statusCode()))
                     val input = DigestInputStream(body, digest)
                     Files.newOutputStream(target).use { output ->
                         val buffer = ByteArray(1 shl 16)
@@ -154,10 +154,10 @@ internal class UpdateClient(
         } catch (e: UpdateProblem) {
             throw e
         } catch (e: IOException) {
-            throw UpdateProblem("The download stopped. Check your connection and the free space, then try again.")
+            throw UpdateProblem(tr("The download stopped. Check your connection and the free space, then try again."))
         }
         if (size != release.size || digest.digest().joinToString("") { "%02x".format(it) } != expected)
-            throw UpdateProblem("The downloaded file is damaged. Try again.")
+            throw UpdateProblem(tr("The downloaded file is damaged. Try again."))
     }
 
     private companion object {
@@ -187,9 +187,9 @@ internal class UpdateFolder(private val app: Path) {
 
     fun start() {
         clear()
-        if (folder.resolve("old").exists() || fresh.exists()) throw UpdateProblem("What the last update left behind is still in use. Restart your PC and try again.")
+        if (folder.resolve("old").exists() || fresh.exists()) throw UpdateProblem(tr("What the last update left behind is still in use. Restart your PC and try again."))
         try { Files.createDirectories(folder) } catch (_: IOException) {
-            throw UpdateProblem("ThystTV can’t write to its own folder. Download the new version from its page instead.")
+            throw UpdateProblem(tr("ThystTV can’t write to its own folder. Download the new version from its page instead."))
         }
     }
 
@@ -200,7 +200,7 @@ internal class UpdateFolder(private val app: Path) {
                 while (true) {
                     val entry = input.nextEntry ?: break
                     val target = fresh.resolve(entry.name.substringAfter('/', "")).normalize()
-                    if (!target.startsWith(fresh)) throw UpdateProblem("The new version’s ZIP isn’t what ThystTV expects.")
+                    if (!target.startsWith(fresh)) throw UpdateProblem(tr("The new version’s ZIP isn’t what ThystTV expects."))
                     if (entry.isDirectory) { Files.createDirectories(target); continue }
                     Files.createDirectories(target.parent)
                     Files.newOutputStream(target).use { output ->
@@ -209,23 +209,23 @@ internal class UpdateFolder(private val app: Path) {
                             val read = input.read(buffer)
                             if (read < 0) break
                             bytes += read
-                            if (bytes > MAX_UNPACKED) throw UpdateProblem("The new version’s ZIP isn’t what ThystTV expects.")
+                            if (bytes > MAX_UNPACKED) throw UpdateProblem(tr("The new version’s ZIP isn’t what ThystTV expects."))
                             output.write(buffer, 0, read)
                         }
                     }
                 }
             }
             val parts = listOf("Start-ThystTV.cmd", "runtime/bin/javaw.exe", "app/$INSTALL")
-            if (parts.any { !fresh.resolve(it).isRegularFile() }) throw UpdateProblem("The new version’s ZIP isn’t what ThystTV expects.")
+            if (parts.any { !fresh.resolve(it).isRegularFile() }) throw UpdateProblem(tr("The new version’s ZIP isn’t what ThystTV expects."))
             // It runs from outside the folders it moves.
             Files.copy(fresh.resolve("app/$INSTALL"), folder.resolve(INSTALL), REPLACE_EXISTING)
             zip.deleteIfExists()
         } catch (e: UpdateProblem) {
             throw e
         } catch (_: IOException) {
-            throw UpdateProblem("The new version couldn’t be unpacked. Check the free space and try again.")
+            throw UpdateProblem(tr("The new version couldn’t be unpacked. Check the free space and try again."))
         } catch (_: IllegalArgumentException) {
-            throw UpdateProblem("The new version’s ZIP isn’t what ThystTV expects.")
+            throw UpdateProblem(tr("The new version’s ZIP isn’t what ThystTV expects."))
         }
     }
 
@@ -295,10 +295,10 @@ internal class AppUpdates(
     suspend fun afterStart(settleMillis: Long = 60_000) {
         val folder = folder ?: return
         if (runInterruptible(Dispatchers.IO) { folder.failed() }) {
-            state = UpdateState.Failed("The update couldn’t be installed, because some of ThystTV’s files were still in use. Version $version is unchanged.")
+            state = UpdateState.Failed(tr("The update couldn’t be installed, because some of ThystTV’s files were still in use. Version {0} is unchanged.", version))
             showing = true
         } else if (runInterruptible(Dispatchers.IO) { folder.interrupted() }) {
-            state = UpdateState.Failed("The last update was cut off before it was finished. Check for updates to install it again.")
+            state = UpdateState.Failed(tr("The last update was cut off before it was finished. Check for updates to install it again."))
             showing = true
             return // Nothing is removed yet, in case something is missing.
         }
@@ -353,47 +353,47 @@ internal fun UpdateDialog(updates: AppUpdates, recording: Boolean, onRestart: ()
         onDismissRequest = updates::dismiss,
         title = {
             Text(when (state) {
-                is UpdateState.Available -> "ThystTV ${state.release.version} is available"
-                is UpdateState.Downloading -> "Downloading ThystTV ${state.release.version}"
-                is UpdateState.Ready -> "ThystTV ${state.release.version} is ready"
-                is UpdateState.Failed -> "Update"
-                is UpdateState.Current -> "You’re up to date"
-                else -> "Looking for updates…"
+                is UpdateState.Available -> tr("ThystTV {0} is available", state.release.version)
+                is UpdateState.Downloading -> tr("Downloading ThystTV {0}", state.release.version)
+                is UpdateState.Ready -> tr("ThystTV {0} is ready", state.release.version)
+                is UpdateState.Failed -> tr("Update")
+                is UpdateState.Current -> tr("You’re up to date")
+                else -> tr("Looking for updates…")
             })
         },
         text = {
             Column(Modifier.fillMaxWidth(), verticalArrangement = Arrangement.spacedBy(10.dp)) {
                 when (state) {
                     is UpdateState.Available -> {
-                        Text("You have ${AppVersion.current}. The download is ${sizeText(state.release.size)}.", color = LocalLook.current.quiet, fontSize = 13.sp)
+                        Text(tr("You have {0}. The download is {1}.", AppVersion.current, sizeText(state.release.size)), color = LocalLook.current.quiet, fontSize = 13.sp)
                         if (state.release.notes.isNotEmpty()) ReleaseNotes(state.release.notes, Modifier.heightIn(max = 300.dp).verticalScroll(rememberScrollState()))
                     }
                     is UpdateState.Downloading -> {
                         LinearProgressIndicator({ state.done }, Modifier.fillMaxWidth())
-                        Text(if (state.done < 1f) "You can keep watching." else "Unpacking…", color = LocalLook.current.quiet, fontSize = 13.sp)
+                        Text(if (state.done < 1f) tr("You can keep watching.") else tr("Unpacking…"), color = LocalLook.current.quiet, fontSize = 13.sp)
                     }
-                    is UpdateState.Ready -> Text(if (recording) "Finish your recording first, then restart ThystTV from Settings." else "ThystTV closes, replaces its files and starts again. Your data stays.")
+                    is UpdateState.Ready -> Text(if (recording) tr("Finish your recording first, then restart ThystTV from Settings.") else tr("ThystTV closes, replaces its files and starts again. Your data stays."))
                     is UpdateState.Failed -> Text(state.message)
-                    is UpdateState.Current -> Text(if (state.published) "ThystTV ${AppVersion.current} is the newest version." else "Nothing newer than ${AppVersion.current} has been published.")
+                    is UpdateState.Current -> Text(if (state.published) tr("ThystTV {0} is the newest version.", AppVersion.current) else tr("Nothing newer than {0} has been published.", AppVersion.current))
                     else -> LinearProgressIndicator(Modifier.fillMaxWidth())
                 }
             }
         },
         confirmButton = {
             when (state) {
-                is UpdateState.Available -> if (updates.canInstall && state.release.sha256 != null) Button({ updates.download(state.release) }) { Text("Download") }
-                    else Button({ open(state.release.page) }) { Text("Open its page ↗") }
-                is UpdateState.Ready -> Button(onRestart, enabled = !recording) { Text("Restart now") }
-                is UpdateState.Failed -> state.page?.let { TextButton({ open(it) }) { Text("Open its page ↗") } }
+                is UpdateState.Available -> if (updates.canInstall && state.release.sha256 != null) Button({ updates.download(state.release) }) { Text(tr("Download")) }
+                    else Button({ open(state.release.page) }) { Text(tr("Open its page ↗")) }
+                is UpdateState.Ready -> Button(onRestart, enabled = !recording) { Text(tr("Restart now")) }
+                is UpdateState.Failed -> state.page?.let { TextButton({ open(it) }) { Text(tr("Open its page ↗")) } }
                 else -> Unit
             }
         },
         dismissButton = {
             TextButton(updates::dismiss) { Text(when (state) {
-                is UpdateState.Available, is UpdateState.Ready -> "Later"
-                is UpdateState.Downloading -> "Hide"
-                UpdateState.Checking -> "Cancel"
-                else -> "Close"
+                is UpdateState.Available, is UpdateState.Ready -> tr("Later")
+                is UpdateState.Downloading -> tr("Hide")
+                UpdateState.Checking -> tr("Cancel")
+                else -> tr("Close")
             }) }
         },
     )
@@ -403,11 +403,11 @@ internal fun UpdateDialog(updates: AppUpdates, recording: Boolean, onRestart: ()
 internal fun UpdateSection(updates: AppUpdates) {
     val ready = updates.state is UpdateState.Ready
     SettingLine()
-    SettingRow("ThystTV Desktop ${AppVersion.current}") {
+    SettingRow(tr("ThystTV Desktop {0}", AppVersion.current)) {
         TButton(when (updates.state) {
-            is UpdateState.Downloading -> "Downloading the new version…"
-            is UpdateState.Ready -> "Restart to update"
-            else -> "Check for updates"
+            is UpdateState.Downloading -> tr("Downloading the new version…")
+            is UpdateState.Ready -> tr("Restart to update")
+            else -> tr("Check for updates")
         }, if (ready) ButtonVariant.Primary else ButtonVariant.Secondary, compact = true) { updates.check() }
     }
 }

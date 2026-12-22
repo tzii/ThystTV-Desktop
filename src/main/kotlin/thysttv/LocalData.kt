@@ -36,7 +36,7 @@ internal fun claimDataFolder(file: Path = LocalData.path("app.lock"), waitMillis
 }
 
 internal fun sayAlreadyOpen() {
-    say("ThystTV is already open.")
+    say(tr("ThystTV is already open."))
     exitProcess(0)
 }
 

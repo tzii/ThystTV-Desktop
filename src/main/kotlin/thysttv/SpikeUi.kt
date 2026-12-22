@@ -78,8 +78,9 @@ private val Panel @Composable get() = LocalLook.current.card
 private val Accent @Composable get() = LocalLook.current.accent
 private val Muted @Composable get() = LocalLook.current.quiet
 private val Paper @Composable get() = LocalLook.current.text
-private enum class ChatStyle(val label: String) { Docked("Docked"), Shade("Shade"), Clear("Clear"), Solid("Solid"), Off("Off");
+private enum class ChatStyle(private val text: String) { Docked(word("Docked")), Shade(word("Shade")), Clear(word("Clear|see-through")), Solid(word("Solid")), Off(word("Off"));
 
+    val label get() = tr(text)
     val floats get() = this != Docked && this != Off
 }
 
@@ -120,7 +121,7 @@ internal data class ChatFrame(val left: Float, val top: Float, val width: Float,
     ).bounded()
 }
 
-private val playbackChoices = listOf("Video", "Audio only", "Chat only")
+private val playbackChoices = listOf(word("Video"), word("Audio only"), word("Chat only"))
 private val stampFormat = DateTimeFormatter.ofPattern("HH:mm:ss").withZone(ZoneId.systemDefault())
 
 @Composable
@@ -307,27 +308,27 @@ internal fun SpikeUi(
                     horizontalArrangement = Arrangement.spacedBy(6.dp),
                 ) {
                     if (fullscreen && onBack != null) {
-                        TIconButton(TIcon.Back, "Back to library", size = 32.dp, iconSize = 17.dp, strokeWidth = 2.0f, onClick = onBack)
+                        TIconButton(TIcon.Back, tr("Back to library"), size = 32.dp, iconSize = 17.dp, strokeWidth = 2.0f, onClick = onBack)
                     }
                     if (!chatOnly) {
                         // Sole filled amethyst primary control in the player
                         TIconButton(
                             icon = if (playing) TIcon.Pause else TIcon.Play,
-                            contentDescription = if (playing) "Pause" else "Play",
+                            contentDescription = if (playing) tr("Pause") else tr("Play"),
                             highlight = true,
                             size = 34.dp,
                             iconSize = 16.dp,
                             shape = CircleShape,
                             onClick = onPlayPause,
                         )
-                        TIconButton(TIcon.Replay, "Restart playback", size = 32.dp, iconSize = 17.dp, strokeWidth = 2.0f, onClick = onRestart)
+                        TIconButton(TIcon.Replay, tr("Restart playback"), size = 32.dp, iconSize = 17.dp, strokeWidth = 2.0f, onClick = onRestart)
                         TIconButton(
                             icon = when {
                                 quiet -> TIcon.VolumeMute
                                 level < 50 -> TIcon.VolumeLow
                                 else -> TIcon.VolumeHigh
                             },
-                            contentDescription = if (quiet) "Unmute stream" else "Mute stream",
+                            contentDescription = if (quiet) tr("Unmute stream") else tr("Mute stream"),
                             size = 32.dp,
                             iconSize = 17.dp,
                             strokeWidth = 2.0f,
@@ -361,7 +362,7 @@ internal fun SpikeUi(
                     if (onToggleSpoilers != null && !chatOnly) {
                         TIconButton(
                             icon = if (spoilerShield) TIcon.Shield else TIcon.ShieldOff,
-                            contentDescription = if (spoilerShield) "Spoiler Shield on (click to disable)" else "Spoiler Shield off (click to enable)",
+                            contentDescription = if (spoilerShield) tr("Spoiler Shield on (click to disable)") else tr("Spoiler Shield off (click to enable)"),
                             tint = if (spoilerShield) Accent else Muted,
                             size = 32.dp,
                             iconSize = 17.dp,
@@ -384,10 +385,10 @@ internal fun SpikeUi(
                         )
                     }
                     if (fullscreen && onInfo != null) {
-                        TIconButton(TIcon.Info, "About this channel", size = 32.dp, iconSize = 17.dp, strokeWidth = 2.0f, onClick = onInfo)
+                        TIconButton(TIcon.Info, tr("About this channel"), size = 32.dp, iconSize = 17.dp, strokeWidth = 2.0f, onClick = onInfo)
                     }
                     if (onEnableLiveChat != null && liveChat == null && localFile) {
-                        TButton("Show ${liveChatTitle ?: "live chat"}", ButtonVariant.Subtle, icon = TIcon.Chat, compact = true) {
+                        TButton(tr("Show {0}", liveChatTitle ?: tr("live chat")), ButtonVariant.Subtle, icon = TIcon.Chat, compact = true) {
                             if (mode == ChatStyle.Off) show(if (canDockChat) ChatStyle.Docked else background)
                             onEnableLiveChat()
                         }
@@ -416,10 +417,10 @@ internal fun SpikeUi(
                             onDvrLive = onDvrLive,
                         )
                     }
-                    onMini?.let { TIconButton(TIcon.MiniPlayer, "Mini player", size = 32.dp, iconSize = 17.dp, strokeWidth = 2.0f, onClick = it) }
+                    onMini?.let { TIconButton(TIcon.MiniPlayer, tr("Mini player"), size = 32.dp, iconSize = 17.dp, strokeWidth = 2.0f, onClick = it) }
                     TIconButton(
                         icon = if (fullscreen) TIcon.FullscreenExit else TIcon.Fullscreen,
-                        contentDescription = if (fullscreen) "Exit fullscreen" else "Fullscreen",
+                        contentDescription = if (fullscreen) tr("Exit fullscreen") else tr("Fullscreen"),
                         size = 32.dp,
                         iconSize = 17.dp,
                         strokeWidth = 2.0f,
@@ -475,8 +476,8 @@ internal fun SpikeUi(
                                         verticalArrangement = Arrangement.Center,
                                         horizontalAlignment = Alignment.Start,
                                     ) {
-                                        Text("Audio only", color = Paper, style = ThystType.display)
-                                        Text(if (playing) "Playing" else "Paused", color = Accent, style = ThystType.body)
+                                        Text(tr("Audio only"), color = Paper, style = ThystType.display)
+                                        Text(if (playing) tr("Playing") else tr("Paused"), color = Accent, style = ThystType.body)
                                     }
                                 }
                             }
@@ -511,7 +512,7 @@ internal fun SpikeUi(
 
                             if (zoom.on && onZoom != null && pictured && (!floating || controlsShown)) TButton(
                                 "${(zoom.scale * 100).roundToInt()}%", ButtonVariant.Secondary, Modifier.align(Alignment.TopStart).padding(10.dp),
-                                trailingIcon = TIcon.Close, compact = true, description = "Stop zooming",
+                                trailingIcon = TIcon.Close, compact = true, description = tr("Stop zooming"),
                             ) { onZoom(PictureZoom()) }
 
                             // Auto-hiding translucent gradient overlay HUD in fullscreen & mini player
@@ -538,13 +539,13 @@ internal fun SpikeUi(
                                         verticalAlignment = Alignment.CenterVertically,
                                         horizontalArrangement = Arrangement.spacedBy(4.dp),
                                     ) {
-                                        TIconButton(if (playing) TIcon.Pause else TIcon.Play, if (playing) "Pause" else "Play", highlight = true, size = 30.dp, iconSize = 14.dp, shape = CircleShape, onClick = onPlayPause)
-                                        TIconButton(if (quiet) TIcon.VolumeMute else TIcon.VolumeHigh, if (quiet) "Unmute stream" else "Mute stream", size = 28.dp, iconSize = 14.dp, onClick = onMute)
+                                        TIconButton(if (playing) TIcon.Pause else TIcon.Play, if (playing) tr("Pause") else tr("Play"), highlight = true, size = 30.dp, iconSize = 14.dp, shape = CircleShape, onClick = onPlayPause)
+                                        TIconButton(if (quiet) TIcon.VolumeMute else TIcon.VolumeHigh, if (quiet) tr("Unmute stream") else tr("Mute stream"), size = 28.dp, iconSize = 14.dp, onClick = onMute)
                                         Text(status, Modifier.weight(1f).padding(horizontal = 6.dp), color = Muted, style = ThystType.caption, maxLines = 1, overflow = TextOverflow.Ellipsis)
                                         if (hasChat && !chatOnly) onMiniChat?.let {
-                                            TIconButton(TIcon.Chat, if (miniChat) "Hide chat" else "Show chat", active = miniChat, size = 28.dp, iconSize = 14.dp, onClick = it)
+                                            TIconButton(TIcon.Chat, if (miniChat) tr("Hide chat") else tr("Show chat"), active = miniChat, size = 28.dp, iconSize = 14.dp, onClick = it)
                                         }
-                                        onMini?.let { TIconButton(TIcon.Fullscreen, "Leave mini player", size = 28.dp, iconSize = 14.dp, onClick = it) }
+                                        onMini?.let { TIconButton(TIcon.Fullscreen, tr("Leave mini player"), size = 28.dp, iconSize = 14.dp, onClick = it) }
                                     }
                                 }
                             }
@@ -593,7 +594,7 @@ internal fun SpikeUi(
                     // Full-height Docked Right Chat Sidebar
                     if (dockedChatOpen) {
                         DockedChatPane(
-                            title = liveChatTitle ?: "Live chat",
+                            title = liveChatTitle ?: tr("Live chat"),
                             burst = burst,
                             fontScale = fontScale,
                             timestamps = chatTimestamps,
@@ -638,7 +639,7 @@ private fun PlayerHeaderBar(
         horizontalArrangement = Arrangement.spacedBy(10.dp),
     ) {
         if (onBack != null) {
-            TIconButton(TIcon.Back, "Back to library", size = 32.dp, iconSize = 17.dp, strokeWidth = 2.0f, onClick = onBack)
+            TIconButton(TIcon.Back, tr("Back to library"), size = 32.dp, iconSize = 17.dp, strokeWidth = 2.0f, onClick = onBack)
         }
         if (hasStructured) {
             val source = remember { MutableInteractionSource() }
@@ -648,7 +649,7 @@ private fun PlayerHeaderBar(
                     if (onInfo == null) Modifier else Modifier.clip(ThystShape.sm)
                         .background(if (hover) look.control.copy(alpha = .7f) else Color.Transparent)
                         .pointerHoverIcon(PointerIcon.Hand)
-                        .clickable(source, null, role = Role.Button, onClickLabel = "About this channel", onClick = onInfo),
+                        .clickable(source, null, role = Role.Button, onClickLabel = tr("About this channel"), onClick = onInfo),
                 ).padding(horizontal = 4.dp, vertical = 2.dp),
                 verticalAlignment = Alignment.CenterVertically,
                 horizontalArrangement = Arrangement.spacedBy(10.dp),
@@ -719,8 +720,8 @@ private fun DockedChatPane(
         ) {
             Text(title, Modifier.weight(1f), color = Paper, style = ThystType.label, maxLines = 1, overflow = TextOverflow.Ellipsis)
             if (appearance != null) AppearanceButton(adjusting, { adjusting = it }, 28.dp, Muted, appearance)
-            TIconButton(TIcon.ChatFloat, "Float chat over video", size = 28.dp, iconSize = 16.dp, strokeWidth = 2.0f, tint = Muted, onClick = onFloat)
-            TIconButton(TIcon.Close, "Hide chat", size = 28.dp, iconSize = 16.dp, strokeWidth = 2.0f, tint = Muted, onClick = onClose)
+            TIconButton(TIcon.ChatFloat, tr("Float chat over video"), size = 28.dp, iconSize = 16.dp, strokeWidth = 2.0f, tint = Muted, onClick = onFloat)
+            TIconButton(TIcon.Close, tr("Hide chat"), size = 28.dp, iconSize = 16.dp, strokeWidth = 2.0f, tint = Muted, onClick = onClose)
         }
         Box(Modifier.weight(1f).fillMaxWidth()) {
             if (liveChat != null) liveChat(Modifier.fillMaxSize().padding(horizontal = 6.dp))
@@ -768,7 +769,7 @@ private fun InlineVolumeControl(level: Int, onVolume: (Int) -> Unit, compact: Bo
         },
         modifier = Modifier
             .width(if (compact) 72.dp else 94.dp)
-            .semantics { contentDescription = "Stream volume, $displayed percent" },
+            .semantics { contentDescription = tr("Stream volume, {0} percent", displayed) },
         trackColor = Color.White.copy(alpha = 0.25f),
     )
     Text("$displayed%", Modifier.widthIn(min = 32.dp), color = Paper, style = ThystType.tabular, maxLines = 1)
@@ -806,7 +807,7 @@ private fun SeekOrRewindRow(
                         pending = null
                         if (target != null) onSeek((target * durationMillis.toDouble()).roundToLong())
                     },
-                    modifier = Modifier.fillMaxWidth().semantics { contentDescription = "Video position" },
+                    modifier = Modifier.fillMaxWidth().semantics { contentDescription = tr("Video position") },
                     trackColor = Color.White.copy(alpha = 0.26f),
                     markers = chapterMarkers,
                     onHover = if (previews != null) ({ pointed = it }) else null,
@@ -834,10 +835,10 @@ private fun ChapterPickerButton(currentChapter: String, chapters: List<Pair<Stri
             variant = ButtonVariant.Ghost,
             trailingIcon = TIcon.ChevronDown,
             compact = true,
-            description = "Chapter: $currentChapter",
+            description = tr("Chapter: {0}", currentChapter),
         ) { open = true }
         DropdownMenu(open, { open = false }) {
-            Text("Chapters", Modifier.padding(horizontal = 12.dp, vertical = 6.dp), color = Muted, style = ThystType.caption)
+            Text(tr("Chapters"), Modifier.padding(horizontal = 12.dp, vertical = 6.dp), color = Muted, style = ThystType.caption)
             for ((title, positionMs) in chapters) {
                 DropdownMenuItem(
                     text = { Text("${timeLabel(positionMs)}  $title", fontWeight = if (title == currentChapter) FontWeight.SemiBold else null) },
@@ -858,7 +859,7 @@ private fun SpeedMenuButton(speed: Float, onSpeed: (Float) -> Unit) {
             variant = ButtonVariant.Subtle,
             active = false,
             compact = true,
-            description = "Playback speed, ${speedLabel(speed)}",
+            description = tr("Playback speed, {0}", speedLabel(speed)),
         ) { choosing = true }
         DropdownMenu(choosing, { choosing = false }) {
             for (option in PlaybackSpeeds) {
@@ -885,32 +886,32 @@ private fun PlayerSettingsGearMenu(
     Box {
         if (qualityLabel != null || playbackMode != "Video") {
             TButton(
-                label = if (playbackMode != "Video") playbackMode else qualityLabel!!,
+                label = if (playbackMode != "Video") tr(playbackMode) else qualityLabel!!,
                 variant = ButtonVariant.Subtle,
                 icon = TIcon.Settings,
                 active = false,
                 compact = true,
-                description = "Playback settings",
+                description = tr("Playback settings"),
             ) { open = true }
         } else {
-            TIconButton(TIcon.Settings, "Playback settings", size = 30.dp, iconSize = 15.dp) { open = true }
+            TIconButton(TIcon.Settings, tr("Playback settings"), size = 30.dp, iconSize = 15.dp) { open = true }
         }
         DropdownMenu(open, { open = false }, Modifier.widthIn(min = 210.dp)) {
             if (onFit != null && playbackMode == "Video") {
-                Text("Picture", Modifier.padding(horizontal = 12.dp, vertical = 6.dp), color = Muted, style = ThystType.caption)
-                TSegmentedControl(PictureFit.entries, fit, { it.name }, Modifier.padding(horizontal = 12.dp).fillMaxWidth(), compact = true, fillWidth = true, onSelect = onFit)
-                Text("Ctrl and the mouse wheel zoom in", Modifier.padding(horizontal = 12.dp, vertical = 6.dp), color = Muted, style = ThystType.caption)
+                Text(tr("Picture"), Modifier.padding(horizontal = 12.dp, vertical = 6.dp), color = Muted, style = ThystType.caption)
+                TSegmentedControl(PictureFit.entries, fit, { it.shown }, Modifier.padding(horizontal = 12.dp).fillMaxWidth(), compact = true, fillWidth = true, onSelect = onFit)
+                Text(tr("Ctrl and the mouse wheel zoom in"), Modifier.padding(horizontal = 12.dp, vertical = 6.dp), color = Muted, style = ThystType.caption)
                 HorizontalDivider()
             }
             settingsMenu?.invoke(this) { open = false }
             if (onPlaybackMode != null) {
                 if (settingsMenu != null) HorizontalDivider()
-                Text("Playback mode", Modifier.padding(horizontal = 12.dp, vertical = 6.dp), color = Muted, style = ThystType.caption)
+                Text(tr("Playback mode"), Modifier.padding(horizontal = 12.dp, vertical = 6.dp), color = Muted, style = ThystType.caption)
                 playbackChoices.forEach { option ->
                     if (!hasChat && option == "Chat only") return@forEach
                     DropdownMenuItem(
                         modifier = MenuRow,
-                        text = { Text(option, fontWeight = if (option == playbackMode) FontWeight.Bold else null) },
+                        text = { Text(tr(option), fontWeight = if (option == playbackMode) FontWeight.Bold else null) },
                         onClick = { open = false; onPlaybackMode(option) },
                     )
                 }
@@ -931,12 +932,12 @@ private fun ChatModeMenuButton(mode: ChatStyle, canDock: Boolean, onChange: (Cha
     Box {
         // Restrained neutral pill (never a competing filled/outlined lilac accent box)
         TButton(
-            label = if (active) mode.label else "Chat off",
+            label = if (active) mode.label else tr("Chat off"),
             variant = ButtonVariant.Subtle,
             icon = icon,
             active = false,
             compact = true,
-            description = "Chat layout: ${mode.label}",
+            description = tr("Chat layout: {0}", mode.label),
         ) { open = true }
         DropdownMenu(open, { open = false }) {
             ChatStyle.entries.forEach { option ->
@@ -944,11 +945,11 @@ private fun ChatModeMenuButton(mode: ChatStyle, canDock: Boolean, onChange: (Cha
                 DropdownMenuItem(
                     text = {
                         val caption = when (option) {
-                            ChatStyle.Docked -> "Docked sidebar"
-                            ChatStyle.Shade -> "Floating · Shaded"
-                            ChatStyle.Clear -> "Floating · Clear"
-                            ChatStyle.Solid -> "Floating · Solid"
-                            ChatStyle.Off -> "Hide chat"
+                            ChatStyle.Docked -> tr("Docked sidebar")
+                            ChatStyle.Shade -> tr("Floating · Shaded")
+                            ChatStyle.Clear -> tr("Floating · Clear")
+                            ChatStyle.Solid -> tr("Floating · Solid")
+                            ChatStyle.Off -> tr("Hide chat")
                         }
                         Text(caption, fontWeight = if (option == mode) FontWeight.Bold else null)
                     },
@@ -969,12 +970,12 @@ private fun PlayerExtrasOverflowMenu(
 ) {
     var open by remember { mutableStateOf(false) }
     Box {
-        TIconButton(TIcon.More, "More playback options", size = 30.dp, iconSize = 15.dp) { open = true }
+        TIconButton(TIcon.More, tr("More playback options"), size = 30.dp, iconSize = 15.dp) { open = true }
         DropdownMenu(open, { open = false }) {
-            onImportChat?.let { DropdownMenuItem({ Text(if (hasImportedChat) "Change chat replay…" else "Load chat replay…") }, { open = false; it() }) }
-            onRemoveImportedChat?.let { DropdownMenuItem({ Text("Remove chat replay") }, { open = false; it() }) }
-            onDvrRewind?.let { DropdownMenuItem({ Text("Rewind up to 30s") }, { open = false; it() }) }
-            onDvrLive?.let { DropdownMenuItem({ Text("Go live") }, { open = false; it() }) }
+            onImportChat?.let { DropdownMenuItem({ Text(if (hasImportedChat) tr("Change chat replay…") else tr("Load chat replay…")) }, { open = false; it() }) }
+            onRemoveImportedChat?.let { DropdownMenuItem({ Text(tr("Remove chat replay")) }, { open = false; it() }) }
+            onDvrRewind?.let { DropdownMenuItem({ Text(tr("Rewind up to 30s")) }, { open = false; it() }) }
+            onDvrLive?.let { DropdownMenuItem({ Text(tr("Go live")) }, { open = false; it() }) }
         }
     }
 }
@@ -998,15 +999,15 @@ private fun SleepTimer(label: String?, set: (Int) -> Unit) {
                 icon = TIcon.Moon,
                 active = false,
                 compact = true,
-                description = "Sleep timer: $label",
+                description = tr("Sleep timer: {0}", label),
             ) { choosing = true }
         } else {
-            TIconButton(TIcon.Moon, "Sleep timer: off", size = 32.dp, iconSize = 17.dp, strokeWidth = 2.0f) { choosing = true }
+            TIconButton(TIcon.Moon, tr("Sleep timer: off"), size = 32.dp, iconSize = 17.dp, strokeWidth = 2.0f) { choosing = true }
         }
         DropdownMenu(choosing, { choosing = false }) {
-            if (label != null) DropdownMenuItem({ Text("Turn off sleep timer") }, { choosing = false; set(0) })
-            for (minutes in SleepMinutes) DropdownMenuItem({ Text("Pause in ${minutesLabel(minutes)}") }, { choosing = false; set(minutes) })
-            DropdownMenuItem({ Text("Custom time…") }, { choosing = false; typing = true })
+            if (label != null) DropdownMenuItem({ Text(tr("Turn off sleep timer")) }, { choosing = false; set(0) })
+            for (minutes in SleepMinutes) DropdownMenuItem({ Text(tr("Pause in {0}", minutesLabel(minutes))) }, { choosing = false; set(minutes) })
+            DropdownMenuItem({ Text(tr("Custom time…")) }, { choosing = false; typing = true })
         }
     }
     if (typing) {
@@ -1015,9 +1016,9 @@ private fun SleepTimer(label: String?, set: (Int) -> Unit) {
         fun done() { if (minutes != null) { typing = false; set(minutes) } }
         AlertDialog(
             { typing = false },
-            confirmButton = { TextButton({ done() }, enabled = minutes != null) { Text("Start") } },
-            dismissButton = { TextButton({ typing = false }) { Text("Cancel") } },
-            title = { Text("Sleep timer") },
+            confirmButton = { TextButton({ done() }, enabled = minutes != null) { Text(tr("Start")) } },
+            dismissButton = { TextButton({ typing = false }) { Text(tr("Cancel")) } },
+            title = { Text(tr("Sleep timer")) },
             text = {
                 val focus = remember { FocusRequester() }
                 LaunchedEffect(Unit) { focus.requestFocus() }
@@ -1025,8 +1026,8 @@ private fun SleepTimer(label: String?, set: (Int) -> Unit) {
                     text, { text = it.filter(Char::isDigit).take(4) },
                     Modifier.fillMaxWidth().focusRequester(focus).keepTyping()
                         .onPreviewKeyEvent { if (it.type == KeyEventType.KeyDown && (it.key == Key.Enter || it.key == Key.NumPadEnter)) { done(); true } else false },
-                    label = { Text("Minutes until it pauses") }, singleLine = true, isError = text.isNotEmpty() && minutes == null,
-                    supportingText = { Text("Up to a day, $LONGEST_SLEEP minutes") },
+                    label = { Text(tr("Minutes until it pauses")) }, singleLine = true, isError = text.isNotEmpty() && minutes == null,
+                    supportingText = { Text(tr("Up to a day, {0} minutes", LONGEST_SLEEP)) },
                 )
             },
         )
@@ -1034,9 +1035,9 @@ private fun SleepTimer(label: String?, set: (Int) -> Unit) {
 }
 
 private fun minutesLabel(minutes: Int) = when {
-    minutes < 60 -> "$minutes minutes"
-    minutes % 60 == 0 -> if (minutes == 60) "1 hour" else "${minutes / 60} hours"
-    else -> "${minutes / 60} h ${minutes % 60} min"
+    minutes < 60 -> tr("{0} minutes", minutes)
+    minutes % 60 == 0 -> if (minutes == 60) tr("1 hour") else tr("{0} hours", minutes / 60)
+    else -> tr("{0} h {1} min", minutes / 60, minutes % 60)
 }
 
 internal fun timeLabel(millis: Long): String {
@@ -1216,7 +1217,7 @@ private val ChatBarHeight = 34.dp
 /** Opens what can be changed about the chat while watching. */
 @Composable
 private fun AppearanceButton(open: Boolean, onOpen: (Boolean) -> Unit, size: Dp, tint: Color?, content: @Composable ColumnScope.() -> Unit) = Box {
-    TIconButton(TIcon.TextSize, "Chat appearance", active = open, size = size, iconSize = 15.dp, tint = tint) { onOpen(true) }
+    TIconButton(TIcon.TextSize, tr("Chat appearance"), active = open, size = size, iconSize = 15.dp, tint = tint) { onOpen(true) }
     DropdownMenu(open, { onOpen(false) }) {
         Column(Modifier.width(280.dp).padding(horizontal = 14.dp, vertical = 6.dp), verticalArrangement = Arrangement.spacedBy(8.dp), content = content)
     }
@@ -1231,7 +1232,7 @@ private fun ChatBar(
     Row(
         modifier.fillMaxWidth().height(ChatBarHeight)
             .background(Brush.verticalGradient(listOf(Color(0xF2151417), Color(0xD9151417))))
-            .semantics { contentDescription = "Drag to move chat" }
+            .semantics { contentDescription = tr("Drag to move chat") }
             .padding(start = 11.dp, end = 4.dp),
         verticalAlignment = Alignment.CenterVertically,
     ) {
@@ -1244,10 +1245,10 @@ private fun ChatBar(
         Text(title, Modifier.weight(1f).padding(start = 8.dp), color = Paper, style = ThystType.label, maxLines = 1, overflow = TextOverflow.Ellipsis)
         rate?.let { Text(it, Modifier.padding(end = 8.dp), color = Accent, style = ThystType.caption) }
         if (appearance != null) AppearanceButton(adjusting, onAdjust, 26.dp, null, appearance)
-        if (canDock) TIconButton(TIcon.ChatDock, "Dock chat beside video", size = 26.dp, iconSize = 13.dp, onClick = onDock)
-        TIconButton(TIcon.Minus, "Make chat smaller", size = 26.dp, iconSize = 13.dp, onClick = onSmaller)
-        TIconButton(TIcon.Plus, "Make chat larger", size = 26.dp, iconSize = 13.dp, onClick = onLarger)
-        TIconButton(TIcon.Close, "Hide chat", size = 26.dp, iconSize = 13.dp, onClick = close)
+        if (canDock) TIconButton(TIcon.ChatDock, tr("Dock chat beside video"), size = 26.dp, iconSize = 13.dp, onClick = onDock)
+        TIconButton(TIcon.Minus, tr("Make chat smaller"), size = 26.dp, iconSize = 13.dp, onClick = onSmaller)
+        TIconButton(TIcon.Plus, tr("Make chat larger"), size = 26.dp, iconSize = 13.dp, onClick = onLarger)
+        TIconButton(TIcon.Close, tr("Hide chat"), size = 26.dp, iconSize = 13.dp, onClick = close)
     }
 }
 
@@ -1257,7 +1258,7 @@ private fun ResizeGrip(left: Boolean, modifier: Modifier) {
     Canvas(
         modifier.size(16.dp)
             .pointerHoverIcon(PointerIcon(java.awt.Cursor(if (left) java.awt.Cursor.SW_RESIZE_CURSOR else java.awt.Cursor.SE_RESIZE_CURSOR)))
-            .semantics { contentDescription = "Drag to resize chat" },
+            .semantics { contentDescription = tr("Drag to resize chat") },
     ) {
         for (step in 1..2) {
             val reach = step * 5.dp.toPx() + 1.dp.toPx()
@@ -1394,7 +1395,7 @@ private fun ChatFeed(burst: Boolean, fontScale: Float, timestamps: Boolean) {
         }
         if (away) {
             TButton(
-                label = "Jump to latest",
+                label = tr("Jump to latest"),
                 variant = ButtonVariant.Primary,
                 compact = true,
                 modifier = Modifier.align(Alignment.BottomCenter).padding(bottom = 8.dp),

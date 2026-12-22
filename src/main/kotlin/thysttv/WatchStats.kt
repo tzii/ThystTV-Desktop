@@ -24,7 +24,6 @@ import java.time.DateTimeException
 import java.time.Instant
 import java.time.LocalDate
 import java.time.ZoneId
-import java.time.format.DateTimeFormatter
 import java.time.temporal.ChronoUnit
 import java.util.Locale
 
@@ -32,18 +31,22 @@ private const val MAX_WATCH_MS = 100L * 366 * 24 * 60 * 60 * 1_000
 private const val DETAIL_DAYS = 366L
 // Stable IDs only: user filenames, paths, channel URLs and account details must not reach disk.
 private val sources = linkedMapOf(
-    "live-demo" to "Signal check",
-    "vod-demo" to "Replay lab",
-    "local-file" to "Local files",
-    "twitch-live" to "Twitch live",
-    "twitch-video" to "Twitch videos",
-    "twitch-clip" to "Twitch clips",
+    "live-demo" to word("Signal check"),
+    "vod-demo" to word("Replay lab"),
+    "local-file" to word("Local files"),
+    "twitch-live" to word("Twitch live"),
+    "twitch-video" to word("Twitch videos"),
+    "twitch-clip" to word("Twitch clips"),
 )
 /** The second file version ends here. New sources are only ever added at the end. */
 private const val V2_SOURCES = 3
 
-internal enum class StatsRange(val label: String, val days: Int?) {
-    WEEK("7 days", 7), MONTH("30 days", 30), ALL("All time", null)
+private fun days(count: Int): String = if (count == 1) tr("1 day") else tr("{0} days", count)
+
+internal enum class StatsRange(private val text: String, val days: Int?) {
+    WEEK(word("7 days"), 7), MONTH(word("30 days"), 30), ALL(word("All time"), null);
+
+    val label get() = tr(text)
 }
 
 internal data class WatchDay(
@@ -228,11 +231,11 @@ class WatchStatsStore(private val path: Path = defaultPath()) {
 internal fun watchDuration(millis: Long): String {
     val seconds = millis / 1_000
     return when {
-        millis <= 0 -> "No data"
+        millis <= 0 -> tr("No data")
         seconds == 0L -> "<1 s"
-        seconds < 60 -> "$seconds s"
-        seconds < 3_600 -> "${seconds / 60} min ${seconds % 60} s"
-        else -> "${seconds / 3_600} h ${seconds / 60 % 60} min ${seconds % 60} s"
+        seconds < 60 -> tr("{0} s", seconds)
+        seconds < 3_600 -> tr("{0} min {1} s", seconds / 60, seconds % 60)
+        else -> tr("{0} h {1} min {2} s", seconds / 3_600, seconds / 60 % 60, seconds % 60)
     }
 }
 
@@ -240,18 +243,18 @@ internal fun watchDuration(millis: Long): String {
 internal fun watchDurationClean(millis: Long): String {
     val seconds = millis / 1_000
     return when {
-        millis <= 0 -> "No data"
+        millis <= 0 -> tr("No data")
         seconds == 0L -> "<1 s"
-        seconds < 60 -> "$seconds s"
+        seconds < 60 -> tr("{0} s", seconds)
         seconds < 3_600 -> {
             val m = seconds / 60
             val s = seconds % 60
-            if (s == 0L) "$m min" else "$m min $s s"
+            if (s == 0L) tr("{0} min", m) else tr("{0} min {1} s", m, s)
         }
         else -> {
             val h = seconds / 3_600
             val m = seconds / 60 % 60
-            if (m == 0L) "$h h" else "$h h $m min"
+            if (m == 0L) tr("{0} h", h) else tr("{0} h {1} min", h, m)
         }
     }
 }
@@ -273,14 +276,14 @@ internal fun WatchStatsView(
     if (confirmingClear) {
         AlertDialog(
             onDismissRequest = { confirmingClear = false },
-            title = { Text("Clear all watch stats?") },
-            text = { Text("This deletes all recorded local watch time, daily history, and channel rankings on this PC.") },
+            title = { Text(tr("Clear all watch stats?")) },
+            text = { Text(tr("This deletes all recorded local watch time, daily history, and channel rankings on this PC.")) },
             confirmButton = {
                 TextButton(onClick = { confirmingClear = false; onClear() }) {
-                    Text("Clear all", color = look.warning)
+                    Text(tr("Clear all"), color = look.warning)
                 }
             },
-            dismissButton = { TextButton(onClick = { confirmingClear = false }) { Text("Cancel") } },
+            dismissButton = { TextButton(onClick = { confirmingClear = false }) { Text(tr("Cancel")) } },
         )
     }
 
@@ -288,7 +291,7 @@ internal fun WatchStatsView(
         val gutter = if (maxWidth < 640.dp) 14.dp else 28.dp
         val wide = maxWidth >= 760.dp
         Column(Modifier.fillMaxSize()) {
-            PageHeader("Watch stats", gutter) {
+            PageHeader(tr("Watch stats"), gutter) {
                 TSegmentedControl(
                     options = StatsRange.entries,
                     selected = range,
@@ -298,16 +301,16 @@ internal fun WatchStatsView(
                 )
                 if (stats.totalMillis > 0) {
                     Box {
-                        TIconButton(TIcon.More, "Watch stats options", size = 32.dp, iconSize = 17.dp) { menuOpen = true }
+                        TIconButton(TIcon.More, tr("Watch stats options"), size = 32.dp, iconSize = 17.dp) { menuOpen = true }
                         DropdownMenu(menuOpen, { menuOpen = false }) {
                             DropdownMenuItem(
-                                text = { Text("Clear all watch history…", color = look.warning) },
+                                text = { Text(tr("Clear all watch history…"), color = look.warning) },
                                 onClick = { menuOpen = false; confirmingClear = true },
                             )
                         }
                     }
                 }
-                onClose?.let { TButton("Done", ButtonVariant.Secondary, compact = true, onClick = it) }
+                onClose?.let { TButton(tr("Done"), ButtonVariant.Secondary, compact = true, onClick = it) }
             }
 
             Column(
@@ -328,14 +331,14 @@ internal fun WatchStatsDialog(stats: WatchStats, twitch: TwitchWatchLog, onClear
     var clearing by remember { mutableStateOf(false) }
     AlertDialog(
         onDismissRequest = onDismiss,
-        title = { Text("Watch stats", style = ThystType.heading) },
+        title = { Text(tr("Watch stats"), style = ThystType.heading) },
         text = { WatchStatsContent(stats, twitch = twitch) },
         dismissButton = {
             if (stats.totalMillis > 0) TextButton(onClick = { if (clearing) { onClear(); clearing = false } else clearing = true }) {
-                Text(if (clearing) "Delete all watch time?" else "Clear")
+                Text(if (clearing) tr("Delete all watch time?") else tr("Clear"))
             }
         },
-        confirmButton = { TextButton(onClick = onDismiss) { Text("Done") } },
+        confirmButton = { TextButton(onClick = onDismiss) { Text(tr("Done")) } },
     )
 }
 
@@ -374,10 +377,10 @@ private fun WatchStatsDashboardBody(
     val topCategories = remember(twitch, range, today) { twitch.top(range, today, categories = true) }
 
     if (data.totalMillis == 0L) {
-        TSectionCard(title = "No watch time recorded", subtitle = "Time spent playing streams, videos, or local files in ThystTV will appear here.") {}
+        TSectionCard(title = tr("No watch time recorded"), subtitle = tr("Time spent playing streams, videos, or local files in ThystTV will appear here.")) {}
     } else {
         // KPI Hero Row
-        val activeDays = if (data.byDay.size == 1) "1 day" else "${data.byDay.size} days"
+        val activeDays = days(data.byDay.size)
         val peak = data.peakHour
         val avgMillis = range.days?.let { (data.totalMillis / it).coerceAtLeast(1L) }
             ?: data.byDay.size.takeIf { it > 0 }?.let { data.totalMillis / it }
@@ -387,27 +390,27 @@ private fun WatchStatsDashboardBody(
             val topShare = topChannel?.let { ((it.second.toDouble() / data.totalMillis.coerceAtLeast(1L)) * 100).toInt() }
             Row(Modifier.fillMaxWidth(), horizontalArrangement = Arrangement.spacedBy(12.dp)) {
                 MetricTile(
-                    label = "Watched",
+                    label = tr("Watched"),
                     value = watchDurationClean(data.totalMillis),
-                    detail = avgMillis?.let { "${watchDurationClean(it)} daily avg" } ?: range.label,
+                    detail = avgMillis?.let { tr("{0} daily avg", watchDurationClean(it)) } ?: range.label,
                     modifier = Modifier.weight(1f),
                 )
                 MetricTile(
-                    label = "Streak",
-                    value = "${data.currentStreak} ${if (data.currentStreak == 1) "day" else "days"}",
-                    detail = "Longest: ${data.bestStreak} ${if (data.bestStreak == 1) "day" else "days"}",
+                    label = tr("Streak"),
+                    value = days(data.currentStreak),
+                    detail = tr("Longest: {0}", days(data.bestStreak)),
                     modifier = Modifier.weight(1f),
                 )
                 MetricTile(
-                    label = if (topChannel != null) "Most watched" else "Active days",
+                    label = if (topChannel != null) tr("Most watched") else tr("Active days"),
                     value = topChannel?.first ?: activeDays,
-                    detail = topChannel?.let { "${watchDurationClean(it.second)} · $topShare% of total" } ?: range.label,
+                    detail = topChannel?.let { tr("{0} · {1}% of total", watchDurationClean(it.second), topShare) } ?: range.label,
                     modifier = Modifier.weight(1f),
                 )
                 MetricTile(
-                    label = "Busiest hour",
+                    label = tr("Busiest hour"),
                     value = peak?.let { "%02d:00".format(Locale.ROOT, it) } ?: "—",
-                    detail = peak?.let { watchDurationClean(data.byHour[it]) } ?: "No hourly data",
+                    detail = peak?.let { watchDurationClean(data.byHour[it]) } ?: tr("No hourly data"),
                     modifier = Modifier.weight(1f),
                 )
             }
@@ -415,15 +418,15 @@ private fun WatchStatsDashboardBody(
             Column(verticalArrangement = Arrangement.spacedBy(10.dp)) {
                 Row(Modifier.fillMaxWidth(), horizontalArrangement = Arrangement.spacedBy(10.dp)) {
                     MetricTile(
-                        label = "Watched",
+                        label = tr("Watched"),
                         value = watchDurationClean(data.totalMillis),
-                        detail = avgMillis?.let { "${watchDurationClean(it)} / day" } ?: range.label,
+                        detail = avgMillis?.let { tr("{0} / day", watchDurationClean(it)) } ?: range.label,
                         modifier = Modifier.weight(1f),
                     )
                     MetricTile(
-                        label = "Streak",
-                        value = "${data.currentStreak} d",
-                        detail = "Best ${data.bestStreak} d · $activeDays",
+                        label = tr("Streak"),
+                        value = tr("{0} d", data.currentStreak),
+                        detail = tr("Best {0} d · {1}", data.bestStreak, activeDays),
                         modifier = Modifier.weight(1f),
                     )
                 }
@@ -435,8 +438,8 @@ private fun WatchStatsDashboardBody(
             val peakValue = data.byHour[peak].coerceAtLeast(1L)
             val axisMax = niceAxisCeiling(peakValue)
             TSectionCard(
-                title = "Activity by hour of day",
-                subtitle = "Peak at %02d:00 (%s)".format(Locale.ROOT, peak, watchDurationClean(peakValue)),
+                title = tr("Activity by hour of day"),
+                subtitle = tr("Peak at {0} ({1})", "%02d:00".format(Locale.ROOT, peak), watchDurationClean(peakValue)),
             ) {
                 Row(Modifier.fillMaxWidth(), horizontalArrangement = Arrangement.spacedBy(8.dp), verticalAlignment = Alignment.Bottom) {
                     Column(
@@ -496,14 +499,14 @@ private fun WatchStatsDashboardBody(
             if (topChannels.isNotEmpty() || recentEntries.isNotEmpty()) {
                 Row(Modifier.fillMaxWidth().height(IntrinsicSize.Min), horizontalArrangement = Arrangement.spacedBy(14.dp)) {
                     if (topChannels.isNotEmpty()) {
-                        TSectionCard(title = "Top channels", modifier = Modifier.weight(1f).fillMaxHeight()) {
+                        TSectionCard(title = tr("Top channels"), modifier = Modifier.weight(1f).fillMaxHeight()) {
                             WatchRanking("", topChannels, showAvatars = true)
                         }
                     }
                     if (recentEntries.isNotEmpty()) {
-                        TSectionCard(title = "Recent days", modifier = Modifier.weight(1f).fillMaxHeight()) {
+                        TSectionCard(title = tr("Recent days"), modifier = Modifier.weight(1f).fillMaxHeight()) {
                             val maxDay = recentEntries.maxOf { it.value }.coerceAtLeast(1L)
-                            val dateFormat = DateTimeFormatter.ofPattern("EEE, d MMM", Locale.ENGLISH)
+                            val dateFormat = shortDay
                             for ((date, millis) in recentEntries) {
                                 StatBarLine(date.format(dateFormat), millis, maxDay)
                             }
@@ -514,15 +517,15 @@ private fun WatchStatsDashboardBody(
             if (topCategories.isNotEmpty() || sourceEntries.isNotEmpty()) {
                 Row(Modifier.fillMaxWidth().height(IntrinsicSize.Min), horizontalArrangement = Arrangement.spacedBy(14.dp)) {
                     if (topCategories.isNotEmpty()) {
-                        TSectionCard(title = "Top categories", modifier = Modifier.weight(1f).fillMaxHeight()) {
+                        TSectionCard(title = tr("Top categories"), modifier = Modifier.weight(1f).fillMaxHeight()) {
                             WatchRanking("", topCategories)
                         }
                     }
                     if (sourceEntries.isNotEmpty()) {
-                        TSectionCard(title = "Playback by source", modifier = Modifier.weight(1f).fillMaxHeight()) {
+                        TSectionCard(title = tr("Playback by source"), modifier = Modifier.weight(1f).fillMaxHeight()) {
                             val maxSrc = sourceEntries.maxOf { it.value }.coerceAtLeast(1L)
                             for ((id, millis) in sourceEntries) {
-                                StatBarLine(sources.getValue(id), millis, maxSrc)
+                                StatBarLine(tr(sources.getValue(id)), millis, maxSrc)
                             }
                         }
                     }
@@ -530,29 +533,29 @@ private fun WatchStatsDashboardBody(
             }
         } else {
             if (recentEntries.isNotEmpty()) {
-                TSectionCard(title = "Recent days") {
+                TSectionCard(title = tr("Recent days")) {
                     val maxDay = recentEntries.maxOf { it.value }.coerceAtLeast(1L)
-                    val dateFormat = DateTimeFormatter.ofPattern("EEE, d MMM", Locale.ENGLISH)
+                    val dateFormat = shortDay
                     for ((date, millis) in recentEntries) {
                         StatBarLine(date.format(dateFormat), millis, maxDay)
                     }
                 }
             }
             if (topChannels.isNotEmpty()) {
-                TSectionCard(title = "Top channels") {
+                TSectionCard(title = tr("Top channels")) {
                     WatchRanking("", topChannels, showAvatars = true)
                 }
             }
             if (topCategories.isNotEmpty()) {
-                TSectionCard(title = "Top categories") {
+                TSectionCard(title = tr("Top categories")) {
                     WatchRanking("", topCategories)
                 }
             }
             if (sourceEntries.isNotEmpty()) {
-                TSectionCard(title = "Playback by source") {
+                TSectionCard(title = tr("Playback by source")) {
                     val maxSrc = sourceEntries.maxOf { it.value }.coerceAtLeast(1L)
                     for ((id, millis) in sourceEntries) {
-                        StatBarLine(sources.getValue(id), millis, maxSrc)
+                        StatBarLine(tr(sources.getValue(id)), millis, maxSrc)
                     }
                 }
             }
@@ -560,14 +563,14 @@ private fun WatchStatsDashboardBody(
 
         if (data.unallocatedMillis > 0L) {
             Text(
-                "${watchDurationClean(data.unallocatedMillis)} of this total has no recent date detail.",
+                tr("{0} of this total has no recent date detail.", watchDurationClean(data.unallocatedMillis)),
                 color = look.quiet,
                 style = ThystType.caption,
             )
         }
     }
     Text(
-        "Only time playing inside ThystTV Desktop is counted locally. Browser playback is excluded. Daily detail and streaks cover the last 366 days.",
+        tr("Only time playing inside ThystTV Desktop is counted locally. Browser playback is excluded. Daily detail and streaks cover the last 366 days."),
         color = look.quiet,
         style = ThystType.caption,
     )

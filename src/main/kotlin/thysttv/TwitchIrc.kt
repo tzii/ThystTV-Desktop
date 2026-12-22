@@ -21,10 +21,10 @@ private val roomModes = listOf("slow", "followers-only", "subs-only", "emote-onl
 
 /** "45 s", "10 min", "2 h" or "7 days". */
 internal fun spokenSeconds(seconds: Long): String = when {
-    seconds < 60 -> "$seconds s"
-    seconds < 3_600 -> "${seconds / 60} min"
-    seconds < 48 * 3_600 -> "${seconds / 3_600} h"
-    else -> "${seconds / 86_400} days"
+    seconds < 60 -> tr("{0} s", seconds)
+    seconds < 3_600 -> tr("{0} min", seconds / 60)
+    seconds < 48 * 3_600 -> tr("{0} h", seconds / 3_600)
+    else -> tr("{0} days", seconds / 86_400)
 }
 
 internal class IrcMessage(val tags: Map<String, String>, val prefix: String, val command: String, val params: List<String>)
@@ -84,11 +84,11 @@ internal class IrcRoom(private val channel: String, private val keepRemoved: Boo
     fun rules(): List<String> = buildList {
         val slow = modes["slow"] ?: 0
         val followers = modes["followers-only"] ?: -1
-        if (slow > 0) add("Slow mode: ${spokenSeconds(slow.toLong())}")
-        if (followers >= 0) add(if (followers == 0) "Followers only" else "Followers only, for ${spokenSeconds(followers * 60L)} or longer")
-        if (modes["subs-only"] == 1) add("Subscribers only")
-        if (modes["emote-only"] == 1) add("Emotes only")
-        if (modes["r9k"] == 1) add("No repeated messages")
+        if (slow > 0) add(tr("Slow mode: {0}", spokenSeconds(slow.toLong())))
+        if (followers >= 0) add(if (followers == 0) tr("Followers only") else tr("Followers only, for {0} or longer", spokenSeconds(followers * 60L)))
+        if (modes["subs-only"] == 1) add(tr("Subscribers only"))
+        if (modes["emote-only"] == 1) add(tr("Emotes only"))
+        if (modes["r9k"] == 1) add(tr("No repeated messages"))
     }
 
     private fun add(line: TwitchChatLine): Boolean {
@@ -118,13 +118,13 @@ internal class IrcRoom(private val channel: String, private val keepRemoved: Boo
                 rows.takeAway(keepRemoved) { it.id == id }
             }
             "CLEARCHAT" -> {
-                if (message.params.size < 2) rows.takeAway(keepRemoved) { true } or announce(message, "A moderator cleared the chat.")
+                if (message.params.size < 2) rows.takeAway(keepRemoved) { true } or announce(message, tr("A moderator cleared the chat."))
                 else {
                     val user = message.tags["target-user-id"]?.takeIf { it.isNotEmpty() } ?: return false
                     val name = chatName(message.params[1]) ?: return false
                     val seconds = message.tags["ban-duration"]?.toLongOrNull()
                     rows.takeAway(keepRemoved) { it.userId == user } or
-                        announce(message, if (seconds == null) "$name was banned." else "$name was timed out for ${spokenSeconds(seconds)}.")
+                        announce(message, if (seconds == null) tr("{0} was banned.", name) else tr("{0} was timed out for {1}.", name, spokenSeconds(seconds)))
                 }
             }
             // The first one lists every mode, later ones only what changed.
@@ -219,7 +219,7 @@ internal fun anonymousChat(
 ): Flow<TwitchChatState> = channelFlow {
     val channel = login.lowercase()
     if (!ircLogin.matches(channel)) {
-        send(TwitchChatState("Channel unavailable.", stopped = true))
+        send(TwitchChatState(tr("Channel unavailable."), stopped = true))
         return@channelFlow
     }
     val room = IrcRoom(channel, keepRemoved)
@@ -253,13 +253,13 @@ internal fun anonymousChat(
                                 changed = true
                             }
                             "NOTICE" -> if (!joined && message.tags["msg-id"] in setOf("msg_channel_suspended", "msg_banned", "tos_ban")) {
-                                send(state("Chat isn’t available for this channel.", stopped = true))
+                                send(state(tr("Chat isn’t available for this channel."), stopped = true))
                                 return@channelFlow
                             }
                             else -> if (room.apply(message)) changed = true
                         }
                     }
-                    if (changed) send(state(if (joined) "Connected" else "Connecting…", online = joined))
+                    if (changed) send(state(if (joined) tr("Connected") else tr("Connecting…"), online = joined))
                 }
             }
         } catch (e: CancellationException) {
@@ -272,10 +272,10 @@ internal fun anonymousChat(
         // A connection that lasted counts as a fresh start, so a long stream can't use up its retries.
         failures = if (joined && System.nanoTime() - since > 60_000_000_000L) 1 else failures + 1
         if (failures > 8) {
-            send(state("Connection lost. Check your network and retry.", stopped = true))
+            send(state(tr("Connection lost. Check your network and retry."), stopped = true))
             return@channelFlow
         }
-        send(state("Reconnecting…"))
+        send(state(tr("Reconnecting…")))
         delay(retryMillis * (1L shl (failures - 1).coerceIn(0, 4)))
     }
 }.flowOn(Dispatchers.IO).conflate()

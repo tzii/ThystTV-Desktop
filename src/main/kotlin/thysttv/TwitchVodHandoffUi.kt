@@ -27,19 +27,19 @@ internal fun TwitchVodHandoffDialog(
         TwitchVodHandoff.parseLink(input) ?: session?.userId?.let { TwitchVodHandoff.parseForAccount(it, input) }
     }
     val error = if (input.isBlank() || handoff != null) null else if (TwitchVodHandoff.resemblesAccountCode(input)) {
-        if (session == null) "Sign in with the Twitch account that created this code."
-        else "This code is invalid or belongs to a different Twitch account."
-    } else "Use a Twitch VoD link that includes a timestamp, or a ThystTV resume code."
+        if (session == null) tr("Sign in with the Twitch account that created this code.")
+        else tr("This code is invalid or belongs to a different Twitch account.")
+    } else tr("Use a Twitch VoD link that includes a timestamp, or a ThystTV resume code.")
     AlertDialog(
         onDismissRequest = onDismiss,
-        title = { Text("Continue from another device") },
+        title = { Text(tr("Continue from another device")) },
         text = {
             Column(verticalArrangement = Arrangement.spacedBy(12.dp)) {
-                Text("Paste a timestamped Twitch VoD link or a resume code from the same Twitch account. Nothing opens until you choose Watch.")
+                Text(tr("Paste a timestamped Twitch VoD link or a resume code from the same Twitch account. Nothing opens until you choose Watch."))
                 OutlinedTextField(
                     value = input,
                     onValueChange = { input = it.take(2048) },
-                    label = { Text("Timestamped link or resume code") },
+                    label = { Text(tr("Timestamped link or resume code")) },
                     singleLine = true,
                     modifier = Modifier.fillMaxWidth(),
                     isError = error != null,
@@ -48,9 +48,9 @@ internal fun TwitchVodHandoffDialog(
             }
         },
         confirmButton = {
-            Button(onClick = { handoff?.let(onWatch) }, enabled = handoff != null) { Text("Watch") }
+            Button(onClick = { handoff?.let(onWatch) }, enabled = handoff != null) { Text(tr("Watch")) }
         },
-        dismissButton = { TextButton(onClick = onDismiss) { Text("Cancel") } },
+        dismissButton = { TextButton(onClick = onDismiss) { Text(tr("Cancel")) } },
     )
 }
 
@@ -68,25 +68,25 @@ internal fun TwitchVodHandoffCopyAction(
         val position = positionMillis
         if (position != null) selected = TwitchVodHandoff.fromPosition(vodId, position)
         feedback = null
-    }, modifier = modifier, enabled = positionMillis != null) { Text("Resume link") }
+    }, modifier = modifier, enabled = positionMillis != null) { Text(tr("Resume link")) }
     val handoff = selected ?: return
     val code = session?.userId?.let(handoff::accountCode)
     fun copy(data: String, confirmation: String) {
-        feedback = if (writeClipboard(data)) confirmation else "Couldn’t copy. Try again."
+        feedback = if (writeClipboard(data)) confirmation else tr("Couldn’t copy. Try again.")
     }
     AlertDialog(
         onDismissRequest = { selected = null },
-        title = { Text("Continue on another device") },
+        title = { Text(tr("Continue on another device")) },
         text = {
             Column(verticalArrangement = Arrangement.spacedBy(10.dp)) {
-                Text("Copy the Twitch link to open this VoD at the same spot on Android. Use a resume code to restrict the handoff to the same Twitch account in ThystTV.")
+                Text(tr("Copy the Twitch link to open this VoD at the same spot on Android. Use a resume code to restrict the handoff to the same Twitch account in ThystTV."))
                 feedback?.let { Text(it) }
             }
         },
-        confirmButton = { Button(onClick = { copy(handoff.url, "Timestamped link copied.") }) { Text("Copy link") } },
+        confirmButton = { Button(onClick = { copy(handoff.url, tr("Timestamped link copied.")) }) { Text(tr("Copy link")) } },
         dismissButton = {
-            if (code != null) TextButton(onClick = { copy(code, "Resume code copied.") }) { Text("Copy code") }
-            else TextButton(onClick = { selected = null }) { Text("Close") }
+            if (code != null) TextButton(onClick = { copy(code, tr("Resume code copied.")) }) { Text(tr("Copy code")) }
+            else TextButton(onClick = { selected = null }) { Text(tr("Close")) }
         },
     )
 }

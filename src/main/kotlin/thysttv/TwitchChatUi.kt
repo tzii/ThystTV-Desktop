@@ -189,11 +189,11 @@ internal fun TwitchChatContent(
         if (!compact) {
             Row(Modifier.fillMaxWidth(), verticalAlignment = Alignment.CenterVertically) {
                 Column(Modifier.weight(1f), verticalArrangement = Arrangement.spacedBy(3.dp)) {
-                    Text(if (composer == null) "Live chat, read only" else "Live chat", color = chatQuiet, style = ThystType.overline)
+                    Text(if (composer == null) tr("Live chat, read only") else tr("Live chat"), color = chatQuiet, style = ThystType.overline)
                     Text(channelName, color = chatPaper, fontSize = 17.sp, fontWeight = FontWeight.SemiBold,
                         maxLines = 1, overflow = TextOverflow.Ellipsis)
                 }
-                ChatAction("Close", onClick = onClose)
+                ChatAction(tr("Close"), onClick = onClose)
             }
         }
         if (!compact || !state.online) {
@@ -202,13 +202,13 @@ internal fun TwitchChatContent(
                 Box(Modifier.size(6.dp).background(if (state.online) chatMint else chatLilac, CircleShape))
                 Text(state.status, Modifier.weight(1f), color = if (state.online) chatMint else chatPaper,
                     fontSize = 12.sp, lineHeight = 16.sp)
-                if (state.stopped) ChatAction("Retry", onClick = retry)
+                if (state.stopped) ChatAction(tr("Retry"), onClick = retry)
             }
         }
         if (!compact) Box(Modifier.height(1.dp).fillMaxWidth().background(LocalLook.current.line))
         Box(Modifier.weight(1f).fillMaxWidth()) {
             if (state.lines.isEmpty() && state.online && !compact) {
-                Text("Waiting for new messages…", Modifier.align(Alignment.Center), fontSize = 13.sp, color = chatQuiet)
+                Text(tr("Waiting for new messages…"), Modifier.align(Alignment.Center), fontSize = 13.sp, color = chatQuiet)
             }
             // Index 0 is the newest line. The key preserves the reader's anchor
             // when older messages are in view, without per-message scroll jobs.
@@ -236,7 +236,7 @@ internal fun TwitchChatContent(
             emote?.let { ChatEmoteCard(it, settings.animatedEmotes, ticker, composing, { emote = null }) }
             if (!following && state.lines.isNotEmpty()) {
                 Box(Modifier.align(Alignment.BottomCenter).padding(bottom = 5.dp)) {
-                    ChatAction("Jump to latest") { following = true }
+                    ChatAction(tr("Jump to latest")) { following = true }
                 }
             }
         }
@@ -361,7 +361,7 @@ internal fun TwitchChatComposer(
         if (text.length <= CHAT_DRAFT_LIMIT) composing.draft = TextFieldValue(text, TextRange(before.length))
     }
     // The message shows up in the chat, so this doesn't have to stay.
-    LaunchedEffect(result) { if (result == "Sent.") { delay(2_500); result = null } }
+    LaunchedEffect(result) { if (result == tr("Sent.")) { delay(2_500); result = null } }
     LaunchedEffect(composing.reply, composing.mention, composing.emote, sending) {
         if (sending) return@LaunchedEffect
         composing.mention?.let { add("@$it"); composing.mention = null }
@@ -374,11 +374,11 @@ internal fun TwitchChatComposer(
         if (!connected || sending || problem(captured) != null) return
         sending = true
         unconfirmed = null
-        result = "Sending…"
+        result = tr("Sending…")
         scope.launch {
             try {
                 when (val sent = post(captured)) {
-                    ChatSendResult.Sent -> { composing.draft = TextFieldValue(""); composing.reply = null; result = "Sent."; recent?.sent(captured) { it in known }; composing.rest() }
+                    ChatSendResult.Sent -> { composing.draft = TextFieldValue(""); composing.reply = null; result = tr("Sent."); recent?.sent(captured) { it in known }; composing.rest() }
                     is ChatSendResult.Done -> { composing.draft = TextFieldValue(""); result = sent.text; composing.rest() }
                     is ChatSendResult.Rejected -> result = sent.text
                     is ChatSendResult.AwaitingConfirmation -> { unconfirmed = captured; result = sent.text }
@@ -409,8 +409,8 @@ internal fun TwitchChatComposer(
         }
         composing.reply?.let { answered ->
             Row(Modifier.fillMaxWidth().clip(ThystShape.sm).background(back).padding(start = 10.dp, end = 2.dp), verticalAlignment = Alignment.CenterVertically, horizontalArrangement = Arrangement.spacedBy(6.dp)) {
-                Text("Replying to ${answered.author}: ${answered.text}", Modifier.weight(1f), color = look.text, style = small, maxLines = 1, overflow = TextOverflow.Ellipsis)
-                TIconButton(TIcon.Close, "Cancel", size = 28.dp, iconSize = 12.dp, tint = hint) { if (!sending) { composing.reply = null; composing.rest() } }
+                Text(tr("Replying to {0}: {1}", answered.author, answered.text), Modifier.weight(1f), color = look.text, style = small, maxLines = 1, overflow = TextOverflow.Ellipsis)
+                TIconButton(TIcon.Close, tr("Cancel"), size = 28.dp, iconSize = 12.dp, tint = hint) { if (!sending) { composing.reply = null; composing.rest() } }
             }
         }
         if (completions.isNotEmpty()) Row(Modifier.fillMaxWidth().horizontalScroll(rememberScrollState()), horizontalArrangement = Arrangement.spacedBy(4.dp)) {
@@ -426,8 +426,8 @@ internal fun TwitchChatComposer(
                     if (value != draft) result = null
                     composing.draft = next
                 } else {
-                    result = if (value.length > CHAT_DRAFT_LIMIT) "Keep chat messages to 500 characters."
-                        else "Chat messages must fit on one line."
+                    result = if (value.length > CHAT_DRAFT_LIMIT) tr("Keep chat messages to 500 characters.")
+                        else tr("Chat messages must fit on one line.")
                 }
             },
             modifier = Modifier
@@ -441,7 +441,7 @@ internal fun TwitchChatComposer(
                 .clip(ThystShape.sm)
                 .background(back)
                 .then(if (focused) Modifier.border(1.dp, look.accent.copy(alpha = .7f), ThystShape.sm) else Modifier)
-                .semantics { contentDescription = "Send a chat message as @$login" }
+                .semantics { contentDescription = tr("Send a chat message as @{0}", login) }
                 .onPreviewKeyEvent { event ->
                     val pressed = event.type == KeyEventType.KeyDown
                     when (event.key) {
@@ -463,7 +463,7 @@ internal fun TwitchChatComposer(
                 ) {
                     Box(Modifier.weight(1f), contentAlignment = Alignment.CenterStart) {
                         if (draft.isEmpty()) Text(
-                            if (place.ground == ChatGround.Surface || rules.isEmpty()) "Send a message" else rules.joinToString(" · "),
+                            if (place.ground == ChatGround.Surface || rules.isEmpty()) tr("Send a message") else rules.joinToString(" · "),
                             color = hint, style = ThystType.bodySmall.copy(shadow = lit), maxLines = 1, overflow = TextOverflow.Ellipsis,
                         )
                         input()
@@ -477,7 +477,7 @@ internal fun TwitchChatComposer(
                     }
                     if (draft.isNotEmpty()) TIconButton(
                         icon = TIcon.Send,
-                        contentDescription = if (message.isNotEmpty() && message == unconfirmed) "Send message again" else "Send message",
+                        contentDescription = if (message.isNotEmpty() && message == unconfirmed) tr("Send message again") else tr("Send message"),
                         highlight = canSend,
                         tint = if (canSend) null else hint.copy(alpha = 0.7f),
                         size = 30.dp,
@@ -490,7 +490,7 @@ internal fun TwitchChatComposer(
             },
         )
         val notice = result ?: when {
-            unconfirmed != null && message == unconfirmed -> "Check chat before resending this message."
+            unconfirmed != null && message == unconfirmed -> tr("Check chat before resending this message.")
             message.isNotEmpty() && error != null -> error
             else -> null
         }
@@ -512,7 +512,7 @@ private fun ChatLineText(
         chatPictures(row.text, withThirdPartyEmotes(row.text, row.emotes, if (personal.isEmpty()) assets.emotes else assets.emotes + personal))
     }
     val badges = remember(row, assets.badges, style) {
-        row.badges.mapNotNull { key -> assets.badges[key]?.let { key to it } } + listOfNotNull(style?.badge?.let { "7TV badge" to it })
+        row.badges.mapNotNull { key -> assets.badges[key]?.let { key to it } } + listOfNotNull(style?.badge?.let { tr("7TV badge") to it })
     }
     val inline = mutableMapOf<String, InlineTextContent>()
     for (stack in (badges.map { listOf(it.second) } + emotes.map { it.urls(settings.animatedEmotes) }).distinct()) {
@@ -588,20 +588,20 @@ private fun ChatLineText(
     val marked = named || row.label != null
     val click = if (onPick == null || row.notice || row.author.isEmpty() || row.userId.isEmpty() && row.login.isEmpty()) Modifier
         // Not clickable(), which would put every message between the buttons when moving with the Tab key.
-        else Modifier.pointerHoverIcon(PointerIcon.Hand).pointerInput(row) { detectTapGestures { onPick() } }.semantics { onClick("Show ${row.author}") { onPick(); true } }
+        else Modifier.pointerHoverIcon(PointerIcon.Hand).pointerInput(row) { detectTapGestures { onPick() } }.semantics { onClick(tr("Show {0}", row.author)) { onPick(); true } }
     Column(
         (if (marked) Modifier.clip(RoundedCornerShape(6.dp)).background(look.accent.copy(alpha = if (named) .3f else .14f)).padding(horizontal = 6.dp, vertical = 3.dp) else Modifier)
             .fillMaxWidth().then(click).alpha(if (row.removed) .6f else 1f),
         verticalArrangement = Arrangement.spacedBy(2.dp),
     ) {
-        (if (row.removed) "Removed by a moderator" else row.label)?.let {
+        (if (row.removed) tr("Removed by a moderator") else row.label)?.let {
             Text(it, color = look.accent, fontSize = (size - 3).sp, lineHeight = size.sp, fontWeight = FontWeight.SemiBold, style = shadow.copy(textDecoration = null))
         }
         if (quote) row.reply?.let { reply ->
             val parentColor = look.readable(Color(defaultNameColor(reply.author) or 0xff000000.toInt()))
             Row(
                 Modifier.fillMaxWidth().height(IntrinsicSize.Min).then(if (onThread == null) Modifier else Modifier.pointerHoverIcon(PointerIcon.Hand)
-                    .pointerInput(row) { detectTapGestures { onThread() } }.semantics { onClick("Show the conversation") { onThread(); true } }).padding(bottom = 1.dp),
+                    .pointerInput(row) { detectTapGestures { onThread() } }.semantics { onClick(tr("Show the conversation")) { onThread(); true } }).padding(bottom = 1.dp),
                 horizontalArrangement = Arrangement.spacedBy(6.dp),
                 verticalAlignment = Alignment.CenterVertically,
             ) {
@@ -656,9 +656,9 @@ internal data class ChatPictureSpan(val start: Int, val end: Int, val emotes: Li
     fun picks(text: String, assets: ChatAssets, style: SevenTvStyle?): List<ChatEmotePick> = emotes.map { emote ->
         val name = text.substring(emote.start, emote.end)
         ChatEmotePick(name, emote, when {
-            style?.emotes?.get(name)?.url == emote.url && emote.url != null -> "this person brought along"
-            assets.channelEmotes[name]?.url == emote.url && emote.url != null -> "of this channel"
-            else -> "for everyone"
+            style?.emotes?.get(name)?.url == emote.url && emote.url != null -> word("{0} emote this person brought along")
+            assets.channelEmotes[name]?.url == emote.url && emote.url != null -> word("{0} emote of this channel")
+            else -> word("{0} emote for everyone")
         })
     }.distinctBy { it.name }
 }

@@ -41,9 +41,18 @@ import java.nio.file.StandardCopyOption.ATOMIC_MOVE
 import java.nio.file.StandardCopyOption.REPLACE_EXISTING
 import kotlin.math.roundToInt
 
-enum class ChatMode { Clear, Shade, Solid, Off }
-enum class ChatFontSize(val spSize: Int) { Compact(12), Normal(14), Large(17) }
-enum class EmoteSize(val scale: Float) { Small(.8f), Normal(1f), Large(1.45f) }
+enum class ChatMode { Clear, Shade, Solid, Off;
+
+    val shown get() = when (this) { Clear -> tr("Clear|see-through"); Shade -> tr("Shade"); Solid -> tr("Solid"); Off -> tr("Off") }
+}
+enum class ChatFontSize(val spSize: Int) { Compact(12), Normal(14), Large(17);
+
+    val shown get() = when (this) { Compact -> tr("Compact"); Normal -> tr("Normal"); Large -> tr("Large") }
+}
+enum class EmoteSize(val scale: Float) { Small(.8f), Normal(1f), Large(1.45f);
+
+    val shown get() = when (this) { Small -> tr("Small"); Normal -> tr("Normal"); Large -> tr("Large") }
+}
 
 data class DesktopSettings(
     val volume: Int = 100,
@@ -75,6 +84,7 @@ data class DesktopSettings(
     /** Notify when a followed channel goes live, while the app is open. */
     val liveNotices: Boolean = false,
     val theme: ThemeChoice = ThemeChoice.Dark,
+    val language: AppLanguage = AppLanguage.System,
     /** Ask GitHub once a week whether there is a new version. */
     val updateCheck: Boolean = false,
     /** Where videos are saved. Blank means the ThystTV folder next to the user's other videos. */
@@ -133,6 +143,7 @@ class DesktopSettingsStore(private val path: Path = defaultPath()) {
                 volume = fields["volume"]?.toIntOrNull() ?: defaults.volume,
                 lastNonZeroVolume = fields["lastNonZeroVolume"]?.toIntOrNull() ?: defaults.lastNonZeroVolume,
                 theme = ThemeChoice.entries.find { it.name == fields["theme"] } ?: defaults.theme,
+                language = AppLanguage.entries.find { it.name == fields["language"] } ?: defaults.language,
                 chatMode = ChatMode.entries.find { it.name == fields["chatMode"] } ?: defaults.chatMode,
                 chatFontSize = ChatFontSize.entries.find { it.name == fields["chatFontSize"] } ?: defaults.chatFontSize,
                 timestamps = fields["timestamps"]?.toBooleanStrictOrNull() ?: defaults.timestamps,
@@ -177,6 +188,7 @@ class DesktopSettingsStore(private val path: Path = defaultPath()) {
             "volume=" + prefs.volume,
             "lastNonZeroVolume=" + prefs.lastNonZeroVolume,
             "theme=" + prefs.theme.name,
+            "language=" + prefs.language.name,
             "chatMode=" + prefs.chatMode.name,
             "chatFontSize=" + prefs.chatFontSize.name,
             "timestamps=" + prefs.timestamps,
@@ -241,8 +253,10 @@ class DesktopSettingsStore(private val path: Path = defaultPath()) {
 }
 
 /** The groups in Settings, in the order they are shown. */
-internal enum class SettingsGroup(val label: String) {
-    General("General"), Playback("Playback"), Ads("Ad blocking"), Chat("Chat"), Emotes("Emotes"), Data("Updates and backup"),
+internal enum class SettingsGroup(private val text: String) {
+    General(word("General")), Playback(word("Playback")), Ads(word("Ad blocking")), Chat(word("Chat")), Emotes(word("Emotes")), Data(word("Updates and backup"));
+
+    val label get() = tr(text)
 }
 
 /** Settings as a page. Everything acts at once, so there is nothing to save. */
@@ -264,12 +278,12 @@ internal fun DesktopSettingsView(
         val wide = maxWidth >= 700.dp
         val gutter = if (maxWidth < 640.dp) 14.dp else 24.dp
         Column(Modifier.fillMaxSize()) {
-            PageHeader("Settings", gutter) { TwitchInput(query, "Find a setting", Modifier.width(if (wide) 260.dp else 180.dp).height(32.dp), { query = it.take(60) }) {} }
+            PageHeader(tr("Settings"), gutter) { TwitchInput(query, tr("Find a setting"), Modifier.width(if (wide) 260.dp else 180.dp).height(32.dp), { query = it.take(60) }) {} }
             if (search != null) CompositionLocalProvider(LocalSettingSearch provides search) {
                 Column(Modifier.fillMaxSize().verticalScroll(rememberScrollState()).padding(start = if (wide) gutter + 222.dp else gutter, end = gutter, top = 8.dp, bottom = 32.dp)) {
                     Column(Modifier.widthIn(max = 620.dp).fillMaxWidth()) {
                         for (group in groups) CompositionLocalProvider(LocalSettingGroup provides group.label) { SettingsRows(group, settings, onChange, ads, more) }
-                        if (search.shown == 0) Text("No setting is called that.", color = look.quiet, style = ThystType.body)
+                        if (search.shown == 0) Text(tr("No setting is called that."), color = look.quiet, style = ThystType.body)
                     }
                 }
             } else if (wide) Row(Modifier.fillMaxSize()) {
@@ -327,7 +341,7 @@ private fun GroupTab(label: String, selected: Boolean, onClick: () -> Unit) {
 }
 
 /** Every quality Twitch commonly offers. A stream without the chosen one plays the next lower. */
-private val QualityChoices = listOf(AUTO_QUALITY to "Auto", BEST_QUALITY to "Best available", "1080p60" to "1080p60", "720p60" to "720p60",
+private val QualityChoices = listOf(AUTO_QUALITY to word("Auto"), BEST_QUALITY to word("Best available"), "1080p60" to "1080p60", "720p60" to "720p60",
     "480p" to "480p", "360p" to "360p", "160p" to "160p")
 
 @Composable
@@ -337,82 +351,84 @@ private fun ColumnScope.SettingsRows(
 ) {
     when (group) {
         SettingsGroup.General -> {
-            FoundSetting("Theme", "light dark black system colors") {
-                Text("Theme", Modifier.padding(top = 10.dp, bottom = 10.dp), color = LocalLook.current.text, style = ThystType.body)
+            FoundSetting(tr("Theme"), tr("light dark black system colors")) {
+                Text(tr("Theme"), Modifier.padding(top = 10.dp, bottom = 10.dp), color = LocalLook.current.text, style = ThystType.body)
                 ThemePicker(settings.theme) { change(settings.copy(theme = it)) }
                 Spacer(Modifier.height(14.dp))
             }
             SettingLine()
-            SettingSwitch("Hide spoilers", settings.spoilerShield, "Covers titles, previews and lengths everywhere") { change(settings.copy(spoilerShield = it)) }
+            LanguageSetting(settings.language) { change(settings.copy(language = it)) }
             SettingLine()
-            SettingSwitch("Tell me when a channel goes live", settings.liveNotices, "A Windows notification for channels you follow, while ThystTV is open. Single channels can be left out in their menu") { change(settings.copy(liveNotices = it)) }
+            SettingSwitch(tr("Hide spoilers"), settings.spoilerShield, tr("Covers titles, previews and lengths everywhere")) { change(settings.copy(spoilerShield = it)) }
+            SettingLine()
+            SettingSwitch(tr("Tell me when a channel goes live"), settings.liveNotices, tr("A Windows notification for channels you follow, while ThystTV is open. Single channels can be left out in their menu")) { change(settings.copy(liveNotices = it)) }
         }
         SettingsGroup.Playback -> {
             VolumeSetting(settings, change)
             SettingLine()
             QualitySetting(settings.quality) { change(settings.copy(quality = it)) }
             SettingLine()
-            SettingRow("Picture", "Fill cuts off the edges, and Stretch changes the shape") {
-                TSegmentedControl(PictureFit.entries, settings.pictureFit, { it.name }, compact = true) { change(settings.copy(pictureFit = it)) }
+            SettingRow(tr("Picture"), tr("Fill cuts off the edges, and Stretch changes the shape")) {
+                TSegmentedControl(PictureFit.entries, settings.pictureFit, { it.shown }, compact = true) { change(settings.copy(pictureFit = it)) }
             }
             SettingLine()
             RewindSetting(settings.rewindKeep) { change(settings.copy(rewindKeep = it)) }
             SettingLine()
-            SettingSwitch("Even sound", settings.evenSound, "Quiet voices get louder and sudden noise quieter") { change(settings.copy(evenSound = it)) }
+            SettingSwitch(tr("Even sound"), settings.evenSound, tr("Quiet voices get louder and sudden noise quieter")) { change(settings.copy(evenSound = it)) }
             SettingLine()
-            SettingSwitch("Captions", settings.captions, "When a stream or video has them") { change(settings.copy(captions = it)) }
+            SettingSwitch(tr("Captions"), settings.captions, tr("When a stream or video has them")) { change(settings.copy(captions = it)) }
             SettingLine()
-            SettingSwitch("Follow raids", settings.followRaids, "Moves on with everyone when a stream ends in a raid") { change(settings.copy(followRaids = it)) }
+            SettingSwitch(tr("Follow raids"), settings.followRaids, tr("Moves on with everyone when a stream ends in a raid")) { change(settings.copy(followRaids = it)) }
         }
         SettingsGroup.Ads -> ads?.invoke(this)
         SettingsGroup.Chat -> {
-            SettingRow("Chat over the video", "How much of the picture shows behind it") {
-                TSegmentedControl(ChatMode.entries, settings.chatMode, { it.name }, compact = true) { change(settings.copy(chatMode = it)) }
+            SettingRow(tr("Chat over the video"), tr("How much of the picture shows behind it")) {
+                TSegmentedControl(ChatMode.entries, settings.chatMode, { it.shown }, compact = true) { change(settings.copy(chatMode = it)) }
             }
             if (settings.chatMode == ChatMode.Shade) {
                 SettingLine()
-                SettingRow("Shade behind the chat") { ShadeSlider(settings, 170.dp, change) }
+                SettingRow(tr("Shade behind the chat")) { ShadeSlider(settings, 170.dp, change) }
             }
             SettingLine()
-            SettingSwitch("Fade messages", settings.chatFades, "Over the video, they go after 10 seconds and come back with the controls") { change(settings.copy(chatFades = it)) }
+            SettingSwitch(tr("Fade messages"), settings.chatFades, tr("Over the video, they go after 10 seconds and come back with the controls")) { change(settings.copy(chatFades = it)) }
             SettingLine()
-            SettingRow("Text size") {
-                TSegmentedControl(ChatFontSize.entries, settings.chatFontSize, { it.name }, compact = true) { change(settings.copy(chatFontSize = it)) }
+            SettingRow(tr("Text size")) {
+                TSegmentedControl(ChatFontSize.entries, settings.chatFontSize, { it.shown }, compact = true) { change(settings.copy(chatFontSize = it)) }
             }
             SettingLine()
-            SettingSwitch("Bold text", settings.chatBold) { change(settings.copy(chatBold = it)) }
+            SettingSwitch(tr("Bold text"), settings.chatBold) { change(settings.copy(chatBold = it)) }
             SettingLine()
-            SettingSwitch("Shade every other message", settings.chatRows, "Beside the video, not over it") { change(settings.copy(chatRows = it)) }
+            SettingSwitch(tr("Shade every other message"), settings.chatRows, tr("Beside the video, not over it")) { change(settings.copy(chatRows = it)) }
             SettingLine()
-            SettingSwitch("Message box", settings.chatInput, "Where you write once you’re signed in. When it’s off, Reply and Mention still open it") { change(settings.copy(chatInput = it)) }
+            SettingSwitch(tr("Message box"), settings.chatInput, tr("Where you write once you’re signed in. When it’s off, Reply and Mention still open it")) { change(settings.copy(chatInput = it)) }
             SettingLine()
-            SettingSwitch("Timestamps", settings.timestamps) { change(settings.copy(timestamps = it)) }
+            SettingSwitch(tr("Timestamps"), settings.timestamps) { change(settings.copy(timestamps = it)) }
             SettingLine()
-            SettingSwitch("Earlier messages", settings.recentMessages, "Fills the chat with what was written just before you joined") { change(settings.copy(recentMessages = it)) }
+            SettingSwitch(tr("Earlier messages"), settings.recentMessages, tr("Fills the chat with what was written just before you joined")) { change(settings.copy(recentMessages = it)) }
             SettingLine()
-            SettingSwitch("Removed messages", settings.removedMessages, "Keeps what moderators take away, crossed out") { change(settings.copy(removedMessages = it)) }
+            SettingSwitch(tr("Removed messages"), settings.removedMessages, tr("Keeps what moderators take away, crossed out")) { change(settings.copy(removedMessages = it)) }
             SettingLine()
-            SettingSwitch("Subs and raids", settings.subNotices, "Says who subscribed, gave a sub or came with a raid") { change(settings.copy(subNotices = it)) }
+            SettingSwitch(tr("Subs and raids"), settings.subNotices, tr("Says who subscribed, gave a sub or came with a raid")) { change(settings.copy(subNotices = it)) }
             SettingLine()
-            SettingSwitch("Polls and predictions", settings.voteCards) { change(settings.copy(voteCards = it)) }
+            SettingSwitch(tr("Polls and predictions"), settings.voteCards) { change(settings.copy(voteCards = it)) }
         }
         SettingsGroup.Emotes -> {
-            SettingRow("Emote size") {
-                TSegmentedControl(EmoteSize.entries, settings.emoteSize, { it.name }, compact = true) { change(settings.copy(emoteSize = it)) }
+            SettingRow(tr("Emote size")) {
+                TSegmentedControl(EmoteSize.entries, settings.emoteSize, { it.shown }, compact = true) { change(settings.copy(emoteSize = it)) }
             }
             SettingLine()
-            SettingSwitch("Animated emotes", settings.animatedEmotes) { change(settings.copy(animatedEmotes = it)) }
+            SettingSwitch(tr("Animated emotes"), settings.animatedEmotes) { change(settings.copy(animatedEmotes = it)) }
             for (service in EmoteService.entries) {
                 SettingLine()
-                SettingSwitch("${service.label} emotes", service in settings.emoteServices) { on ->
+                SettingSwitch(tr("{0} emotes", service.label), service in settings.emoteServices) { on ->
                     change(settings.copy(emoteServices = if (on) settings.emoteServices + service else settings.emoteServices - service))
                 }
             }
             SettingLine()
-            SettingSwitch("7TV name colors and badges", settings.sevenTvStyles, "Also the emotes people brought along themselves") { change(settings.copy(sevenTvStyles = it)) }
+            SettingSwitch(tr("7TV name colors and badges"), settings.sevenTvStyles, tr("Also the emotes people brought along themselves")) { change(settings.copy(sevenTvStyles = it)) }
         }
         SettingsGroup.Data -> {
-            SettingSwitch("Look for updates every week", settings.updateCheck, "Asks GitHub whether there is a new version") { change(settings.copy(updateCheck = it)) }
+            SettingSwitch(tr("Look for updates every week"), settings.updateCheck, tr("Asks GitHub whether there is a new version")) { change(settings.copy(updateCheck = it)) }
             more()
         }
     }
@@ -424,8 +440,8 @@ private fun VolumeSetting(settings: DesktopSettings, change: (DesktopSettings) -
     // Saved once the slider is let go, not at every step on the way.
     var pending by remember { mutableStateOf<Int?>(null) }
     val level = pending ?: settings.volume
-    val said = if (level <= 0) "Muted" else "$level%"
-    SettingRow("Volume") {
+    val said = if (level <= 0) tr("Muted") else "$level%"
+    SettingRow(tr("Volume")) {
         Row(verticalAlignment = Alignment.CenterVertically, horizontalArrangement = Arrangement.spacedBy(8.dp)) {
             Text(said, color = look.quiet, style = ThystType.tabular)
             TSlider(
@@ -434,11 +450,11 @@ private fun VolumeSetting(settings: DesktopSettings, change: (DesktopSettings) -
                 onValueChange = { pending = it.roundToInt() },
                 onValueChangeFinished = { pending?.let { change(settings.withVolume(it)) }; pending = null },
                 modifier = Modifier.width(170.dp).semantics {
-                    contentDescription = "Volume"
+                    contentDescription = tr("Volume")
                     stateDescription = said
                 },
             )
-            TIconButton(if (settings.muted) TIcon.VolumeMute else TIcon.VolumeHigh, if (settings.muted) "Unmute" else "Mute", size = 30.dp, iconSize = 16.dp) { change(settings.toggleMute()) }
+            TIconButton(if (settings.muted) TIcon.VolumeMute else TIcon.VolumeHigh, if (settings.muted) tr("Unmute") else tr("Mute"), size = 30.dp, iconSize = 16.dp) { change(settings.toggleMute()) }
         }
     }
 }
@@ -450,7 +466,7 @@ private fun ShadeSlider(settings: DesktopSettings, width: androidx.compose.ui.un
         val said = "${settings.chatShade}%"
         TSlider(
             settings.chatShade.toFloat(), { change(settings.copy(chatShade = it.roundToInt())) }, (width?.let { Modifier.width(it) } ?: Modifier.weight(1f)).semantics {
-                contentDescription = "Shade behind the chat"
+                contentDescription = tr("Shade behind the chat")
                 stateDescription = said
             }, valueRange = 10f..95f,
         )
@@ -461,12 +477,30 @@ private fun ShadeSlider(settings: DesktopSettings, width: androidx.compose.ui.un
 @Composable
 private fun QualitySetting(quality: String, change: (String) -> Unit) {
     var choosing by remember { mutableStateOf(false) }
-    SettingRow("Video quality", if (quality == AUTO_QUALITY) "As good as your connection can keep up with" else "The same for every stream and video") {
+    SettingRow(tr("Video quality"), if (quality == AUTO_QUALITY) tr("As good as your connection can keep up with") else tr("The same for every stream and video")) {
         Box {
-            val label = QualityChoices.firstOrNull { it.first == quality }?.second ?: quality
-            TButton(label, ButtonVariant.Secondary, trailingIcon = TIcon.ChevronDown, compact = true, description = "Video quality, $label") { choosing = true }
+            val label = tr(QualityChoices.firstOrNull { it.first == quality }?.second ?: quality)
+            TButton(label, ButtonVariant.Secondary, trailingIcon = TIcon.ChevronDown, compact = true, description = tr("Video quality, {0}", label)) { choosing = true }
             DropdownMenu(choosing, { choosing = false }) {
-                for ((value, name) in QualityChoices) DropdownMenuItem({ Text(name) }, { choosing = false; change(value) })
+                for ((value, name) in QualityChoices) DropdownMenuItem({ Text(tr(name)) }, { choosing = false; change(value) })
+            }
+        }
+    }
+}
+
+/** Each language under its own name, so that everyone finds theirs. The English word is there for the search. */
+@Composable
+private fun LanguageSetting(language: AppLanguage, change: (AppLanguage) -> Unit) {
+    var choosing by remember { mutableStateOf(false) }
+    val same = tr("Same as Windows")
+    FoundSetting(tr("Language"), "language") {
+        SettingRow(tr("Language")) {
+            Box {
+                val label = language.label.ifEmpty { same }
+                TButton(label, ButtonVariant.Secondary, trailingIcon = TIcon.ChevronDown, compact = true, description = tr("Language") + ", " + label) { choosing = true }
+                DropdownMenu(choosing, { choosing = false }) {
+                    for (option in AppLanguage.entries) DropdownMenuItem({ Text(option.label.ifEmpty { same }) }, { choosing = false; change(option) })
+                }
             }
         }
     }
@@ -475,9 +509,9 @@ private fun QualitySetting(quality: String, change: (String) -> Unit) {
 @Composable
 private fun RewindSetting(keep: RewindKeep, change: (RewindKeep) -> Unit) {
     var choosing by remember { mutableStateOf(false) }
-    SettingRow("Rewind live streams", "Up to 3 GB an hour on the disk while you watch, from the next stream on. A few minutes fit in memory") {
+    SettingRow(tr("Rewind live streams"), tr("Up to 3 GB an hour on the disk while you watch, from the next stream on. A few minutes fit in memory")) {
         Box {
-            TButton(keep.label, ButtonVariant.Secondary, trailingIcon = TIcon.ChevronDown, compact = true, description = "Rewind live streams, ${keep.label}") { choosing = true }
+            TButton(keep.label, ButtonVariant.Secondary, trailingIcon = TIcon.ChevronDown, compact = true, description = tr("Rewind live streams, {0}", keep.label)) { choosing = true }
             DropdownMenu(choosing, { choosing = false }) {
                 for (option in RewindKeep.entries) DropdownMenuItem({ Text(option.label) }, { choosing = false; change(option) })
             }
@@ -505,7 +539,7 @@ private fun ThemePicker(chosen: ThemeChoice, choose: (ThemeChoice) -> Unit) {
                     if (theme == ThemeChoice.System) Row { ThemeSketch(Look.Light, Modifier.weight(1f)); ThemeSketch(Look.Dark, Modifier.weight(1f)) }
                     else ThemeSketch(Look.of(theme, false), Modifier.fillMaxWidth())
                 }
-                Text(theme.name, color = if (selected) look.text else look.quiet, style = ThystType.caption)
+                Text(theme.shown, color = if (selected) look.text else look.quiet, style = ThystType.caption)
             }
         }
     }
@@ -533,23 +567,23 @@ internal fun ChatAppearance(
     background: ChatMode, onBackground: (ChatMode) -> Unit, change: (DesktopSettings) -> Unit,
 ) {
     val look = LocalLook.current
-    Text("Background over the video", color = look.quiet, style = ThystType.overline)
-    TSegmentedControl(ChatMode.entries - ChatMode.Off, background, { it.name }, compact = true, fillWidth = true, onSelect = onBackground)
+    Text(tr("Background over the video"), color = look.quiet, style = ThystType.overline)
+    TSegmentedControl(ChatMode.entries - ChatMode.Off, background, { it.shown }, compact = true, fillWidth = true, onSelect = onBackground)
     if (background == ChatMode.Shade) ShadeSlider(settings, null, change)
-    Text("Text size", color = look.quiet, style = ThystType.overline)
-    TSegmentedControl(ChatFontSize.entries, settings.chatFontSize, { it.name }, compact = true, fillWidth = true) { change(settings.copy(chatFontSize = it)) }
-    Text("Emote size", color = look.quiet, style = ThystType.overline)
-    TSegmentedControl(EmoteSize.entries, settings.emoteSize, { it.name }, compact = true, fillWidth = true) { change(settings.copy(emoteSize = it)) }
+    Text(tr("Text size"), color = look.quiet, style = ThystType.overline)
+    TSegmentedControl(ChatFontSize.entries, settings.chatFontSize, { it.shown }, compact = true, fillWidth = true) { change(settings.copy(chatFontSize = it)) }
+    Text(tr("Emote size"), color = look.quiet, style = ThystType.overline)
+    TSegmentedControl(EmoteSize.entries, settings.emoteSize, { it.shown }, compact = true, fillWidth = true) { change(settings.copy(emoteSize = it)) }
     Column {
-        if (canWrite) SettingSwitch("Message box", settings.chatInput, null, dense = true) { change(settings.copy(chatInput = it)) }
-        SettingSwitch("Bold text", settings.chatBold, null, dense = true) { change(settings.copy(chatBold = it)) }
-        SettingSwitch("Fade messages over the video", settings.chatFades, null, dense = true) { change(settings.copy(chatFades = it)) }
-        SettingSwitch("Shade every other message", settings.chatRows, null, dense = true) { change(settings.copy(chatRows = it)) }
-        SettingSwitch("Timestamps", settings.timestamps, null, dense = true) { change(settings.copy(timestamps = it)) }
-        SettingSwitch("Animated emotes", settings.animatedEmotes, null, dense = true) { change(settings.copy(animatedEmotes = it)) }
-        SettingSwitch("Removed messages", settings.removedMessages, null, dense = true) { change(settings.copy(removedMessages = it)) }
-        SettingSwitch("Subs and raids", settings.subNotices, null, dense = true) { change(settings.copy(subNotices = it)) }
-        SettingSwitch("Polls and predictions", settings.voteCards, null, dense = true) { change(settings.copy(voteCards = it)) }
+        if (canWrite) SettingSwitch(tr("Message box"), settings.chatInput, null, dense = true) { change(settings.copy(chatInput = it)) }
+        SettingSwitch(tr("Bold text"), settings.chatBold, null, dense = true) { change(settings.copy(chatBold = it)) }
+        SettingSwitch(tr("Fade messages over the video"), settings.chatFades, null, dense = true) { change(settings.copy(chatFades = it)) }
+        SettingSwitch(tr("Shade every other message"), settings.chatRows, null, dense = true) { change(settings.copy(chatRows = it)) }
+        SettingSwitch(tr("Timestamps"), settings.timestamps, null, dense = true) { change(settings.copy(timestamps = it)) }
+        SettingSwitch(tr("Animated emotes"), settings.animatedEmotes, null, dense = true) { change(settings.copy(animatedEmotes = it)) }
+        SettingSwitch(tr("Removed messages"), settings.removedMessages, null, dense = true) { change(settings.copy(removedMessages = it)) }
+        SettingSwitch(tr("Subs and raids"), settings.subNotices, null, dense = true) { change(settings.copy(subNotices = it)) }
+        SettingSwitch(tr("Polls and predictions"), settings.voteCards, null, dense = true) { change(settings.copy(voteCards = it)) }
     }
 }
 
@@ -564,13 +598,13 @@ internal fun DesktopSettingsDialog(
 ) {
     AlertDialog(
         onDismissRequest = onDismiss,
-        title = { Text(text = "Settings", style = ThystType.heading) },
+        title = { Text(text = tr("Settings"), style = ThystType.heading) },
         text = {
             Column(Modifier.fillMaxWidth().verticalScroll(rememberScrollState())) {
                 AllSettings(SettingsGroup.entries.filter { it != SettingsGroup.Ads || ads != null }, settings, onChange, ads, more)
             }
         },
-        confirmButton = { TextButton(onClick = onDismiss) { Text(text = "Done") } },
+        confirmButton = { TextButton(onClick = onDismiss) { Text(text = tr("Done")) } },
     )
 }
 

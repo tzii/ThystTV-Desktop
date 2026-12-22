@@ -142,7 +142,7 @@ internal fun channelEvents(
                 // Twitch says how often it will be heard from; a little longer than that means the connection died.
                 var silence = firstMillis
                 while (true) {
-                    val frame = withTimeoutOrNull(silence) { socket.frames.receive() } ?: throw IOException("Events timed out")
+                    val frame = withTimeoutOrNull(silence) { socket.frames.receive() } ?: throw IOException(tr("Events timed out"))
                     val message = parsed(frame) ?: continue
                     when (message.str("type")) {
                         "welcome" -> if (!welcomed) {
@@ -151,7 +151,7 @@ internal fun channelEvents(
                             for (topic in listOf("video-playback-by-id", "broadcast-settings-update", "raid", "polls", "predictions-channel-v1"))
                                 socket.send(subscribeMessage("$topic.$channelId"))
                         }
-                        "reconnect" -> throw IOException("Events are moving")
+                        "reconnect" -> throw IOException(tr("Events are moving"))
                         "notification" -> {
                             val id = message.str("id")
                             if (id != null && !handled.add(id)) continue
@@ -288,8 +288,8 @@ private val cardMint @Composable get() = LocalLook.current.good
 internal fun ChannelCards(now: ChannelNow, votes: Boolean, onRaid: (ChannelEvent.Raid) -> Unit, onVote: () -> Unit, modifier: Modifier = Modifier) {
     Column(modifier.fillMaxWidth(), verticalArrangement = Arrangement.spacedBy(6.dp)) {
         Expiring(now.raid, now.clock) { card, _ ->
-            CardFrame("Raiding ${card.item.name} with ${number(card.item.viewers.toLong())} viewers", null, now.raid::close) {
-                Choice("Watch ${card.item.name}", true, "Go to the raided channel") { onRaid(card.item) }
+            CardFrame(tr("Raiding {0} with {1} viewers", card.item.name, number(card.item.viewers.toLong())), null, now.raid::close) {
+                Choice(tr("Watch {0}", card.item.name), true, tr("Go to the raided channel")) { onRaid(card.item) }
             }
         }
         if (votes) for (slot in listOf(now.poll, now.prediction)) Expiring(slot, now.clock) { card, time -> VoteCard(card, time, slot::close, onVote) }
@@ -321,22 +321,22 @@ private fun VoteCard(card: ChannelCard<ChannelEvent.Vote>, time: Long, onClose: 
     val most = vote.choices.maxOfOrNull { it.amount } ?: 0
     val status = when {
         vote.open -> card.endsAt?.let { countdown(it - time) }
-        !vote.prediction -> "Poll ended"
-        vote.status == "LOCKED" -> "Locked"
-        vote.status == "RESOLVED" || vote.status == "RESOLVE_PENDING" -> "Result"
-        else -> "Refunded"
+        !vote.prediction -> tr("Poll ended")
+        vote.status == "LOCKED" -> tr("Locked")
+        vote.status == "RESOLVED" || vote.status == "RESOLVE_PENDING" -> tr("Result")
+        else -> tr("Refunded")
     }
-    CardFrame("${if (vote.prediction) "Prediction" else "Poll"}: ${vote.title}", status, onClose) {
+    CardFrame("${if (vote.prediction) tr("Prediction") else tr("Poll")}: ${vote.title}", status, onClose) {
         Column(Modifier.fillMaxWidth().heightIn(max = 150.dp).verticalScroll(rememberScrollState()), verticalArrangement = Arrangement.spacedBy(5.dp)) {
             for (choice in vote.choices) {
                 val share = if (total > 0) choice.amount.toDouble() / total else 0.0
-                val won = if (vote.prediction) vote.winner != null && vote.winner == choice.id && status == "Result"
+                val won = if (vote.prediction) vote.winner != null && vote.winner == choice.id && status == tr("Result")
                     else !vote.open && most > 0 && choice.amount == most
                 Column(verticalArrangement = Arrangement.spacedBy(3.dp)) {
                     Row(verticalAlignment = Alignment.CenterVertically) {
                         Text((if (won) "🏆 " else "") + choice.title, Modifier.weight(1f), color = if (won) cardMint else cardPaper, fontSize = 13.sp,
                             maxLines = 2, overflow = TextOverflow.Ellipsis)
-                        Text("${(share * 100).roundToInt()}%  " + if (vote.prediction) "${number(choice.amount)} points · ${number(choice.people ?: 0)}" else number(choice.amount),
+                        Text("${(share * 100).roundToInt()}%  " + if (vote.prediction) tr("{0} points · {1}", number(choice.amount), number(choice.people ?: 0)) else number(choice.amount),
                             Modifier.padding(start = 8.dp), color = cardQuiet, fontSize = 11.sp, maxLines = 1)
                     }
                     LinearProgressIndicator({ share.toFloat() }, Modifier.fillMaxWidth().height(3.dp), color = if (won) cardMint else LocalLook.current.accent,
@@ -344,7 +344,7 @@ private fun VoteCard(card: ChannelCard<ChannelEvent.Vote>, time: Long, onClose: 
                 }
             }
         }
-        if (vote.open) Choice(if (vote.prediction) "Predict on Twitch" else "Vote on Twitch", false, "Open Twitch’s own chat for this channel", onVote)
+        if (vote.open) Choice(if (vote.prediction) tr("Predict on Twitch") else tr("Vote on Twitch"), false, tr("Open Twitch’s own chat for this channel"), onVote)
     }
 }
 
@@ -355,7 +355,7 @@ private fun CardFrame(title: String, status: String?, onClose: () -> Unit, conte
         Row(verticalAlignment = Alignment.CenterVertically, horizontalArrangement = Arrangement.spacedBy(6.dp)) {
             Text(title, Modifier.weight(1f), color = cardPaper, fontSize = 13.sp, fontWeight = FontWeight.SemiBold, maxLines = 3, overflow = TextOverflow.Ellipsis)
             status?.let { Text(it, color = cardMint, fontSize = 12.sp, fontWeight = FontWeight.SemiBold) }
-            Choice("✕", false, "Close this card", onClose)
+            Choice("✕", false, tr("Close this card"), onClose)
         }
         content()
     }

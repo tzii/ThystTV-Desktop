@@ -364,7 +364,7 @@ internal fun TSlider(
 /** Says that something is live. Red is only for this, so a dot is enough. */
 @Composable
 internal fun TLiveBadge(
-    text: String = "Live",
+    text: String = tr("Live"),
     modifier: Modifier = Modifier,
 ) {
     val look = LocalLook.current
@@ -389,7 +389,7 @@ internal fun TMediaPill(
     Row(
         modifier.clip(ThystShape.xs).background(look.scrim)
             // The dot says it to the eye only.
-            .then(if (live && text != "Live") Modifier.semantics { contentDescription = "Live, $text" } else Modifier)
+            .then(if (live && text != tr("Live")) Modifier.semantics { contentDescription = tr("Live, {0}", text) } else Modifier)
             .padding(horizontal = 6.dp, vertical = 2.dp),
         verticalAlignment = Alignment.CenterVertically,
         horizontalArrangement = Arrangement.spacedBy(5.dp),
@@ -570,7 +570,7 @@ internal fun PageHeader(title: String, gutter: Dp, actions: @Composable RowScope
     verticalAlignment = Alignment.CenterVertically,
     horizontalArrangement = Arrangement.spacedBy(8.dp),
 ) {
-    LocalPageBack.current?.let { TIconButton(TIcon.Back, "Back", size = 32.dp, iconSize = 16.dp, onClick = it) }
+    LocalPageBack.current?.let { TIconButton(TIcon.Back, tr("Back"), size = 32.dp, iconSize = 16.dp, onClick = it) }
     Text(title, Modifier.weight(1f), color = LocalLook.current.text, style = ThystType.heading, maxLines = 1, overflow = TextOverflow.Ellipsis)
     actions()
 }

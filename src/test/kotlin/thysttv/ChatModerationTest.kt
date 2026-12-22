@@ -146,6 +146,6 @@ class ChatModerationTest {
         val text = "hi KEKW wide"
         val span = ChatPictureSpan(3, 12, listOf(ChatEmoteSpan(3, 7, "u1", "u1"), ChatEmoteSpan(8, 12, "u2", "u2", true)))
         val picks = span.picks(text, ChatAssets(channel = mapOf("KEKW" to ChatEmote("u1"))), null)
-        assertEquals(listOf("KEKW" to "of this channel", "wide" to "for everyone"), picks.map { it.name to it.scope })
+        assertEquals(listOf("KEKW" to "{0} emote of this channel", "wide" to "{0} emote for everyone"), picks.map { it.name to it.scope })
     }
 }

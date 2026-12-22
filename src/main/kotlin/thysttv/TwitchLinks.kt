@@ -63,7 +63,7 @@ internal class TwitchLink private constructor(val label: String, val url: String
                 "twitch.tv", "www.twitch.tv", "m.twitch.tv" -> {
                     video.matchEntire(path)?.let {
                         val id = it.groupValues[1]
-                        return TwitchLink("VoD · $id", "https://www.twitch.tv/videos/$id")
+                        return TwitchLink(tr("VoD · {0}", id), "https://www.twitch.tv/videos/$id")
                     }
                     channelClip.matchEntire(path) ?: return channel(path.removePrefix("/").removeSuffix("/"))
                 }
@@ -71,7 +71,7 @@ internal class TwitchLink private constructor(val label: String, val url: String
             }
             val slug = matchedClip?.groupValues?.get(1) ?: return null
             if (slug.lowercase() in reserved) return null
-            return TwitchLink("Clip · $slug", "https://clips.twitch.tv/$slug")
+            return TwitchLink(tr("Clip · {0}", slug), "https://clips.twitch.tv/$slug")
         }
     }
 }
@@ -155,7 +155,7 @@ internal fun TwitchLinksDialog(onDismiss: () -> Unit) {
                 saved = items
                 if (clearInput) input = ""
                 feedback = null
-            } else feedback = "Couldn’t save changes. Check the preview folder’s write permissions."
+            } else feedback = tr("Couldn’t save changes. Check the preview folder’s write permissions.")
             busy = false
         }
     }
@@ -169,17 +169,17 @@ internal fun TwitchLinksDialog(onDismiss: () -> Unit) {
                     else { desktop.browse(URI.create(target.url)); true }
                 } catch (_: Exception) { false }
             }
-            feedback = if (opened) null else "Couldn’t open your default browser. Check your browser settings."
+            feedback = if (opened) null else tr("Couldn’t open your default browser. Check your browser settings.")
         }
     }
 
     AlertDialog(
         onDismissRequest = { if (!busy) onDismiss() },
-        title = { Text(text = "Twitch links") },
+        title = { Text(text = tr("Twitch links")) },
         text = {
             Column(modifier = Modifier.fillMaxWidth().verticalScroll(rememberScrollState()),
                 verticalArrangement = Arrangement.spacedBy(10.dp)) {
-                Text(text = "Save channels, VoDs and clips on this device. Links open in your browser, not the preview player. No account needed here.")
+                Text(text = tr("Save channels, VoDs and clips on this device. Links open in your browser, not the preview player. No account needed here."))
                 OutlinedTextField(
                     value = input,
                     onValueChange = { value ->
@@ -187,15 +187,15 @@ internal fun TwitchLinksDialog(onDismiss: () -> Unit) {
                         feedback = null
                     },
                     modifier = Modifier.fillMaxWidth(),
-                    label = { Text(text = "Channel name or https:// Twitch link") },
+                    label = { Text(text = tr("Channel name or https:// Twitch link")) },
                     singleLine = true,
                     enabled = !busy,
                     isError = input.isNotBlank() && link == null
                 )
                 Text(
                     text = when {
-                        input.isBlank() -> "Parameters and timestamps are removed."
-                        link == null -> "Use a Twitch channel, video or clip URL."
+                        input.isBlank() -> tr("Parameters and timestamps are removed.")
+                        link == null -> tr("Use a Twitch channel, video or clip URL.")
                         else -> link.url
                     },
                     style = MaterialTheme.typography.bodySmall,
@@ -204,36 +204,36 @@ internal fun TwitchLinksDialog(onDismiss: () -> Unit) {
                 )
                 Row(verticalAlignment = Alignment.CenterVertically) {
                     Button(onClick = { link?.let { open(it) } }, enabled = link != null) {
-                        Text(text = "Open on Twitch")
+                        Text(text = tr("Open on Twitch"))
                     }
                     TextButton(
                         onClick = { link?.let { update(listOf(it) + stored, true) } },
                         enabled = !busy && saved != null && link != null && !duplicate && stored.size < TwitchLinkShelf.LIMIT
-                    ) { Text(text = if (duplicate) "Saved" else "Save") }
+                    ) { Text(text = if (duplicate) tr("Saved") else tr("Save")) }
                 }
                 feedback?.let { Text(text = it, color = MaterialTheme.colorScheme.error) }
                 HorizontalDivider()
-                Text(text = "Saved on this device", style = MaterialTheme.typography.titleSmall)
+                Text(text = tr("Saved on this device"), style = MaterialTheme.typography.titleSmall)
                 when {
-                    busy -> Text(text = "Updating…")
-                    saved == null -> Text(text = "Saved links couldn’t be read. You can still open a link.")
-                    stored.isEmpty() -> Text(text = "No saved links yet.")
-                    stored.size >= TwitchLinkShelf.LIMIT -> Text(text = "Shelf full. Remove a link to save another.")
+                    busy -> Text(text = tr("Updating…"))
+                    saved == null -> Text(text = tr("Saved links couldn’t be read. You can still open a link."))
+                    stored.isEmpty() -> Text(text = tr("No saved links yet."))
+                    stored.size >= TwitchLinkShelf.LIMIT -> Text(text = tr("Shelf full. Remove a link to save another."))
                 }
                 stored.forEach { item ->
                     key(item.url) {
                         Row(modifier = Modifier.fillMaxWidth(), verticalAlignment = Alignment.CenterVertically) {
                             Text(text = item.label, modifier = Modifier.weight(1f), maxLines = 2,
                                 overflow = TextOverflow.Ellipsis)
-                            TextButton(onClick = { open(item) }) { Text(text = "Open") }
+                            TextButton(onClick = { open(item) }) { Text(text = tr("Open")) }
                             TextButton(onClick = { update(stored - item, false) }, enabled = !busy) {
-                                Text(text = "Remove")
+                                Text(text = tr("Remove"))
                             }
                         }
                     }
                 }
             }
         },
-        confirmButton = { TextButton(onClick = onDismiss, enabled = !busy) { Text(text = "Close") } }
+        confirmButton = { TextButton(onClick = onDismiss, enabled = !busy) { Text(text = tr("Close")) } }
     )
 }

@@ -6,7 +6,7 @@ import kotlin.random.Random
 
 /** A message that is safe to show. Playlist URLs carry a playback token, so they are never included. */
 internal open class PlaybackUnavailable(message: String) : Exception(message)
-internal class ChannelOffline : PlaybackUnavailable("This channel is offline.")
+internal class ChannelOffline : PlaybackUnavailable(tr("This channel is offline."))
 
 internal data class TwitchQuality(
     val name: String, val url: String, val height: Int? = null, val fps: Int? = null,
@@ -16,7 +16,7 @@ internal data class TwitchQuality(
 }
 
 internal const val AUDIO_QUALITY = "Audio only"
-private const val PROXY_FAILED = "Couldn’t reach Twitch through your HTTP proxy. Check Advanced under Ad blocking in Settings."
+private val PROXY_FAILED get() = tr("Couldn’t reach Twitch through your HTTP proxy. Check Advanced under Ad blocking in Settings.")
 
 internal fun qualityLabel(height: Int?, fps: Int?): String? =
     height?.let { if (fps != null && fps > 30) "${it}p$fps" else "${it}p" }
@@ -114,10 +114,10 @@ internal class TwitchStreams(
                 "&p=${Random.nextInt(9_999_999)}&supported_codecs=h264&sig=${encode(token.signature)}&token=${encode(token.value)}")
             if (through == null) get(uri) else proxiedGet(uri, through)
         } catch (e: java.io.IOException) {
-            throw PlaybackUnavailable(if (through == null) "Couldn’t reach Twitch. Check your connection and retry." else PROXY_FAILED)
+            throw PlaybackUnavailable(if (through == null) tr("Couldn’t reach Twitch. Check your connection and retry.") else PROXY_FAILED)
         }
         if (reply.status != 200) throw refusal(reply, live)
-        return parseQualities(reply.body).ifEmpty { throw PlaybackUnavailable("Twitch returned no playable quality.") }
+        return parseQualities(reply.body).ifEmpty { throw PlaybackUnavailable(tr("Twitch returned no playable quality.")) }
     }
 
     private fun refusal(reply: HelixReply, live: Boolean): PlaybackUnavailable {
@@ -126,11 +126,11 @@ internal class TwitchStreams(
         } catch (_: IllegalArgumentException) { null }
         val code = (row?.get("error_code") as? JsonPrimitive)?.contentOrNull.orEmpty()
         return if (live && reply.status == 404 && "geoblock" !in code) ChannelOffline() else PlaybackUnavailable(when {
-            "geoblock" in code -> "Twitch doesn’t offer this in your region."
-            reply.status == 403 -> if (live) "Twitch limits this stream to certain viewers. Try Twitch’s own player."
-                else "This video is for subscribers. Try Twitch’s own player."
-            reply.status == 404 -> "This video isn’t available anymore."
-            else -> "Twitch couldn’t start playback. Try again."
+            "geoblock" in code -> tr("Twitch doesn’t offer this in your region.")
+            reply.status == 403 -> if (live) tr("Twitch limits this stream to certain viewers. Try Twitch’s own player.")
+                else tr("This video is for subscribers. Try Twitch’s own player.")
+            reply.status == 404 -> tr("This video isn’t available anymore.")
+            else -> tr("Twitch couldn’t start playback. Try again.")
         })
     }
 

@@ -23,12 +23,12 @@ private const val REPLY_LIMIT = 16_384
 private val channelId = Regex("[0-9]{1,32}")
 
 internal fun chatMessageError(message: String): String? = when {
-    message.isBlank() -> "Type a message first."
+    message.isBlank() -> tr("Type a message first.")
     // Bound UTF-16 units conservatively, without clipping a surrogate pair.
-    message.length > CHAT_DRAFT_LIMIT -> "Keep chat messages to 500 characters."
+    message.length > CHAT_DRAFT_LIMIT -> tr("Keep chat messages to 500 characters.")
     message.trimStart().startsWith('/') -> MODERATE_SIGN_IN
     message.any { it.isISOControl() || it == '\u2028' || it == '\u2029' } ->
-        "Chat messages must fit on one line."
+        tr("Chat messages must fit on one line.")
     else -> null
 }
 
@@ -107,7 +107,7 @@ private class LimitedChatReply : HttpResponse.BodySubscriber<String> {
 }
 
 private fun unconfirmed() = ChatSendResult.AwaitingConfirmation(
-    "Delivery not confirmed. Check chat before sending again."
+    tr("Delivery not confirmed. Check chat before sending again.")
 )
 
 /** The newest sign-in of this account, if it can still be used for [scope]. Call it while holding the grant's lock. */
@@ -127,12 +127,12 @@ internal suspend fun sendTwitchChatMessage(
     /** The message this one answers. */
     replyTo: String? = null,
 ): ChatSendResult {
-    if (!channelId.matches(broadcasterId)) return ChatSendResult.Rejected("This chat room is unavailable.")
+    if (!channelId.matches(broadcasterId)) return ChatSendResult.Rejected(tr("This chat room is unavailable."))
     val message = draft.trim()
     chatMessageError(draft)?.let { return ChatSendResult.Rejected(it) }
     return session.grant.mutex.withLock {
         val current = session.usable(CHAT_WRITE_SCOPE)
-            ?: return@withLock ChatSendResult.Rejected("Sign in with permission to send chat messages.")
+            ?: return@withLock ChatSendResult.Rejected(tr("Sign in with permission to send chat messages."))
         currentCoroutineContext().ensureActive()
         val body = buildJsonObject {
             put("broadcaster_id", broadcasterId)
@@ -155,10 +155,10 @@ internal suspend fun sendTwitchChatMessage(
 
 internal fun decodeChatSendReply(status: Int, json: String): ChatSendResult {
     if (status != 200) return when (status) {
-        400, 404, 422 -> ChatSendResult.Rejected("Twitch rejected this message or room.")
-        401 -> ChatSendResult.Rejected("Your chat session expired. Sign in again.")
-        403 -> ChatSendResult.Rejected("This account can't send messages to this room.")
-        429 -> ChatSendResult.Rejected("Chat rate limit reached. Wait before sending again.")
+        400, 404, 422 -> ChatSendResult.Rejected(tr("Twitch rejected this message or room."))
+        401 -> ChatSendResult.Rejected(tr("Your chat session expired. Sign in again."))
+        403 -> ChatSendResult.Rejected(tr("This account can't send messages to this room."))
+        429 -> ChatSendResult.Rejected(tr("Chat rate limit reached. Wait before sending again."))
         else -> unconfirmed()
     }
     if (json.length !in 2..REPLY_LIMIT) return unconfirmed()
@@ -173,16 +173,16 @@ internal fun decodeChatSendReply(status: Int, json: String): ChatSendResult {
     return when (rawSent.booleanOrNull) {
         true -> ChatSendResult.Sent
         false -> when ((result["drop_reason"] as? JsonObject)?.get("code")?.let { it as? JsonPrimitive }?.content) {
-            "automod_held" -> ChatSendResult.AwaitingConfirmation("Twitch AutoMod is holding this message for review.")
-            "msg_duplicate", "unique_mode" -> ChatSendResult.Rejected("Twitch blocked a duplicate message.")
-            "slow_mode" -> ChatSendResult.Rejected("Slow mode is on. Wait before sending again.")
-            "emote_only_mode" -> ChatSendResult.Rejected("This room is in emote-only mode.")
-            "followers_only_mode" -> ChatSendResult.Rejected("This room only allows followers to chat.")
-            "subs_only_mode" -> ChatSendResult.Rejected("This room only allows subscribers to chat.")
-            "user_banned", "user_timed_out" -> ChatSendResult.Rejected("This account can't chat in this room right now.")
-            "user_warned" -> ChatSendResult.Rejected("Acknowledge your chat warning on Twitch first.")
-            "verified_account", "verified_phone_number" -> ChatSendResult.Rejected("Twitch requires a verified account for this room.")
-            else -> ChatSendResult.Rejected("Twitch didn't send this message.")
+            "automod_held" -> ChatSendResult.AwaitingConfirmation(tr("Twitch AutoMod is holding this message for review."))
+            "msg_duplicate", "unique_mode" -> ChatSendResult.Rejected(tr("Twitch blocked a duplicate message."))
+            "slow_mode" -> ChatSendResult.Rejected(tr("Slow mode is on. Wait before sending again."))
+            "emote_only_mode" -> ChatSendResult.Rejected(tr("This room is in emote-only mode."))
+            "followers_only_mode" -> ChatSendResult.Rejected(tr("This room only allows followers to chat."))
+            "subs_only_mode" -> ChatSendResult.Rejected(tr("This room only allows subscribers to chat."))
+            "user_banned", "user_timed_out" -> ChatSendResult.Rejected(tr("This account can't chat in this room right now."))
+            "user_warned" -> ChatSendResult.Rejected(tr("Acknowledge your chat warning on Twitch first."))
+            "verified_account", "verified_phone_number" -> ChatSendResult.Rejected(tr("Twitch requires a verified account for this room."))
+            else -> ChatSendResult.Rejected(tr("Twitch didn't send this message."))
         }
         else -> unconfirmed()
     }

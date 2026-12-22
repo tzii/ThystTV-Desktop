@@ -20,7 +20,7 @@ internal class VodChat(
     private var cursor: String? = null
     private var checkedAt = 0L
     private var window = -1 to -1
-    private var status = "Loading chat…"
+    private var status = tr("Loading chat…")
     private val current = MutableStateFlow(TwitchChatState(status))
     val state: StateFlow<TwitchChatState> = current
 
@@ -70,7 +70,7 @@ internal class VodChat(
                 throw e
             } catch (_: Exception) {
                 failures++
-                status = "Couldn’t load chat. Retrying…"
+                status = tr("Couldn’t load chat. Retrying…")
                 delay((1_000L shl (failures - 1).coerceAtMost(4)).coerceAtMost(15_000L))
             }
         }
@@ -120,7 +120,7 @@ internal class VodChat(
     private fun now() = System.nanoTime() / 1_000_000L
 
     private companion object {
-        const val READY = "Chat replay"
+        val READY get() = tr("Chat replay")
         const val CONTEXT_SECONDS = 8L
         const val AHEAD = 30_000L
         const val JUMP = 60_000L

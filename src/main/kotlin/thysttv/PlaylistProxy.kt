@@ -54,14 +54,14 @@ internal data class PlaylistProxy(
 ) {
     val addressError: String? get() = when {
         !useAddress -> null
-        CHANNEL !in address -> "Put $CHANNEL where the channel’s name belongs."
-        addressFor("channel") == null -> "Use an address that starts with https://."
+        CHANNEL !in address -> tr("Put {0} where the channel’s name belongs.", CHANNEL)
+        addressFor("channel") == null -> tr("Use an address that starts with https://.")
         else -> null
     }
     val hostError: String? get() = when {
         !proxyToken && !proxyPlaylist -> null
-        !hostName.matches(host) -> "Enter the proxy’s host without http://."
-        port == null || port !in 1..65535 -> "Enter a port from 1 to 65535."
+        !hostName.matches(host) -> tr("Enter the proxy’s host without http://.")
+        port == null || port !in 1..65535 -> tr("Enter a port from 1 to 65535.")
         else -> null
     }
 
@@ -151,31 +151,31 @@ internal fun ProxyDialog(saved: PlaylistProxy, onSave: (PlaylistProxy) -> Boolea
     )
     AlertDialog(
         onDismissRequest = onDismiss,
-        title = { Text("Advanced proxy settings") },
+        title = { Text(tr("Advanced proxy settings")) },
         text = {
             Column(Modifier.verticalScroll(rememberScrollState()), verticalArrangement = Arrangement.spacedBy(10.dp)) {
-                Text("Only for live streams. Whoever runs the address or the proxy can see which channels you open.",
+                Text(tr("Only for live streams. Whoever runs the address or the proxy can see which channels you open."),
                     color = LocalLook.current.quiet, fontSize = 12.sp, lineHeight = 16.sp)
-                SettingSwitch("Load playlists from another address", draft.useAddress) { draft = draft.copy(useAddress = it) }
-                Field("Address with ${PlaylistProxy.CHANNEL}", draft.address, wrong = draft.address.isNotBlank() && draft.addressError != null) { draft = draft.copy(address = it.trim()) }
-                Text("HTTP proxy")
+                SettingSwitch(tr("Load playlists from another address"), draft.useAddress) { draft = draft.copy(useAddress = it) }
+                Field(tr("Address with {0}", PlaylistProxy.CHANNEL), draft.address, wrong = draft.address.isNotBlank() && draft.addressError != null) { draft = draft.copy(address = it.trim()) }
+                Text(tr("HTTP proxy"))
                 Row(horizontalArrangement = Arrangement.spacedBy(8.dp)) {
                     Field("Host", draft.host, Modifier.weight(1f)) { draft = draft.copy(host = it.trim()) }
-                    Field("Port", port, Modifier.width(110.dp), digits = true) { text -> port = text.filter { it in '0'..'9' }.take(5); draft = draft.copy(port = port.toIntOrNull()) }
+                    Field(tr("Port"), port, Modifier.width(110.dp), digits = true) { text -> port = text.filter { it in '0'..'9' }.take(5); draft = draft.copy(port = port.toIntOrNull()) }
                 }
                 Row(horizontalArrangement = Arrangement.spacedBy(8.dp)) {
-                    Field("User name", draft.user, Modifier.weight(1f)) { draft = draft.copy(user = it) }
-                    Field("Password", draft.password, Modifier.weight(1f), hidden = true) { draft = draft.copy(password = it) }
+                    Field(tr("User name"), draft.user, Modifier.weight(1f)) { draft = draft.copy(user = it) }
+                    Field(tr("Password"), draft.password, Modifier.weight(1f), hidden = true) { draft = draft.copy(password = it) }
                 }
-                SettingSwitch("Use it to ask Twitch for access to a stream", draft.proxyToken) { draft = draft.copy(proxyToken = it) }
-                SettingSwitch("Use it for the list of qualities", draft.proxyPlaylist) { draft = draft.copy(proxyPlaylist = it) }
-                val problem = draft.addressError ?: draft.hostError ?: if (failed) "Couldn’t save the proxy on this PC." else null
+                SettingSwitch(tr("Use it to ask Twitch for access to a stream"), draft.proxyToken) { draft = draft.copy(proxyToken = it) }
+                SettingSwitch(tr("Use it for the list of qualities"), draft.proxyPlaylist) { draft = draft.copy(proxyPlaylist = it) }
+                val problem = draft.addressError ?: draft.hostError ?: if (failed) tr("Couldn’t save the proxy on this PC.") else null
                 if (problem != null) Text(problem, color = LocalLook.current.warning, fontSize = 12.sp)
             }
         },
         confirmButton = {
-            Button({ if (onSave(draft)) onDismiss() else failed = true }, enabled = draft.addressError == null && draft.hostError == null) { Text("Save") }
+            Button({ if (onSave(draft)) onDismiss() else failed = true }, enabled = draft.addressError == null && draft.hostError == null) { Text(tr("Save")) }
         },
-        dismissButton = { TextButton(onDismiss) { Text("Cancel") } },
+        dismissButton = { TextButton(onDismiss) { Text(tr("Cancel")) } },
     )
 }

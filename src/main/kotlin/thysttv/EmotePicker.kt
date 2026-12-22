@@ -70,7 +70,7 @@ internal fun emoteGroups(twitch: List<TwitchEmote>, channelId: String, assets: C
     val (own, rest) = twitch.partition { it.ownerId == channelId }
     fun List<TwitchEmote>.shown() = associate { it.name to it.emote }
     val channel = own.shown() + assets.channelEmotes
-    return listOf(EmoteGroup("Channel", channel), EmoteGroup("Twitch", rest.shown()), EmoteGroup("Others", personal + assets.emotes.filterKeys { it !in channel }))
+    return listOf(EmoteGroup(tr("Channel"), channel), EmoteGroup("Twitch", rest.shown()), EmoteGroup(tr("Others"), personal + assets.emotes.filterKeys { it !in channel }))
         .filter { it.emotes.isNotEmpty() }
 }
 
@@ -136,7 +136,7 @@ internal fun EmotePicker(groups: List<EmoteGroup>, recent: List<String>, animate
     val all = remember(groups) { buildMap { for (group in groups.asReversed()) putAll(group.emotes) } }
     // Picking an emote must not move the others around while the picker is open.
     val last = remember { recent }
-    val tabs = remember(groups) { listOf(EmoteGroup("Recent", last.mapNotNull { name -> all[name]?.let { name to it } }.toMap())).filter { it.emotes.isNotEmpty() } + groups }
+    val tabs = remember(groups) { listOf(EmoteGroup(tr("Recent"), last.mapNotNull { name -> all[name]?.let { name to it } }.toMap())).filter { it.emotes.isNotEmpty() } + groups }
     var chosen by remember { mutableStateOf<String?>(null) }
     var query by remember { mutableStateOf("") }
     var hovered by remember { mutableStateOf<String?>(null) }
@@ -164,9 +164,9 @@ internal fun EmotePicker(groups: List<EmoteGroup>, recent: List<String>, animate
             verticalArrangement = Arrangement.spacedBy(8.dp),
         ) {
             BasicTextField(query, { query = it.take(60) }, singleLine = true, textStyle = TextStyle(color = look.text, fontSize = 13.sp), cursorBrush = SolidColor(look.accent),
-                modifier = Modifier.fillMaxWidth().height(34.dp).keepTyping().focusRequester(search).semantics { contentDescription = "Find an emote" }) { field ->
+                modifier = Modifier.fillMaxWidth().height(34.dp).keepTyping().focusRequester(search).semantics { contentDescription = tr("Find an emote") }) { field ->
                 Box(Modifier.fillMaxSize().clip(RoundedCornerShape(9.dp)).background(look.control).padding(horizontal = 11.dp), contentAlignment = Alignment.CenterStart) {
-                    if (query.isEmpty()) Text("Find an emote", color = look.quiet, fontSize = 13.sp)
+                    if (query.isEmpty()) Text(tr("Find an emote"), color = look.quiet, fontSize = 13.sp)
                     field()
                 }
             }
@@ -192,7 +192,7 @@ internal fun EmotePicker(groups: List<EmoteGroup>, recent: List<String>, animate
                     }
                 }
             }
-            Text(hovered ?: if (shown.isEmpty()) "No emote with that name." else "Pick one to add it to your message.",
+            Text(hovered ?: if (shown.isEmpty()) tr("No emote with that name.") else tr("Pick one to add it to your message."),
                 color = look.quiet, fontSize = 12.sp, maxLines = 1, overflow = TextOverflow.Ellipsis)
         }
     }
@@ -208,7 +208,7 @@ internal fun EmotePicture(emote: ChatEmote, animate: Boolean, ticker: ChatTicker
 @Composable
 internal fun EmoteButton(color: Color, onClick: () -> Unit) {
     Canvas(Modifier.size(34.dp).clip(RoundedCornerShape(10.dp)).pointerHoverIcon(PointerIcon.Hand).clickable(role = Role.Button, onClick = onClick)
-        .semantics { contentDescription = "Emotes" }.padding(8.dp)) {
+        .semantics { contentDescription = tr("Emotes") }.padding(8.dp)) {
         val line = 1.5.dp.toPx()
         drawCircle(color, size.minDimension / 2 - line / 2, style = Stroke(line))
         for (x in listOf(.35f, .65f)) drawCircle(color, line * .75f, Offset(size.width * x, size.height * .4f))

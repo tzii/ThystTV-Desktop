@@ -92,8 +92,8 @@ private const val AT_MOST = 8_000L
 
 /** Shown in the menu and in Settings, for example "Luminous · Europe". */
 internal fun PlaylistProxy.serverLabel(): String = when {
-    useAddress -> "Your own address"
-    else -> AdServer.all.firstOrNull { it.id == server }?.name ?: "Automatic"
+    useAddress -> tr("Your own address")
+    else -> AdServer.all.firstOrNull { it.id == server }?.name ?: tr("Automatic")
 }
 
 internal val PlaylistProxy.blocking: Boolean get() = useAddress || blockAds
@@ -110,23 +110,23 @@ internal fun AdBlockSection(proxy: PlaylistProxy, save: (PlaylistProxy) -> Boole
     var testing by remember { mutableStateOf(false) }
     var results by remember { mutableStateOf<Map<String, Long?>?>(null) }
     var problem by remember { mutableStateOf<String?>(null) }
-    fun onChange(next: PlaylistProxy) { problem = if (save(next)) null else "Couldn’t save this on your PC." }
+    fun onChange(next: PlaylistProxy) { problem = if (save(next)) null else tr("Couldn’t save this on your PC.") }
 
-    SettingSwitch("Block ads on live streams", proxy.blocking, "Opens them through a server in a country where Twitch shows no ads") { onChange(proxy.withBlocking(it)) }
+    SettingSwitch(tr("Block ads on live streams"), proxy.blocking, tr("Opens them through a server in a country where Twitch shows no ads")) { onChange(proxy.withBlocking(it)) }
     if (proxy.blocking) {
         SettingLine()
-        SettingRow("Server", if (proxy.useAddress) "Set under Advanced" else if (proxy.server.isBlank()) "The first one that works, and another when an ad gets through"
-            else "Only this one. Without it, Twitch’s own stream plays") {
+        SettingRow(tr("Server"), if (proxy.useAddress) tr("Set under Advanced") else if (proxy.server.isBlank()) tr("The first one that works, and another when an ad gets through")
+            else tr("Only this one. Without it, Twitch’s own stream plays")) {
         Box {
-            TButton(proxy.serverLabel(), ButtonVariant.Secondary, trailingIcon = TIcon.ChevronDown, compact = true, description = "Ad blocking server, ${proxy.serverLabel()}") { choosing = true }
+            TButton(proxy.serverLabel(), ButtonVariant.Secondary, trailingIcon = TIcon.ChevronDown, compact = true, description = tr("Ad blocking server, {0}", proxy.serverLabel())) { choosing = true }
             DropdownMenu(choosing, { choosing = false }) {
                 val chosen = proxy.server.takeUnless { proxy.useAddress }
-                for ((id, name) in listOf("" to "Automatic") + AdServer.all.map { it.id to it.name }) DropdownMenuItem(
+                for ((id, name) in listOf("" to tr("Automatic")) + AdServer.all.map { it.id to it.name }) DropdownMenuItem(
                     { Text(name, fontWeight = if (id == chosen) FontWeight.Bold else null) },
                     { choosing = false; onChange(proxy.copy(blockAds = true, useAddress = false, server = id)) },
                 )
                 HorizontalDivider()
-                DropdownMenuItem({ Text("Your own address…") }, { choosing = false; onAdvanced() })
+                DropdownMenuItem({ Text(tr("Your own address…")) }, { choosing = false; onAdvanced() })
             }
         }
         }
@@ -137,19 +137,19 @@ internal fun AdBlockSection(proxy: PlaylistProxy, save: (PlaylistProxy) -> Boole
             for (server in AdServer.all) Row(Modifier.fillMaxWidth()) {
                 val took = found[server.id]
                 Text(server.name, Modifier.weight(1f), color = look.quiet, style = ThystType.caption)
-                Text(if (took == null) "No answer" else "Works · $took ms", color = if (took == null) look.warning else look.good, style = ThystType.caption)
+                Text(if (took == null) tr("No answer") else tr("Works · {0} ms", took), color = if (took == null) look.warning else look.good, style = ThystType.caption)
             }
         }
     }
     problem?.let { Text(it, Modifier.padding(top = 12.dp), color = look.warning, style = ThystType.caption) }
     if (LocalSettingSearch.current == null) FlowRow(Modifier.padding(vertical = 14.dp), horizontalArrangement = Arrangement.spacedBy(8.dp), verticalArrangement = Arrangement.spacedBy(8.dp)) {
-        TButton(if (testing) "Testing…" else "Test the servers", ButtonVariant.Secondary, compact = true, enabled = !testing) {
+        TButton(if (testing) tr("Testing…") else tr("Test the servers"), ButtonVariant.Secondary, compact = true, enabled = !testing) {
             testing = true
             problem = null
             scope.launch {
                 try {
                     val login = try { TwitchGql().streams().items.firstOrNull()?.login } catch (_: HelixException) { null } catch (_: java.io.IOException) { null }
-                    if (login == null) { results = null; problem = "Couldn’t reach Twitch to test with a live stream." }
+                    if (login == null) { results = null; problem = tr("Couldn’t reach Twitch to test with a live stream.") }
                     else results = coroutineScope {
                         AdServer.all.map { server -> async {
                             val start = System.nanoTime()
@@ -159,8 +159,8 @@ internal fun AdBlockSection(proxy: PlaylistProxy, save: (PlaylistProxy) -> Boole
                 } finally { testing = false }
             }
         }
-        TButton("Advanced…", ButtonVariant.Secondary, compact = true, onClick = onAdvanced)
+        TButton(tr("Advanced…"), ButtonVariant.Secondary, compact = true, onClick = onAdvanced)
     }
-    if (LocalSettingSearch.current == null) Text("The server sees your IP address and which channels you open, but not your account. The video itself still comes from Twitch. Twitch doesn’t want its ads blocked.",
+    if (LocalSettingSearch.current == null) Text(tr("The server sees your IP address and which channels you open, but not your account. The video itself still comes from Twitch. Twitch doesn’t want its ads blocked."),
         color = look.quiet, style = ThystType.bodySmall)
 }

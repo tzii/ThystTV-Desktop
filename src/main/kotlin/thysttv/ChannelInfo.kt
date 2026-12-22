@@ -125,7 +125,7 @@ internal fun ChannelInfoDialog(
     LaunchedEffect(item.broadcasterId, attempt) {
         problem = null
         about = try { load(item.broadcasterId) } catch (e: CancellationException) { throw e } catch (e: Exception) { null }
-        if (about == null) problem = "Couldn’t load this channel’s description."
+        if (about == null) problem = tr("Couldn’t load this channel’s description.")
     }
     Dialog(onDismiss, DialogProperties(usePlatformDefaultWidth = false)) {
         Column(
@@ -139,8 +139,8 @@ internal fun ChannelInfoDialog(
                     Text(name, color = look.text, style = ThystType.heading, maxLines = 1, overflow = TextOverflow.Ellipsis)
                     if (!meta.isNullOrBlank()) Text(meta, color = look.quiet, style = ThystType.caption, maxLines = 1, overflow = TextOverflow.Ellipsis)
                 }
-                TButton("Channel page", ButtonVariant.Secondary, compact = true, onClick = onPage)
-                TIconButton(TIcon.Close, "Close", size = 32.dp, iconSize = 16.dp, onClick = onDismiss)
+                TButton(tr("Channel page"), ButtonVariant.Secondary, compact = true, onClick = onPage)
+                TIconButton(TIcon.Close, tr("Close"), size = 32.dp, iconSize = 16.dp, onClick = onDismiss)
             }
             HorizontalDivider(color = look.line)
             Column(Modifier.weight(1f, fill = false).padding(horizontal = 18.dp).padding(top = 14.dp), verticalArrangement = Arrangement.spacedBy(14.dp)) {
@@ -150,7 +150,7 @@ internal fun ChannelInfoDialog(
                 else if (problem == null) LinearProgressIndicator(Modifier.fillMaxWidth().padding(bottom = 22.dp), color = look.accent)
                 else Row(Modifier.padding(bottom = 18.dp), verticalAlignment = Alignment.CenterVertically, horizontalArrangement = Arrangement.spacedBy(10.dp)) {
                     Text(problem.orEmpty(), color = look.warning, style = ThystType.bodySmall)
-                    TButton("Retry", ButtonVariant.Primary, compact = true) { attempt++ }
+                    TButton(tr("Retry"), ButtonVariant.Primary, compact = true) { attempt++ }
                 }
             }
         }

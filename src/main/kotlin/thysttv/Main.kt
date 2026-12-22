@@ -96,12 +96,15 @@ private fun miniBounds(window: java.awt.Window, video: Pair<Int, Int>?, chat: Bo
 @OptIn(androidx.compose.ui.ExperimentalComposeUiApi::class)
 fun main() {
     DesktopPerformance.start()
+    speak(DesktopSettingsStore().load().language)
     val folder = claimDataFolder() ?: return sayAlreadyOpen()
     val errors = ErrorLog()
     errors.watchThreads()
     var failed = false
     var saved: java.nio.file.Path? = null
-    if (Backup().finishRestore() == false) say("The backup couldn’t be put back completely. Restore it again in Settings.")
+    if (Backup().finishRestore() == false) say(tr("The backup couldn’t be put back completely. Restore it again in Settings."))
+    // A restored backup can bring another language.
+    speak(DesktopSettingsStore().load().language)
     StartupArchive.later()
     ProxyRoute.allowPasswords()
     var afterClose: () -> Unit = {}
@@ -283,6 +286,7 @@ fun main() {
                 val normalized = next.normalized()
                 if (normalized != settings) {
                     settings = normalized
+                    speak(normalized.language)
                     if (!settingsStore.save(normalized)) System.err.println("[thysttv] Could not save local settings")
                 }
             }
@@ -315,7 +319,7 @@ fun main() {
                     loadedRequestId != current.requestId || playbackMode == target) return
                 val previous = playbackMode
                 if (!hardware.setPropertyString("vid", if (target == "Video") "auto" else "no")) {
-                    modeNotice = "This playback mode is unavailable"
+                    modeNotice = tr("This playback mode is unavailable")
                     return
                 }
                 modeNotice = null
@@ -359,7 +363,7 @@ fun main() {
             }
 
             fun saveAds(next: PlaylistProxy): Boolean {
-                if (!PlaylistProxies.save(next)) { modeNotice = "Couldn’t save the ad blocking setting."; return false }
+                if (!PlaylistProxies.save(next)) { modeNotice = tr("Couldn’t save the ad blocking setting."); return false }
                 val media = open?.twitch?.takeIf { it.play.live } ?: return true
                 media.forgetAvoided()
                 media.failures = 0
@@ -396,7 +400,7 @@ fun main() {
                             if (status.ready) feed.rewind(minOf(30_000L, status.availableMillis)) else null
                         }
                         if (open?.requestId != request) return@launch
-                        if (replay == null) modeNotice = "There isn’t enough video in the live buffer yet."
+                        if (replay == null) modeNotice = tr("There isn’t enough video in the live buffer yet.")
                         else {
                             flushWatchTime()
                             open = OpenPlayback(localFeedItem(replay), replay.startMillis, nextRequestId++, dvr = feed, replay = replay)
@@ -607,7 +611,7 @@ fun main() {
                 (playerState?.errorOrNull != null || (twitch.play.live && playerState?.mediaStatus == MediaStatus.Ended))
             LaunchedEffect(twitchFailed, current?.requestId) {
                 if (!twitchFailed || twitch == null || twitch.failures >= 5) return@LaunchedEffect
-                modeNotice = "Reconnecting…"
+                modeNotice = tr("Reconnecting…")
                 delay(1_000L shl twitch.failures)
                 twitch.failures++
                 if (twitch.failures > 1) twitch.avoidServer()
@@ -724,9 +728,9 @@ fun main() {
                 } catch (e: Exception) {
                     fixtureError = when {
                         e is PlaybackUnavailable || e is HelixException -> e.message
-                        twitch != null -> "Twitch playback couldn’t start. Try again."
+                        twitch != null -> tr("Twitch playback couldn’t start. Try again.")
                         current?.dvr != null -> "Couldn’t play the local HLS feed."
-                        current?.local != null -> "Can't play this video. Check the file or try another format."
+                        current?.local != null -> tr("Can't play this video. Check the file or try another format.")
                         else -> e.message ?: "Could not load local fixture"
                     }
                 }
@@ -741,9 +745,9 @@ fun main() {
                     val position = player.currentPositionMillis.value
                     diagnostics = buildList {
                         if (!decoder.isNullOrBlank() && decoder != "no") add(decoder)
-                        else if (decoder == "no") add("software decode")
-                        else if (position > 0) add("decode unknown")
-                        if (drops != null) add("$drops dropped")
+                        else if (decoder == "no") add(tr("software decode"))
+                        else if (position > 0) add(tr("decode unknown"))
+                        if (drops != null) add(tr("{0} dropped", drops))
                     }.joinToString(" · ")
                     if (!observedAdvance && position >= current.startMillis + 1_000) {
                         observedAdvance = true
@@ -872,7 +876,7 @@ fun main() {
                         saveCheckpoint()
                         flushWatchTime()
                         val target = chooseBackupTarget() ?: return@LaunchedEffect
-                        backupResult = if (withContext(Dispatchers.IO) { Backup().save(target) }) "Saved ${target.fileName}" else "Couldn’t save the backup there. Choose another folder."
+                        backupResult = if (withContext(Dispatchers.IO) { Backup().save(target) }) tr("Saved {0}", target.fileName) else tr("Couldn’t save the backup there. Choose another folder.")
                     } finally {
                         savingBackup = false
                     }
@@ -948,8 +952,8 @@ fun main() {
                     )) {
                         if (fileError) AlertDialog(
                             onDismissRequest = { fileError = false },
-                            title = { Text("Couldn’t open that file") },
-                            text = { Text("Select a readable local MP4, M4V, MOV, MKV, WebM, AVI or TS video. Playlists and shortcuts aren’t supported.") },
+                            title = { Text(tr("Couldn’t open that file")) },
+                            text = { Text(tr("Select a readable local MP4, M4V, MOV, MKV, WebM, AVI or TS video. Playlists and shortcuts aren’t supported.")) },
                             confirmButton = { TextButton({ fileError = false }) { Text("OK") } },
                         )
                         if (feedError) AlertDialog(
@@ -960,8 +964,8 @@ fun main() {
                         )
                         if (chatFileError) AlertDialog(
                             onDismissRequest = { chatFileError = false },
-                            title = { Text("Couldn’t load chat replay") },
-                            text = { Text("Select a readable Android ThystTV chat export or a supported local chat JSON file.") },
+                            title = { Text(tr("Couldn’t load chat replay")) },
+                            text = { Text(tr("Select a readable Android ThystTV chat export or a supported local chat JSON file.")) },
                             confirmButton = { TextButton({ chatFileError = false }) { Text("OK") } },
                         )
                         if (current == null) {
@@ -1013,11 +1017,11 @@ fun main() {
                                 )
                             }
                         } else {
-                            val error = playerResult?.exceptionOrNull()?.let { "Player unavailable: ${it.message ?: it.javaClass.simpleName}" }
+                            val error = playerResult?.exceptionOrNull()?.let { tr("Player unavailable: {0}", it.message ?: it.javaClass.simpleName) }
                                 ?: fixtureError ?: playerState?.errorOrNull?.let {
-                                    if (twitch != null) (if (twitch.failures < 5) null else "Playback stopped. Use Restart to try again.")
-                                    else if (current.local != null) "Can't play this video. Check the file or try another format."
-                                    else "Playback error: ${it.message}"
+                                    if (twitch != null) (if (twitch.failures < 5) null else tr("Playback stopped. Use Restart to try again."))
+                                    else if (current.local != null) tr("Can't play this video. Check the file or try another format.")
+                                    else tr("Playback error: {0}", it.message)
                                 }
                             val active = loadedRequestId == current.requestId
                             val vod = current.item.isVod
@@ -1031,10 +1035,10 @@ fun main() {
                             val width = properties?.videoWidth ?: 0
                             val height = properties?.videoHeight ?: 0
                             val aspect = if (width > 0 && height > 0) width.toFloat() / height else 16f / 9f
-                            val status = error ?: modeNotice ?: if (!active) "Preparing $shownTitle" else
+                            val status = error ?: modeNotice ?: if (!active) tr("Preparing {0}", shownTitle) else
                                 (listOf(shownTitle) + (if (twitch?.play?.live == true && !shielded) channelNow.current(twitch.play.item).let {
-                                    listOfNotNull(it.subtitle.ifBlank { null }, it.viewers?.let { n -> "${counted(n)} viewers" },
-                                        uptime(it.startedAt)?.let { time -> "live for $time" })
+                                    listOfNotNull(it.subtitle.ifBlank { null }, it.viewers?.let { n -> tr("{0} viewers", counted(n)) },
+                                        uptime(it.startedAt)?.let { time -> tr("live for {0}", time) })
                                 } else emptyList()) + listOfNotNull(diagnostics.ifEmpty { null })).joinToString(" · ")
                             // Read fast-moving progress in the player subtree, not while browsing.
                             val position = if (vod && !shielded && active && playbackMode != "Chat only") {
@@ -1066,7 +1070,7 @@ fun main() {
                             }?.takeIf { it.isNotBlank() }
                             val playerMediaTitle = when {
                                 twitch == null -> null
-                                shielded -> "Title hidden"
+                                shielded -> tr("Title hidden")
                                 twitch.play.live -> currentTwitchItem?.subtitle?.ifBlank { null }
                                 else -> current.item.title
                             }
@@ -1074,8 +1078,8 @@ fun main() {
                                 twitch == null || shielded -> null
                                 twitch.play.live -> currentTwitchItem?.let {
                                     listOfNotNull(
-                                        it.viewers?.let { n -> "${counted(n)} viewers" },
-                                        uptime(it.startedAt)?.let { time -> "live for $time" },
+                                        it.viewers?.let { n -> tr("{0} viewers", counted(n)) },
+                                        uptime(it.startedAt)?.let { time -> tr("live for {0}", time) },
                                     ).joinToString(" · ")
                                 }?.ifBlank { null }
                                 else -> listOfNotNull(
@@ -1140,11 +1144,11 @@ fun main() {
                                                     throw e
                                                 } catch (e: Exception) {
                                                     if (open?.twitch === media) modeNotice =
-                                                        if (e is HelixException || e is PlaybackUnavailable) e.message else "Couldn’t open the recording."
+                                                        if (e is HelixException || e is PlaybackUnavailable) e.message else tr("Couldn’t open the recording.")
                                                     return@launch
                                                 }
                                                 if (!found && open?.twitch === media) modeNotice =
-                                                    if (back == null) "This broadcast isn’t being recorded." else "That much hasn’t been loaded yet, and this broadcast isn’t being recorded."
+                                                    if (back == null) tr("This broadcast isn’t being recorded.") else tr("That much hasn’t been loaded yet, and this broadcast isn’t being recorded.")
                                             }
                                         }) else null,
                                         onGoLive = media.play.returnLive?.let { live -> { twitchAccount.play(live) } },
@@ -1176,7 +1180,7 @@ fun main() {
                                         dismiss = dismiss,
                                     )
                                 } },
-                                chatFooterText = if (twitch != null && !twitch.play.live && !shielded && duration > 0) "Synced to ${timeLabel(position)}" else null,
+                                chatFooterText = if (twitch != null && !twitch.play.live && !shielded && duration > 0) tr("Synced to {0}", timeLabel(position)) else null,
                                 chapters = if (twitch != null && !shielded) twitch.chapters.map { it.title to it.positionMillis } else emptyList(),
                                 onChapter = if (twitch != null) ({ seekVideo(it) }) else null,
                                 seekPreviews = twitch?.previews,
@@ -1187,8 +1191,8 @@ fun main() {
                                     ({ rewindLocalFeed() }) else null,
                                 onDvrLive = if (activeDvr != null && current.replay != null)
                                     ({ returnToLocalLive() }) else null,
-                                liveChatTitle = if (twitch != null) (if (twitch.play.live) "Live chat" else "Chat replay")
-                                    else if (importedChat != null) "Chat replay"
+                                liveChatTitle = if (twitch != null) (if (twitch.play.live) tr("Live chat") else tr("Chat replay"))
+                                    else if (importedChat != null) tr("Chat replay")
                                     else selectedRoom?.let { "Live · ${it.login}" },
                                 onEnableLiveChat = if (selectedRoom != null && !enableRoom && importedChat == null)
                                     ({ enableRoom = true }) else null,
@@ -1196,8 +1200,8 @@ fun main() {
                                 onRemoveImportedChat = if (importedChat != null) ({ importedChat = null }) else null,
                                 liveChat = playerChat,
                                 sourceLabel = when {
-                                    playbackMode != "Video" -> playbackMode
-                                    twitch != null -> twitch.quality?.name?.let { if (settings.quality == AUTO_QUALITY && !twitch.play.clip) "Auto · $it" else it } ?: "Twitch"
+                                    playbackMode != "Video" -> tr(playbackMode)
+                                    twitch != null -> twitch.quality?.name?.let { tr(it).let { name -> if (settings.quality == AUTO_QUALITY && !twitch.play.clip) tr("Auto · {0}", name) else name } } ?: "Twitch"
                                     activeDvr != null -> if (current.replay == null) "Live buffer" else "Buffered replay"
                                     local != null -> if (width > 0 && height > 0) "${width}×$height" else "Local video"
                                     vod -> "1080p30   HLS"
@@ -1240,8 +1244,8 @@ fun main() {
                                         if (player == null || playbackMode != "Video") {
                                             Box(Modifier.fillMaxSize().background(Color(0xFF13151F)), contentAlignment = Alignment.Center) {
                                                 Text(when {
-                                                    playerResult == null -> "Starting player…"
-                                                    player == null -> "Player unavailable"
+                                                    playerResult == null -> tr("Starting player…")
+                                                    player == null -> tr("Player unavailable")
                                                     else -> playbackMode
                                                 })
                                             }
@@ -1270,20 +1274,20 @@ fun main() {
                         val waitingOnly = twitchAccount.downloads.all.none { it.live && it.status == DownloadStatus.Running }
                         if (confirmClose) AlertDialog(
                             onDismissRequest = { if (!closing) confirmClose = false },
-                            title = { Text(if (closing) "Finishing the recording…" else if (waitingOnly) "A recording is waiting to start" else "A recording is still running") },
-                            text = { Text(if (waitingOnly) "Closing ThystTV cancels it." else "Closing ThystTV stops it. What has been recorded so far is kept.") },
+                            title = { Text(if (closing) tr("Finishing the recording…") else if (waitingOnly) tr("A recording is waiting to start") else tr("A recording is still running")) },
+                            text = { Text(if (waitingOnly) tr("Closing ThystTV cancels it.") else tr("Closing ThystTV stops it. What has been recorded so far is kept.")) },
                             confirmButton = { TextButton({
                                 closing = true
                                 playerScope.launch { withTimeoutOrNull(10_000) { twitchAccount.downloads.finishRecordings() }; closeApp() }
-                            }, enabled = !closing) { Text("Stop and close") } },
-                            dismissButton = { TextButton({ confirmClose = false }, enabled = !closing) { Text(if (waitingOnly) "Keep waiting" else "Keep recording") } },
+                            }, enabled = !closing) { Text(tr("Stop and close")) } },
+                            dismissButton = { TextButton({ confirmClose = false }, enabled = !closing) { Text(if (waitingOnly) tr("Keep waiting") else tr("Keep recording")) } },
                         )
                         restoring?.let { file ->
                             RestoreDialog(canRestart = portableFolder() != null, onRestart = {
                                 restoring = null
                                 when {
-                                    twitchAccount.downloads.recording -> backupResult = "Finish your recording first, then restore the backup."
-                                    !Backup().restoreLater(file) -> backupResult = "${file.fileName} isn’t a ThystTV backup."
+                                    twitchAccount.downloads.recording -> backupResult = tr("Finish your recording first, then restore the backup.")
+                                    !Backup().restoreLater(file) -> backupResult = tr("{0} isn’t a ThystTV backup.", file.fileName)
                                     else -> {
                                         afterClose = { portableFolder()?.let { runScript(it, "Start-ThystTV.cmd") } }
                                         closeApp()
@@ -1333,6 +1337,6 @@ fun main() {
             folder.close()
         }
     }
-    if (failed) say("ThystTV closed because of an error." + saved?.let { " What happened is saved on this PC in $it" }.orEmpty())
-    try { afterClose() } catch (_: java.io.IOException) { say("ThystTV couldn’t start again. Open it yourself.") }
+    if (failed) say(tr("ThystTV closed because of an error.") + saved?.let { " " + tr("What happened is saved on this PC in {0}", it) }.orEmpty())
+    try { afterClose() } catch (_: java.io.IOException) { say(tr("ThystTV couldn’t start again. Open it yourself.")) }
 }

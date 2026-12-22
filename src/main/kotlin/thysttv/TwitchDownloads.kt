@@ -136,10 +136,10 @@ internal class TwitchDownloads(
     private fun recover(download: TwitchDownload) {
         if (!download.active) return
         if (!download.live) download.status = DownloadStatus.Paused
-        else if (download.bytes > 0 && finish(download)) { endChat(download); download.message = "The recording stopped when the app closed." }
+        else if (download.bytes > 0 && finish(download)) { endChat(download); download.message = tr("The recording stopped when the app closed.") }
         else {
             download.status = DownloadStatus.Failed
-            download.message = if (download.request.wait) "The app closed before the channel went live." else "The app closed before anything was recorded."
+            download.message = if (download.request.wait) tr("The app closed before the channel went live.") else tr("The app closed before anything was recorded.")
         }
     }
 
@@ -237,7 +237,7 @@ internal class TwitchDownloads(
                     }
                 }
                 ensureActive()
-                if (!finish(download)) throw IOException("Could not finish the file")
+                if (!finish(download)) throw IOException(tr("Could not finish the file"))
             } catch (e: CancellationException) {
                 // Stopping may have crossed paths with this starting to run.
                 if (download.active && !download.live && download.job === own) download.status = DownloadStatus.Paused
@@ -246,7 +246,7 @@ internal class TwitchDownloads(
                 // Interrupting a read or write also surfaces as an I/O error.
                 ensureActive()
                 download.message = (e as? PlaybackUnavailable)?.message ?: (e as? HelixException)?.message
-                    ?: "Couldn’t write to the download folder. Check that it exists and has free space."
+                    ?: tr("Couldn’t write to the download folder. Check that it exists and has free space.")
                 // A recording can't continue later, so what it has is finished instead.
                 if (!(download.live && download.savedMillis > 0 && finish(download))) download.status = DownloadStatus.Failed
             } finally {
@@ -268,11 +268,11 @@ internal class TwitchDownloads(
 
     private suspend fun saveVideo(download: TwitchDownload, range: CompletableDeferred<LongRange>) {
         val options = streams.video(download.item.id)
-        val chosen = pickQuality(options, download.quality.ifBlank { null }) ?: throw PlaybackUnavailable("Twitch returned no playable quality.")
+        val chosen = pickQuality(options, download.quality.ifBlank { null }) ?: throw PlaybackUnavailable(tr("Twitch returned no playable quality."))
         val playlist = parseMediaPlaylist(text(chosen.url), chosen.url)
         // A broadcast can still be growing, so its end is fixed the first time.
         val end = download.to ?: playlist.millis.also { download.to = it }
-        val selected = selectSegments(playlist.segments, download.request.from, end) ?: throw PlaybackUnavailable("That part of the video isn’t available.")
+        val selected = selectSegments(playlist.segments, download.request.from, end) ?: throw PlaybackUnavailable(tr("That part of the video isn’t available."))
         val segments = playlist.segments.subList(selected.first, selected.first + selected.count)
         if (chosen.name != download.quality || download.mark.parts > segments.size || sizeOf(download.part) < download.mark.bytes) download.mark = DownloadMark()
         download.quality = chosen.name
@@ -306,7 +306,7 @@ internal class TwitchDownloads(
     }
 
     private suspend fun saveClip(download: TwitchDownload, range: CompletableDeferred<LongRange>) {
-        val chosen = pickQuality(streams.clip(download.item.id), download.quality.ifBlank { null }) ?: throw PlaybackUnavailable("This clip isn’t available.")
+        val chosen = pickQuality(streams.clip(download.item.id), download.quality.ifBlank { null }) ?: throw PlaybackUnavailable(tr("This clip isn’t available."))
         download.quality = chosen.name
         download.extension = "mp4"
         val start = download.item.sourceOffsetMillis
@@ -317,19 +317,19 @@ internal class TwitchDownloads(
             open(download).use { out -> fetch(chosen.url, CLIP_LIMIT) { data, count -> write(out, download, data, count) } }
         }
         download.savedMillis = download.item.vodDurationMillis ?: 0
-        if (download.bytes == 0L) throw PlaybackUnavailable("This clip isn’t available.")
+        if (download.bytes == 0L) throw PlaybackUnavailable(tr("This clip isn’t available."))
     }
 
     /** Saves the stream itself and skips the ads Twitch inserts, which belong to a different video. */
     private suspend fun record(download: TwitchDownload): Unit = coroutineScope {
         val login = download.item.login
         if (download.request.wait) {
-            if (!goesLive(download)) throw PlaybackUnavailable("Stopped before the channel went live.")
+            if (!goesLive(download)) throw PlaybackUnavailable(tr("Stopped before the channel went live."))
             download.target = freeName(download.target.parent, downloadName(download.request, false), download)
             persist()
         }
         val chat = if (!download.request.chat) null else launch {
-            try { recordChat(download, login) } catch (_: IOException) { download.message = "The chat couldn’t be saved." }
+            try { recordChat(download, login) } catch (_: IOException) { download.message = tr("The chat couldn’t be saved.") }
         }
         var url: String? = null
         var last = Long.MIN_VALUE
@@ -342,7 +342,7 @@ internal class TwitchDownloads(
                 try {
                     val source = url ?: run {
                         val chosen = pickQuality(streams.live(login), download.quality.ifBlank { null })
-                            ?: throw PlaybackUnavailable("Twitch returned no playable quality.")
+                            ?: throw PlaybackUnavailable(tr("Twitch returned no playable quality."))
                         download.quality = chosen.name
                         chosen.url.also { url = it }
                     }
@@ -360,7 +360,7 @@ internal class TwitchDownloads(
                                 if (header != null) write(out, download, header)
                                 timeline = MediaTimeline(header)
                             } else if (!header.contentEquals(initBytes)) {
-                                download.message = "The stream changed its format, so the recording ended there."
+                                download.message = tr("The stream changed its format, so the recording ended there.")
                                 break@recording
                             }
                             init = segment.init
@@ -392,7 +392,7 @@ internal class TwitchDownloads(
             }
         }
         chat?.cancelAndJoin()
-        if (download.savedMillis == 0L) throw PlaybackUnavailable("The recording stopped before anything was saved.")
+        if (download.savedMillis == 0L) throw PlaybackUnavailable(tr("The recording stopped before anything was saved."))
     }
 
     /** Waits until the stream can be played, or returns false when the viewer stops waiting. */
@@ -441,7 +441,7 @@ internal class TwitchDownloads(
             try { return block() } catch (_: IOException) { currentCoroutineContext().ensureActive() }
             if (attempt < tries - 1) delay(retryMillis shl attempt)
         }
-        throw PlaybackUnavailable("The connection to Twitch was lost. Resume to continue.")
+        throw PlaybackUnavailable(tr("The connection to Twitch was lost. Resume to continue."))
     }
 
     private suspend fun saveChat(download: TwitchDownload, range: LongRange) {
@@ -465,7 +465,7 @@ internal class TwitchDownloads(
             keepChat(download, messages)
         } catch (e: HelixException) {
             // The video matters more: it is still saved when its chat can't be.
-            download.message = "Saved without chat. ${e.message}"
+            download.message = tr("Saved without chat. {0}", e.message)
         }
     }
 
