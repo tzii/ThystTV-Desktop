@@ -2,6 +2,7 @@ package thysttv
 
 import androidx.compose.foundation.layout.Box
 import androidx.compose.foundation.layout.fillMaxSize
+import androidx.compose.runtime.snapshots.Snapshot
 import androidx.compose.ui.ExperimentalComposeUiApi
 import androidx.compose.ui.ImageComposeScene
 import androidx.compose.ui.Modifier
@@ -80,6 +81,27 @@ class StartupMetricsTest {
             assertTrue(trace.hasFirstPaint)
             assertEquals(1, finished)
             assertEquals(2, lines.size)
+        } finally {
+            scene.close()
+        }
+    }
+
+    @OptIn(ExperimentalComposeUiApi::class)
+    @Test fun aDrawingBeforeTheWindowShowsIsRepeated() {
+        val trace = PerformanceTrace(jvmUptimeMillis = { 0L }, sink = {})
+        var showing = false
+        var finished = 0
+        val scene = ImageComposeScene(320, 240)
+        try {
+            scene.setContent { Box(Modifier.fillMaxSize().measureFirstVisiblePaint(trace, { showing }) { finished++ }) }
+            scene.render().close()
+            assertFalse(trace.hasFirstPaint)
+            // Nothing in the content changes from here on.
+            showing = true
+            java.awt.EventQueue.invokeAndWait { }
+            Snapshot.sendApplyNotifications()
+            scene.render().close()
+            assertEquals(1, finished)
         } finally {
             scene.close()
         }

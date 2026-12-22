@@ -1,5 +1,6 @@
 package thysttv
 
+import androidx.compose.runtime.mutableIntStateOf
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.draw.drawWithContent
 import java.awt.EventQueue
@@ -46,12 +47,18 @@ internal fun Modifier.measureFirstVisiblePaint(
     trace: PerformanceTrace,
     isShowing: () -> Boolean,
     afterPaint: () -> Unit,
-): Modifier = drawWithContent {
-    drawContent()
-    if (size.width > 0 && size.height > 0 && !trace.hasFirstPaint && isShowing() &&
-        trace.recordFirstPaint()
-    ) {
-        afterPaint()
+): Modifier {
+    val tooEarly = mutableIntStateOf(0)
+    return drawWithContent {
+        drawContent()
+        if (trace.hasFirstPaint) return@drawWithContent
+        // Reading it here makes a change draw this again.
+        tooEarly.intValue
+        when {
+            // Later changes may only redraw what is inside, so a drawing before the window shows has to be repeated.
+            size.width <= 0 || size.height <= 0 || !isShowing() -> EventQueue.invokeLater { tooEarly.intValue++ }
+            trace.recordFirstPaint() -> afterPaint()
+        }
     }
 }
 
