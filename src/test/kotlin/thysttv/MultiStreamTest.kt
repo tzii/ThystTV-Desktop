@@ -76,32 +76,7 @@ class StreamTileTest {
         override fun close() { closed = true }
     }
 
-    /** Runs with a clock that only moves when nothing is left to do. */
-    private class Time : CoroutineDispatcher(), Delay {
-        var now = 0L
-        private var order = 0L
-        private val due = java.util.PriorityQueue<Triple<Long, Long, Runnable>>(compareBy({ it.first }, { it.second }))
-        override fun dispatch(context: kotlin.coroutines.CoroutineContext, block: Runnable) { due += Triple(now, order++, block) }
-        override fun scheduleResumeAfterDelay(timeMillis: Long, continuation: CancellableContinuation<Unit>) {
-            due += Triple(now + timeMillis, order++, Runnable { with(continuation) { resumeUndispatched(Unit) } })
-        }
-        override fun invokeOnTimeout(timeMillis: Long, block: Runnable, context: kotlin.coroutines.CoroutineContext): DisposableHandle {
-            val entry = Triple(now + timeMillis, order++, block); due += entry
-            return DisposableHandle { due -= entry }
-        }
-        fun pass(millis: Long) {
-            val end = now + millis
-            Snapshot.sendApplyNotifications()
-            while (true) {
-                val next = due.peek()?.takeIf { it.first <= end } ?: break
-                due.poll(); now = maxOf(now, next.first); next.third.run()
-                Snapshot.sendApplyNotifications()
-            }
-            now = end
-        }
-    }
-
-    private val time = Time()
+    private val time = TestTime()
     private val scope = CoroutineScope(time + SupervisorJob())
     private val made = mutableListOf<FakeDeck>()
     private var failing = false

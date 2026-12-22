@@ -118,18 +118,19 @@ class SpikeUiRenderTest {
     @OptIn(androidx.compose.ui.InternalComposeUiApi::class)
     @Test
     fun hiddenFullscreenControlsComeBackForTheKeyboard() {
-        val scene = ImageComposeScene(960, 780)
+        val time = TestTime()
+        val scene = ImageComposeScene(960, 780, coroutineContext = time)
         val tabs = mutableIntStateOf(0)
         try {
             scene.setContent {
                 SpikeUi("Fixture", true, false, true, {}, {}, {}, {}, localFile = true, tabs = tabs.intValue) { Box(it.background(Color.Green)) }
             }
             // The bottom edge is under the controls, or black around the video.
-            var frame = 0L
-            fun shown() = scene.render(frame++ * 16_000_000).use { image ->
+            fun draw() = scene.render(time.now * 1_000_000).use { image ->
                 requireNotNull(image.encodeToData()).use { ImageIO.read(ByteArrayInputStream(it.bytes)).getRGB(480, 775) } }
-            // The controls hide after three seconds of real time.
-            fun rest(millis: Long) { Thread.sleep(millis); shown() }
+            fun shown(): Int { repeat(2) { draw(); time.pass(16) }; return draw() }
+            // The controls hide after three seconds.
+            fun rest(millis: Long) { time.pass(millis); shown() }
             val controls = shown()
             rest(1_000)
             assertEquals(controls, shown())
