@@ -25,13 +25,13 @@ Use the exact ZIP that will be shared. Note its SHA-256, the Windows version, GP
 
 These name the steps by the numbers above.
 
-**22 December 2026, runs from source of the changes after 0.6.0**, Windows 11 (26300), 150% scale, one monitor. No ZIP was made:
+**22 December 2026, runs from source of the changes after 0.6.0**, Windows 11 (26300), 150% scale, one monitor:
 
 - Step 11 passes in the test suite with a real stream: it played on 54 seconds behind, and the file was gone after closing.
 - Step 12: German on most pages; Russian, Arabic and Japanese on the settings, stats and stream pages. The other languages were not looked at.
 - Step 13 is open: it needs test accounts. The commands were only tested with sample answers.
 - Step 14 passes with four real streams.
-- Step 15: closing to the clock and coming back by the icon and by a second start pass, also from the mini player, fullscreen and a maximized window. The icon was clicked by the test driver, not by hand. PACKAGE
+- Step 15: closing to the clock and coming back by the icon and by a second start pass, also from the mini player, fullscreen and a maximized window. The icon was clicked by the test driver, not by hand. With a ZIP built from this, the command that Windows would run was started by hand, from another folder: ThystTV ran without a window. Signing out of Windows and in was not tried.
 - Step 16: a recording started by itself with the window closed. Ending the app during it lost the recording from the list at the second start after that; that is fixed, and the lost one came back.
 - Step 17 passes, with a recording of seven hours and with a saved one.
 - On a live stream, Windows's media controls show title and channel. Messages over the video disappear after 10 seconds.
