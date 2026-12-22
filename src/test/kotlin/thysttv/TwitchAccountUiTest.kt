@@ -115,6 +115,31 @@ class TwitchAccountUiTest {
         } finally { dir.toFile().deleteRecursively() }
     }
 
+    /** Restoring that is over before the constructor goes on, which a slow computer does by itself. */
+    @Test fun restoringMayFinishBeforeEverythingElseIsSetUp() = runBlocking {
+        val dir = Files.createTempDirectory("thysttv-session")
+        try {
+            assertTrue(vault(dir).save(sampleSession()))
+            val caller = Thread.currentThread()
+            val resumed = java.util.concurrent.CountDownLatch(1)
+            val inOrder = object : CoroutineDispatcher() {
+                @Volatile var restorer: Thread? = null
+                override fun dispatch(context: kotlin.coroutines.CoroutineContext, block: Runnable) {
+                    val thread = Thread.currentThread()
+                    if (thread === caller) { block.run(); assertTrue(resumed.await(5, java.util.concurrent.TimeUnit.SECONDS)) }
+                    // What it starts itself runs inside of it.
+                    else if (restorer != null) block.run()
+                    else { restorer = thread; block.run(); resumed.countDown() }
+                }
+            }
+            val account = TwitchAccountState(CoroutineScope(scope.coroutineContext + inOrder), backend, vault = vault(dir))
+            assertFalse(account.restoring)
+            assertNull(account.accountError)
+            assertNotNull(account.session)
+            assertTrue(vault(dir).exists())
+        } finally { dir.toFile().deleteRecursively() }
+    }
+
     @Test fun aSignInThatCannotBeReadIsKeptForTheNextLaunch() = runBlocking {
         org.junit.Assume.assumeTrue(com.sun.jna.Platform.isWindows())
         val dir = Files.createTempDirectory("thysttv-session")

@@ -375,8 +375,6 @@ internal class TwitchAccountState(
     private var validationJob: Job? = null
     private val validationLock = Mutex()
 
-    init { if (vault?.exists() == true) restore(vault) }
-
     /** Continue the saved sign-in. Twitch asks apps to check it again at every launch. */
     private fun restore(vault: TwitchSessionStore) {
         restoring = true
@@ -815,6 +813,9 @@ internal class TwitchAccountState(
             }
         }
     }
+
+    // Last, because it goes on in the background and needs everything above to be set up.
+    init { if (vault?.exists() == true) restore(vault) }
 }
 
 private const val MAX_TRAIL = 30
