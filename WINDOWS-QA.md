@@ -25,6 +25,12 @@ Use the exact ZIP that will be shared. Note its SHA-256, the Windows version, GP
 
 These name the steps by the numbers above.
 
+**22 December 2026, the ZIP of the 0.7.0 release** (SHA-256 `854addee66a004f0478ab82336513353db77505afd9ba4dcd91855c696155d7a`), Windows 11 (26300), 150% scale, one monitor:
+
+- Step 10 passes with a copy of an installed build that calls itself 0.6.0 and the files of this release, served on the same PC. The follow, the theme and a file of the user's own in the folder were kept, 0.7.0 started by itself, and the old version was removed after a minute.
+- A live stream plays with chat and the graphics card's decoder, and four play at once. Closing during playback leaves no process or temporary folder behind.
+- The other steps were not repeated with this ZIP.
+
 **22 December 2026, runs from source of the changes after 0.6.0**, Windows 11 (26300), 150% scale, one monitor:
 
 - Step 11 passes in the test suite with a real stream: it played on 54 seconds behind, and the file was gone after closing.
