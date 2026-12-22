@@ -61,8 +61,9 @@ class WorthLoadingTest {
 
 @OptIn(InternalCoroutinesApi::class, ExperimentalCoroutinesApi::class)
 class StreamTileTest {
-    private class FakeDeck(val fails: () -> Boolean) : StreamDeck {
+    private class FakeDeck(var card: Boolean?, val fails: () -> Boolean) : StreamDeck {
         val played = mutableListOf<String>()
+        override fun hardware() = card
         var heard = 0; var paused = false; var ended = false; var stopped = false; var closed = false
         override suspend fun play(address: String) { check(!closed); played += address; stopped = false; paused = false; ended = false; delay(1_000); if (fails()) error("no") }
         override fun pause(paused: Boolean) { this.paused = paused }
@@ -104,8 +105,9 @@ class StreamTileTest {
     private val scope = CoroutineScope(time + SupervisorJob())
     private val made = mutableListOf<FakeDeck>()
     private var failing = false
+    private var card: Boolean? = true
     private var offline = false
-    private val decks = StreamDecks { FakeDeck { failing }.also { made += it } }
+    private val decks = StreamDecks { FakeDeck(card) { failing }.also { made += it } }
     private val streams = TwitchStreams(proxy = { PlaylistProxy() }, get = { HelixReply(if (offline) 404 else 200, listOf(1080, 720, 480, 360).joinToString("\n", "#EXTM3U\n") {
         "#EXT-X-STREAM-INF:BANDWIDTH=${it * 1000},RESOLUTION=1x$it,FRAME-RATE=60\nhttps://video.example/$it.m3u8" }) },
         gql = TwitchGql { HelixReply(200, """{"data":{"streamPlaybackAccessToken":{"value":"{}","signature":"s"}}}""") })
@@ -133,6 +135,36 @@ class StreamTileTest {
         assertNull(multi.add(item("A")), "The same channel twice")
         open("c", "d")
         assertNull(multi.add(item("e")), "Too many")
+    }
+
+    @Test fun aStreamThatLostTheGraphicsCardStartsAgain() {
+        val (tile) = open("a")
+        time.pass(5_000)
+        val first = tile.deck!!
+        first.card = null
+        time.pass(5_000)
+        assertSame(first, tile.deck)
+        first.card = false
+        time.pass(5_000)
+        val second = tile.deck!!
+        assertNotSame(first, second)
+        assertTrue(first.stopped)
+        // Not over and over, and not at all where the card can't play it to begin with.
+        time.pass(3_000)
+        second.card = false
+        time.pass(30_000)
+        assertSame(second, tile.deck)
+        time.pass(40_000)
+        assertNotSame(second, tile.deck)
+    }
+
+    @Test fun aCardThatCannotPlayItIsLeftAlone() {
+        card = false
+        val (tile) = open("a")
+        val deck = tile.deck
+        time.pass(200_000)
+        assertSame(deck, tile.deck)
+        assertEquals(1, made.sumOf { it.played.size })
     }
 
     @Test fun anotherSizeLoadsAnotherQualityBehindThePicture() {
@@ -237,7 +269,7 @@ class StreamTileTest {
     @Test fun aTakenOverPlayerIsReplacedByOneThatKeepsLess() {
         multi.set(80, false, false, 0)
         val media = TwitchMedia(TwitchPlay(item("a")), streams, { time.now })
-        val rich = FakeDeck { false }
+        val rich = FakeDeck(true) { false }
         multi.adopt(media, rich)
         multi.active!!.pixels = 700
         time.pass(100)
