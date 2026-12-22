@@ -15,6 +15,7 @@ import androidx.compose.ui.Modifier
 import androidx.compose.ui.geometry.Size
 import androidx.compose.ui.graphics.Color
 import androidx.compose.ui.input.key.*
+import androidx.compose.ui.unit.DpSize
 import androidx.compose.ui.unit.dp
 import androidx.compose.ui.window.*
 import kotlinx.coroutines.CancellationException
@@ -94,10 +95,15 @@ private fun miniBounds(window: java.awt.Window, video: Pair<Int, Int>?, chat: Bo
 }
 
 @OptIn(androidx.compose.ui.ExperimentalComposeUiApi::class)
-fun main() {
+fun main(args: Array<String>) {
     DesktopPerformance.start()
     speak(DesktopSettingsStore().load().language)
-    val folder = claimDataFolder() ?: return sayAlreadyOpen()
+    val otherCopy = OtherCopy()
+    val background = args.firstOrNull() == IN_BACKGROUND
+    val folder = claimDataFolder(waitMillis = 0) ?: run {
+        if (background || otherCopy.call()) kotlin.system.exitProcess(0)
+        claimDataFolder() ?: return sayAlreadyOpen()
+    }
     val errors = ErrorLog()
     errors.watchThreads()
     var failed = false
@@ -123,6 +129,7 @@ fun main() {
             var openingDownload by remember { mutableStateOf<TwitchDownload?>(null) }
             var pickingFolder by remember { mutableStateOf(false) }
             var confirmClose by remember { mutableStateOf(false) }
+            var picture by remember { mutableStateOf<PictureResult?>(null) }
             val updates = remember { AppUpdates(playerScope) }
             var savingBackup by remember { mutableStateOf(false) }
             var pickingBackup by remember { mutableStateOf(false) }
@@ -135,10 +142,14 @@ fun main() {
             var wantFull by remember { mutableStateOf(false) }
             val fullscreenWindow = remember { FullscreenWindow() }
             var frame by remember { mutableStateOf<java.awt.Window?>(null) }
+            /** Next to the clock: there is no window, so nothing is drawn or played. */
+            var hidden by remember { mutableStateOf(background && java.awt.SystemTray.isSupported()) }
             var mini by remember { mutableStateOf(false) }
             var tabs by remember { mutableIntStateOf(0) }
             /** Where the window was before the mini player, and whether it was maximized. */
             var beforeMini by remember { mutableStateOf<Pair<java.awt.Rectangle?, Boolean>?>(null) }
+            /** The window's size and place before full screen, and whether it was maximised. */
+            var beforeFull by remember { mutableStateOf<Triple<DpSize, WindowPosition, Boolean>?>(null) }
             // Twitch browsing/video uses a separate backend. Instantiate just one native player
             // only after the user requests valid local/sample playback; retain it across visits.
             var wantLocalPlayer by remember { mutableStateOf(false) }
@@ -282,6 +293,7 @@ fun main() {
 
             fun toggleFullscreen() {
                 if (mini) { mini = false; return }
+                if (!isFull) beforeFull = Triple(windowState.size, windowState.position, windowState.placement == WindowPlacement.Maximized)
                 if (FullscreenWindow.supported) wantFull = !wantFull
                 else windowState.placement = if (isFull) WindowPlacement.Floating else WindowPlacement.Fullscreen
             }
@@ -354,6 +366,35 @@ fun main() {
                 open = null
                 leaveMulti()
                 if (isFull || mini) toggleFullscreen()
+            }
+
+            fun showWindow() {
+                hidden = false
+                windowState.isMinimized = false
+                frame?.toFront()
+            }
+
+            fun hideWindow() {
+                // The window goes back to its usual size and place first, for when it opens again.
+                val shaped = isFull || mini
+                val usual = if (mini) beforeMini?.let { (at, maximized) -> at?.let { Triple(DpSize(it.width.dp, it.height.dp), WindowPosition(it.x.dp, it.y.dp), maximized) } }
+                    else beforeFull.takeIf { isFull }
+                goBack()
+                twitchAccount.stopWatching()
+                wantLocalPlayer = false
+                confirmClose = false
+                playerScope.launch {
+                    if (shaped) { frame?.isVisible = false; delay(600) }
+                    // A window that isn't shown doesn't tell where it was moved to.
+                    usual?.let { (size, at, maximized) ->
+                        windowState.placement = if (maximized) WindowPlacement.Maximized else WindowPlacement.Floating
+                        windowState.size = size
+                        windowState.position = at
+                    }
+                    MediaControls.show(0, null) {}
+                    frame = null
+                    hidden = true
+                }
             }
 
             fun restart() {
@@ -474,6 +515,14 @@ fun main() {
                 if (twitch != null && hardware != null) twitch.seek(playerScope, hardware, target) else player?.seekTo(target)
             }
 
+            fun takePicture() {
+                val tile = multi?.active
+                val shows = if (multi != null) (tile?.shown as? MpvDeck)?.player else player
+                if (shows == null || current != null && (loadedRequestId != current.requestId || playbackMode != "Video")) return
+                val name = tile?.item?.login ?: twitch?.play?.item?.login ?: current?.item?.title.orEmpty()
+                playerScope.launch { picture = PictureResult(savePicture(shows, name)) }
+            }
+
             fun skip(forward: Boolean): Boolean {
                 if (twitch?.play?.live == true) {
                     val window = twitch.window
@@ -521,13 +570,26 @@ fun main() {
 
             val tray = rememberTrayState()
             var noticed by remember { mutableStateOf<HelixItem?>(null) }
+            LaunchedEffect(Unit) {
+                otherCopy.listen { playerScope.launch { showWindow() } }
+                withContext(Dispatchers.IO) { WindowsStart().refresh() }
+            }
+            LaunchedEffect(hidden) {
+                if (!hidden) return@LaunchedEffect
+                // Give the memory of the window and the players back to Windows.
+                delay(5_000)
+                System.gc()
+            }
+            val record by rememberUpdatedState(Triple(twitchAccount.shelf.recorded, settings.quality, downloadFolder(settings)))
+            LaunchedEffect(Unit) {
+                val always = AlwaysRecord(twitchAccount.downloads)
+                while (true) {
+                    val (channels, quality, target) = record
+                    always.look(channels, quality, target)
+                    delay(AlwaysRecord.EVERY_MS)
+                }
+            }
             if (settings.liveNotices && java.awt.SystemTray.isSupported()) {
-                Tray(AppIcon, tray, "ThystTV", onAction = {
-                    windowState.isMinimized = false
-                    frame?.toFront()
-                    noticed?.let { twitchAccount.play(it) }
-                    noticed = null
-                })
                 LaunchedEffect(Unit) {
                     val notices = LiveNotices()
                     while (true) {
@@ -825,26 +887,34 @@ fun main() {
             // Window keeps the first handlers it is given, so reach the current ones through state. Otherwise
             // shortcuts and the close button would still see the app as it was before anything was opened.
             val closeApp by rememberUpdatedState {
+                otherCopy.close()
                 saveCheckpoint()
                 flushWatchTime()
                 runBlocking { withTimeoutOrNull(2_000) { sharedProgress?.settle() } }
                 exitApplication()
             }
-            val dialogOpen = activeDialog != null || shellView != ShellView.Browse || updates.showing || restoring != null || twitchAccount.downloading != null || twitchAccount.showDownloads || confirmClose || addingStream
             val watching = current != null || multi != null
+            val dialogOpen = activeDialog != null || shellView != ShellView.Browse && !watching || updates.showing || restoring != null || twitchAccount.downloading != null || twitchAccount.showDownloads || confirmClose || addingStream
             val handleKey by rememberUpdatedState<(KeyEvent) -> Boolean> { event ->
                 if (event.type != KeyEventType.KeyDown || event.isAltPressed || event.isMetaPressed ||
                     event.isShiftPressed || dialogOpen || pickingFile || pickingChat || pickingFeed || pickingFolder || fileError || chatFileError || feedError) false
                 else if (event.isCtrlPressed) {
                     if (event.key == Key.O) { pickingFile = true; true } else false
                 } else {
-                    when (event.key) {
-                        Key.M -> if (watching) { toggleMute(); multi != null || player != null } else false
-                        Key.I -> if (watching) { mini = !mini; true } else false
-                        Key.F, Key.F11 -> if (watching) { toggleFullscreen(); true } else false
-                        Key.K, Key.Spacebar -> if (watching && playbackMode != "Chat only") { togglePlayback(); true } else false
-                        Key.J -> skip(false)
-                        Key.L -> skip(true)
+                    val shortcut = when (event.key) {
+                        Key.Spacebar -> Shortcut.Play
+                        Key.F11 -> Shortcut.Full
+                        else -> settings.keys.of(event.key.nativeKeyCode)
+                    }
+                    if (shortcut != null) when (shortcut) {
+                        Shortcut.Mute -> if (watching) { toggleMute(); multi != null || player != null } else false
+                        Shortcut.Mini -> if (watching) { mini = !mini; true } else false
+                        Shortcut.Full -> if (watching) { toggleFullscreen(); true } else false
+                        Shortcut.Play -> if (watching && playbackMode != "Chat only") { togglePlayback(); true } else false
+                        Shortcut.Back -> skip(false)
+                        Shortcut.Forward -> skip(true)
+                        Shortcut.Picture -> if (watching) { takePicture(); true } else false
+                    } else when (event.key) {
                         Key.One, Key.Two, Key.Three, Key.Four -> multi?.let { several ->
                             several.tiles.getOrNull(listOf(Key.One, Key.Two, Key.Three, Key.Four).indexOf(event.key))?.let { several.activate(it); true }
                         } ?: false
@@ -863,8 +933,32 @@ fun main() {
                 }
             }
 
-            CompositionLocalProvider(LocalWindowExceptionHandlerFactory provides errors.windows) { Window(
-                onCloseRequest = { if (twitchAccount.downloads.recording) confirmClose = true else closeApp() }, state = windowState,
+            if ((settings.liveNotices || settings.keepRunning || hidden) && java.awt.SystemTray.isSupported()) {
+                Tray(AppIcon, tray, "ThystTV", onAction = {
+                    showWindow()
+                    noticed?.let { twitchAccount.play(it) }
+                    noticed = null
+                }) {
+                    Item(tr("Open ThystTV")) { showWindow() }
+                    Item(tr("Close ThystTV")) {
+                        // Only the window can ask.
+                        if (twitchAccount.downloads.recording) { showWindow(); confirmClose = true } else closeApp()
+                    }
+                }
+                LaunchedEffect(Unit) {
+                    // Compose only tells about a double click.
+                    val opens = object : java.awt.event.MouseAdapter() {
+                        override fun mouseClicked(e: java.awt.event.MouseEvent) { if (e.button == java.awt.event.MouseEvent.BUTTON1) showWindow() }
+                    }
+                    java.awt.SystemTray.getSystemTray().trayIcons.forEach { it.addMouseListener(opens) }
+                }
+            }
+            val closeWindow by rememberUpdatedState {
+                if (settings.keepRunning && java.awt.SystemTray.isSupported()) hideWindow()
+                else if (twitchAccount.downloads.recording) confirmClose = true else closeApp()
+            }
+            if (!hidden) CompositionLocalProvider(LocalWindowExceptionHandlerFactory provides errors.windows) { Window(
+                onCloseRequest = { closeWindow() }, state = windowState,
                 title = "ThystTV Desktop • Windows preview", icon = AppIcon, alwaysOnTop = mini,
                 onPreviewKeyEvent = { if (it.key == Key.Tab && it.type == KeyEventType.KeyDown) tabs++; false },
                 // Bubble shortcuts after buttons, sliders and text fields have handled the key.
@@ -874,6 +968,7 @@ fun main() {
                     window.minimumSize = if (mini) java.awt.Dimension(260, 180) else java.awt.Dimension(560, 360)
                     frame = window
                 }
+                DisposableEffect(window) { onDispose { if (frame === window) frame = null } }
                 LaunchedEffect(wantFull) {
                     if (wantFull) fullscreenWindow.enter(window.windowHandle) else fullscreenWindow.leave(window.windowHandle)
                 }
@@ -1050,7 +1145,7 @@ fun main() {
                             MultiPage(several, twitchAccount, settings, { saveSettings(it) }, addingStream, { addingStream = it },
                                 onOnly = { openTwitch(it.play) },
                                 onPage = { goBack(); twitchAccount.drill(TwitchSection.Videos, it) },
-                                onTwitchChat = { twitchChat.show(it.login) },
+                                onTwitchChat = { twitchChat.show(it.login) }, onPicture = { takePicture() },
                                 openTeam = { name, label -> goBack(); twitchAccount.openTeam(name, label) },
                                 onBack = { goBack() }, onFullscreen = { toggleFullscreen() }, onMute = { toggleMute() },
                                 onMini = { mini = !mini }, onMiniChat = { switchMiniChat() },
@@ -1098,6 +1193,7 @@ fun main() {
                                                 twitchAccount.downloads, twitchAccount.shield, settings,
                                                 onPlay = { shellView = ShellView.Browse; openingDownload = it },
                                                 onFolder = { pickingFolder = true },
+                                                always = twitchAccount.shelf.recorded, onAlways = twitchAccount::toggleRecorded,
                                             )
                                             ShellView.Browse -> Unit
                                         }
@@ -1136,7 +1232,19 @@ fun main() {
                                 mutableStateOf(chatLayoutStore.load(current.item.channel))
                             }
                             val replay = importedChat
+                            // Only recorded chat can be looked through. What a clip shows is over before a search would be.
+                            val search = when {
+                                twitch != null -> if (twitch.play.live || twitch.play.clip) null else remember(twitch) {
+                                    val gql = TwitchGql()
+                                    ChatSearch { offset, cursor -> gql.comments(twitch.play.item.id, offset, cursor) }
+                                }
+                                else -> replay?.search
+                            }
+                            var searching by remember(search) { mutableStateOf(false) }
                             val playerChat: (@Composable (Modifier) -> Unit)? = when {
+                                search != null && searching && active -> { modifier ->
+                                    ChatSearchPanel(search, duration, positions, shielded, { seekVideo(it) }, modifier)
+                                }
                                 twitch != null -> { modifier ->
                                     NativeTwitchChat(twitch.play, twitchAccount.session,
                                         positions?.takeIf { active }, settings.copy(spoilerShield = shielded), modifier,
@@ -1181,7 +1289,8 @@ fun main() {
                                 openTeam = { name, label -> showInfo = false; goBack(); twitchAccount.openTeam(name, label) },
                                 onPage = { showInfo = false; goBack(); twitchAccount.drill(TwitchSection.Videos, currentTwitchItem) },
                             ) { showInfo = false }
-                            CompositionLocalProvider(LocalLook provides LocalLook.current.forVideo) { SpikeUi(
+                            CompositionLocalProvider(LocalLook provides LocalLook.current.forVideo,
+                                LocalChatSearch provides search?.let { ChatSearchSwitch(searching) { searching = !searching } }) { SpikeUi(
                                 status = status, playing = active && playerState?.playWhenReady == true,
                                 muted = settings.muted, fullscreen = isFull,
                                 onPlayPause = { togglePlayback() },
@@ -1240,6 +1349,7 @@ fun main() {
                                             }
                                         }) else null,
                                         onGoLive = media.play.returnLive?.let { live -> { twitchAccount.play(live) } },
+                                        onPicture = { takePicture() },
                                         onSeveral = if (media.play.live) ({ openSeveral(channelNow.current(media.play.item)) }) else null,
                                         onTwitchPlayer = if (twitchAccount.session != null && TwitchWatchTarget.from(media.play.item) != null) ({
                                             goBack()
@@ -1336,6 +1446,7 @@ fun main() {
                                 },
                             ) }
                         }
+                        picture?.let { CompositionLocalProvider(LocalLook provides LocalLook.current.forVideo) { PictureNotice(it) { picture = null } } }
                         twitchAccount.downloading?.let { item ->
                             key(item.kind, item.id) {
                                 DownloadDialog(item, twitchAccount.downloads, settings, twitchAccount.shield.view(item, settings.spoilerShield).title,
@@ -1347,12 +1458,14 @@ fun main() {
                                             else twitchAccount.showDownloads = true
                                         }
                                     },
-                                    onDismiss = { twitchAccount.downloading = null })
+                                    onDismiss = { twitchAccount.downloading = null },
+                                    always = twitchAccount.shelf.records(item.broadcasterId), onAlways = { twitchAccount.toggleRecorded(item) })
                             }
                         }
                         if (twitchAccount.showDownloads) DownloadsDialog(twitchAccount.downloads, twitchAccount.shield, settings,
                             onPlay = { twitchAccount.showDownloads = false; openingDownload = it },
-                            onFolder = { pickingFolder = true }, onDismiss = { twitchAccount.showDownloads = false })
+                            onFolder = { pickingFolder = true }, onDismiss = { twitchAccount.showDownloads = false },
+                            always = twitchAccount.shelf.recorded, onAlways = twitchAccount::toggleRecorded)
                         val waitingOnly = twitchAccount.downloads.all.none { it.live && it.status == DownloadStatus.Running }
                         if (confirmClose) AlertDialog(
                             onDismissRequest = { if (!closing) confirmClose = false },
@@ -1362,7 +1475,10 @@ fun main() {
                                 closing = true
                                 playerScope.launch { withTimeoutOrNull(10_000) { twitchAccount.downloads.finishRecordings() }; closeApp() }
                             }, enabled = !closing) { Text(tr("Stop and close")) } },
-                            dismissButton = { TextButton({ confirmClose = false }, enabled = !closing) { Text(if (waitingOnly) tr("Keep waiting") else tr("Keep recording")) } },
+                            dismissButton = { androidx.compose.foundation.layout.Row {
+                                if (java.awt.SystemTray.isSupported()) TextButton({ hideWindow() }, enabled = !closing) { Text(tr("Go on next to the clock")) }
+                                TextButton({ confirmClose = false }, enabled = !closing) { Text(if (waitingOnly) tr("Keep waiting") else tr("Keep recording")) }
+                            } },
                         )
                         restoring?.let { file ->
                             RestoreDialog(canRestart = portableFolder() != null, onRestart = {
@@ -1408,6 +1524,7 @@ fun main() {
         failed = true
         saved = errors.save(e)
     } finally {
+        otherCopy.close()
         try {
             fixture.close()
         } catch (e: java.io.IOException) {

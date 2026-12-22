@@ -218,7 +218,7 @@ private fun ModeratorActions(line: TwitchChatLine, login: String, moderator: Cha
 @Composable
 internal fun ChatPersonCard(
     line: TwitchChatLine, lines: List<TwitchChatLine>, composing: ChatComposing?, onClose: () -> Unit,
-    moderator: ChatModerator? = null, onThread: (() -> Unit)? = null,
+    moderator: ChatModerator? = null, onThread: (() -> Unit)? = null, rules: ChatRulesStore = ChatRulesStore.shared,
     load: suspend () -> TwitchPerson? = { TwitchGql().person(line.userId, line.login) },
     message: @Composable (TwitchChatLine) -> Unit,
 ) {
@@ -247,6 +247,7 @@ internal fun ChatPersonCard(
                 if (composing != null && !line.removed) ChatAction(tr("Reply")) { composing.answer(line); onClose() }
                 if (composing != null) ChatAction(tr("Mention")) { composing.name(login.ifEmpty { line.author }); onClose() }
                 if (onThread != null) ChatAction(tr("Conversation"), onClick = onThread)
+                if (login.isNotEmpty()) ChatAction(tr("Hide this person")) { rules.change(rules.rules.toggle(login)); onClose() }
                 ChatAction(tr("Copy message")) { copy(line.text); onClose() }
                 if (login.isNotEmpty()) ChatAction(tr("Open on Twitch")) { openInBrowser("https://www.twitch.tv/${encode(login)}"); onClose() }
             }

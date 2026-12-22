@@ -20,6 +20,8 @@ internal data class TwitchShelf(
     val filters: List<SavedFilter> = emptyList(),
     /** Channels whose streams aren't announced, by id. */
     val quiet: Set<String> = emptySet(),
+    /** Channels of which every stream is recorded. */
+    val recorded: List<HelixItem> = emptyList(),
 ) {
     fun isFollowing(item: HelixItem) = if (item.kind == HelixKind.GAME) games.any { it.id == item.id }
         else item.broadcasterId.isNotBlank() && follows.any { it.id == item.broadcasterId }
@@ -33,6 +35,12 @@ internal data class TwitchShelf(
     }
 
     fun toggleNotices(channelId: String) = copy(quiet = if (channelId in quiet) quiet - channelId else (quiet + channelId).toList().takeLast(MAX_FOLLOWS).toSet())
+
+    fun records(channelId: String) = recorded.any { it.id == channelId }
+    fun toggleRecorded(item: HelixItem): TwitchShelf {
+        if (records(item.broadcasterId)) return copy(recorded = recorded.filterNot { it.id == item.broadcasterId })
+        return copy(recorded = (recorded + (channelOf(item) ?: return this)).takeLast(MAX_RECORDED))
+    }
 
     fun searched(text: String) = copy(searches = (listOf(text) + searches.filterNot { it.equals(text, true) }).take(MAX_SEARCHES))
     fun keep(filter: SavedFilter) = copy(filters = (filters.filterNot { it.page == filter.page || it.name == filter.name } + filter).takeLast(MAX_FILTERS))
@@ -56,6 +64,7 @@ internal data class TwitchShelf(
         const val MAX_ITEMS = 300
         const val MAX_SEARCHES = 20
         const val MAX_FILTERS = 30
+        const val MAX_RECORDED = 50
     }
 }
 
@@ -76,7 +85,7 @@ internal class TwitchShelfStore(private val file: Path = LocalData.path("twitch-
 
     private fun write(shelf: TwitchShelf) = buildJsonObject {
         put("format", FORMAT)
-        for ((name, items) in listOf("follows" to shelf.follows, "saved" to shelf.saved, "history" to shelf.history, "games" to shelf.games))
+        for ((name, items) in listOf("follows" to shelf.follows, "saved" to shelf.saved, "history" to shelf.history, "games" to shelf.games, "recorded" to shelf.recorded))
             putJsonArray(name) { items.forEach { add(helixItemJson(it)) } }
         putJsonArray("quiet") { shelf.quiet.forEach { add(it) } }
         putJsonArray("searches") { shelf.searches.forEach { add(it) } }
@@ -105,7 +114,8 @@ internal class TwitchShelfStore(private val file: Path = LocalData.path("twitch-
                 SavedFilter(name, game, BrowseOptions(StreamOrder.entries.find { it.name == (row["sort"] as? JsonPrimitive)?.contentOrNull } ?: StreamOrder.Most,
                     row.texts("languages").filter { it in streamLanguages }.toSet(), row.texts("tags").filter(streamTag::matches).take(MAX_TAGS).toSet()))
             }.distinctBy { it.name }.take(TwitchShelf.MAX_FILTERS),
-            root.texts("quiet").filter { it.length <= 20 && it.isNotEmpty() && it.all(Char::isDigit) }.take(TwitchShelf.MAX_FOLLOWS).toSet())
+            root.texts("quiet").filter { it.length <= 20 && it.isNotEmpty() && it.all(Char::isDigit) }.take(TwitchShelf.MAX_FOLLOWS).toSet(),
+            items("recorded", TwitchShelf.MAX_RECORDED).filter { it.kind == HelixKind.CHANNEL && it.broadcasterId.isNotBlank() && it.login.isNotBlank() })
     }
 
     private companion object {

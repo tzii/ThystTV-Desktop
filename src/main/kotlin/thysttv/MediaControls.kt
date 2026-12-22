@@ -47,7 +47,7 @@ internal object MediaControls {
     private val thread = Executors.newSingleThreadExecutor { Thread(it, "media-controls").apply { isDaemon = true } }
     private val lib by lazy { Native.load("combase", Combase::class.java) }
     private var controls: Pointer? = null
-    private var tried = false
+    private var owner = 0L
     private var shown: NowPlaying? = null
     private var kept: List<Any> = emptyList()
     @Volatile private var press: (MediaButton) -> Unit = {}
@@ -58,7 +58,14 @@ internal object MediaControls {
         if (!Platform.isWindows()) return
         thread.execute {
             try {
-                if (!tried && now != null) { tried = true; controls = open(window) }
+                // They belong to one window, and there is a new one each time ThystTV comes back from the clock.
+                if (now != null && owner != window) {
+                    controls?.let(::release)
+                    owner = window
+                    controls = null
+                    shown = null
+                    controls = open(window)
+                }
                 controls?.let { if (now != shown) update(it, now) }
                 shown = now
             } catch (e: Throwable) {

@@ -1,0 +1,163 @@
+package thysttv
+
+import com.sun.jna.Platform
+import com.sun.jna.platform.win32.Advapi32Util
+import com.sun.jna.platform.win32.WinReg.HKEY_CURRENT_USER
+import kotlinx.coroutines.CoroutineScope
+import kotlinx.coroutines.Job
+import kotlinx.coroutines.runBlocking
+import org.junit.Assume.assumeTrue
+import java.nio.file.Files
+import java.util.UUID
+import java.util.concurrent.LinkedBlockingQueue
+import java.util.concurrent.TimeUnit
+import kotlin.test.*
+
+class OtherCopyTest {
+    @Test fun aSecondStartCallsTheFirst() {
+        assumeTrue(Platform.isWindows())
+        val data = Files.createTempDirectory("copy").resolve("app.lock")
+        val first = OtherCopy(data)
+        val second = OtherCopy(data)
+        val calls = LinkedBlockingQueue<Unit>()
+        assertFalse(second.call())
+        first.listen { calls.add(Unit) }
+        try {
+            repeat(2) {
+                assertTrue(second.call())
+                assertNotNull(calls.poll(5, TimeUnit.SECONDS))
+            }
+            assertFalse(OtherCopy(data.resolveSibling("another.lock")).call())
+        } finally { first.close() }
+        // It is gone as soon as its thread has seen that, and isn't called any more.
+        val until = System.nanoTime() + 5_000_000_000
+        while (second.call() && System.nanoTime() < until) Thread.sleep(20)
+        assertFalse(second.call())
+        assertTrue(calls.isEmpty())
+    }
+}
+
+/** Uses a key of its own in the registry, never the list that Windows starts programs from. */
+class WindowsStartTest {
+    private val root = "Software\\ThystTV-Test-${UUID.randomUUID()}"
+    private val folder = Files.createTempDirectory("windows start")
+    private val options = folder.resolve("data/start.txt")
+    private val start = WindowsStart(folder, options, root)
+    private fun run() = Advapi32Util.registryGetStringValue(HKEY_CURRENT_USER, "$root\\Run", "ThystTV")
+
+    @AfterTest fun clean() {
+        if (!Platform.isWindows()) return
+        fun remove(key: String) {
+            if (!Advapi32Util.registryKeyExists(HKEY_CURRENT_USER, key)) return
+            Advapi32Util.registryGetKeys(HKEY_CURRENT_USER, key).forEach { remove("$key\\$it") }
+            Advapi32Util.registryDeleteKey(HKEY_CURRENT_USER, key)
+        }
+        remove(root)
+    }
+
+    @Test fun switchesOnAndOff() {
+        assumeTrue(Platform.isWindows())
+        assertFalse(start.on)
+        assertTrue(start.set(true))
+        assertTrue(start.on)
+        assertEquals("\"$folder\\runtime\\bin\\javaw.exe\" \"@$options\"", run())
+        assertTrue(start.set(false))
+        assertFalse(start.on)
+        assertFalse(Files.exists(options))
+        assertTrue(start.set(false))
+        assertFalse(WindowsStart(null, options, root).set(true))
+    }
+
+    @Test fun turnedOffInWindowsCountsAsOff() {
+        assumeTrue(Platform.isWindows())
+        start.set(true)
+        val approved = "$root\\Explorer\\StartupApproved\\Run"
+        Advapi32Util.registryCreateKey(HKEY_CURRENT_USER, approved)
+        Advapi32Util.registrySetBinaryValue(HKEY_CURRENT_USER, approved, "ThystTV", byteArrayOf(3, 0, 0, 0, 1, 2, 3, 4, 5, 6, 7, 8))
+        assertFalse(start.on)
+        start.set(true)
+        assertTrue(start.on)
+    }
+
+    @Test fun followsAFolderThatWasMoved() {
+        assumeTrue(Platform.isWindows())
+        start.refresh()
+        assertFalse(start.on)
+        start.set(true)
+        val before = run()
+        val moved = Files.createTempDirectory("moved")
+        Files.createDirectories(folder.resolve("runtime/bin"))
+        Files.createFile(folder.resolve("runtime/bin/javaw.exe"))
+        // Another copy that is still there keeps its place.
+        WindowsStart(moved, options, root).refresh()
+        assertEquals(before, run())
+        Files.delete(folder.resolve("runtime/bin/javaw.exe"))
+        WindowsStart(moved, options, root).refresh()
+        assertTrue(run().startsWith("\"$moved"))
+        assertTrue(moved.toString().replace("\\", "\\\\") in Files.readString(options))
+    }
+}
+
+class AlwaysRecordTest {
+    private val alpha = HelixItem(HelixKind.CHANNEL, "7", "Alpha", broadcasterId = "7", login = "alpha")
+    private var live = emptyList<HelixItem>()
+    private var offline = false
+    private var now = 0L
+    private var space = Long.MAX_VALUE
+    private val folder = Files.createTempDirectory("always")
+    /** Nothing runs in it, so that the test says how each recording goes. */
+    private val downloads = TwitchDownloads(CoroutineScope(Job().apply { cancel() }))
+    private val always = AlwaysRecord(downloads, { ids -> live.filter { it.broadcasterId in ids } }, { if (offline) throw ChannelOffline() }, { now }, { space })
+    private fun stream(id: String) = HelixItem(HelixKind.STREAM, id, "Alpha", broadcasterId = "7", login = "alpha", live = true)
+    private fun look() = runBlocking { always.look(listOf(alpha), "best", folder).size }
+
+    @Test fun everyStreamIsRecordedOnce() {
+        assertEquals(0, look())
+        live = listOf(stream("1"), stream("9").copy(broadcasterId = "8", login = "beta"))
+        assertEquals(1, look())
+        assertEquals("alpha", downloads.all.single().item.login)
+        assertEquals(0, look())
+        // Stopped by the viewer, so not again until the next stream.
+        downloads.all[0].run { stop.complete(Unit); status = DownloadStatus.Done }
+        now += AlwaysRecord.AGAIN_MS * 9
+        assertEquals(0, look())
+        live = listOf(stream("2"))
+        assertEquals(1, look())
+    }
+
+    @Test fun oneThatEndedByItselfGoesOnLater() {
+        live = listOf(stream("1"))
+        repeat(AlwaysRecord.TIMES) {
+            assertEquals(1, look(), "time $it")
+            downloads.all[0].status = DownloadStatus.Failed
+            assertEquals(0, look())
+            now += AlwaysRecord.AGAIN_MS
+        }
+        assertEquals(0, look())
+    }
+
+    @Test fun startsOnlyWhatCanBeSaved() {
+        live = listOf(stream("1"))
+        offline = true
+        assertEquals(0, look())
+        offline = false
+        space = AlwaysRecord.SPACE - 1
+        assertEquals(0, look())
+        space = AlwaysRecord.SPACE
+        // Recorded by hand and stopped: that stream is left alone too.
+        downloads.start(DownloadRequest(stream("1")), folder)
+        assertEquals(0, look())
+        downloads.all[0].run { stop.complete(Unit); status = DownloadStatus.Done }
+        now += AlwaysRecord.AGAIN_MS * 9
+        assertEquals(0, look())
+    }
+
+    @Test fun theChannelsAreKept() {
+        val file = Files.createTempDirectory("shelf").resolve("shelf.json")
+        val shelf = TwitchShelf().toggleRecorded(stream("1"))
+        assertTrue(shelf.records("7"))
+        TwitchShelfStore(file).save(shelf)
+        assertEquals(shelf, TwitchShelfStore(file).load())
+        assertFalse(shelf.toggleRecorded(alpha).records("7"))
+    }
+}

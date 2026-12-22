@@ -61,6 +61,8 @@ internal fun sizeText(bytes: Long): String = when {
 internal fun DownloadDialog(
     item: HelixItem, downloads: TwitchDownloads, settings: DesktopSettings, hideTitle: Boolean,
     onFolder: () -> Unit, onStarted: () -> Unit, onDismiss: () -> Unit,
+    /** Whether every stream of the channel is recorded, and how to change it. */
+    always: Boolean = false, onAlways: () -> Unit = {},
 ) {
     val live = item.kind == HelixKind.STREAM || item.kind == HelixKind.CHANNEL
     val video = item.kind == HelixKind.VIDEO
@@ -131,6 +133,8 @@ internal fun DownloadDialog(
                     Text(listOfNotNull(size?.let { tr("Up to {0}", sizeText(it)) }, free?.let { tr("{0} free", sizeText(it)) }).joinToString(" · "), fontSize = 13.sp,
                         color = if (size != null && free != null && size > free!!) MaterialTheme.colorScheme.error else MaterialTheme.colorScheme.onSurfaceVariant)
                 }
+                if (live && item.broadcasterId.isNotBlank())
+                    SettingSwitch(tr("Record every stream of this channel"), always, tr("From now on, while ThystTV is open or next to the clock")) { onAlways() }
                 Row(verticalAlignment = Alignment.CenterVertically) {
                     Text(tr("Saved in {0}", folder), Modifier.weight(1f), fontSize = 13.sp, maxLines = 2, overflow = TextOverflow.Ellipsis)
                     TextButton(onFolder) { Text(tr("Change")) }
@@ -138,8 +142,10 @@ internal fun DownloadDialog(
             }
         },
         confirmButton = {
-            Button({
-                downloads.start(DownloadRequest(item, if (offline) settings.quality else quality!!.name, start ?: 0, end,
+            // Every stream is recorded, so there is nothing to wait for with this one.
+            if (offline && always) Button(onDismiss) { Text(tr("Done")) } else Button({
+                // It can have started by itself while this was open.
+                if (!live || downloads.all.none { it.live && it.active && it.item.login == item.login }) downloads.start(DownloadRequest(item, if (offline) settings.quality else quality!!.name, start ?: 0, end,
                     chat && (item.kind != HelixKind.CLIP || item.sourceVodId.isNotEmpty()), wait = offline), folder, hideTitle)
                 onStarted()
             }, enabled = offline || quality != null && rangeProblem == null) { Text(if (offline) tr("Wait and record") else if (live) tr("Start recording") else tr("Download")) }
@@ -157,6 +163,8 @@ internal fun DownloadsView(
     onPlay: (TwitchDownload) -> Unit,
     onFolder: () -> Unit,
     onClose: (() -> Unit)? = null,
+    always: List<HelixItem> = emptyList(),
+    onAlways: (HelixItem) -> Unit = {},
 ) {
     val look = LocalLook.current
     val scope = rememberCoroutineScope()
@@ -176,7 +184,7 @@ internal fun DownloadsView(
                 verticalArrangement = Arrangement.spacedBy(12.dp),
             ) {
                 Text(tr("Saving to {0}", folder), color = look.quiet, style = ThystType.caption, maxLines = 1, overflow = TextOverflow.Ellipsis)
-                DownloadsContent(downloads, shield, settings, onPlay)
+                DownloadsContent(downloads, shield, settings, onPlay, always, onAlways)
             }
         }
     }
@@ -186,6 +194,7 @@ internal fun DownloadsView(
 internal fun DownloadsDialog(
     downloads: TwitchDownloads, shield: SpoilerShield, settings: DesktopSettings,
     onPlay: (TwitchDownload) -> Unit, onFolder: () -> Unit, onDismiss: () -> Unit,
+    always: List<HelixItem> = emptyList(), onAlways: (HelixItem) -> Unit = {},
 ) {
     val scope = rememberCoroutineScope()
     val folder = downloadFolder(settings)
@@ -199,14 +208,26 @@ internal fun DownloadsDialog(
                 TextButton(onFolder) { Text(tr("Change folder")) }
             }
         },
-        text = { DownloadsContent(downloads, shield, settings, onPlay) },
+        text = { DownloadsContent(downloads, shield, settings, onPlay, always, onAlways) },
     )
 }
 
 @Composable
-internal fun DownloadsContent(downloads: TwitchDownloads, shield: SpoilerShield, settings: DesktopSettings, onPlay: (TwitchDownload) -> Unit) {
+internal fun DownloadsContent(
+    downloads: TwitchDownloads, shield: SpoilerShield, settings: DesktopSettings, onPlay: (TwitchDownload) -> Unit,
+    always: List<HelixItem> = emptyList(), onAlways: (HelixItem) -> Unit = {},
+) {
     val look = LocalLook.current
     Column(Modifier.fillMaxWidth(), verticalArrangement = Arrangement.spacedBy(12.dp)) {
+        if (always.isNotEmpty()) TSectionCard(title = tr("Every stream is recorded"), subtitle = tr("While ThystTV is open or next to the clock")) {
+            for (channel in always) key(channel.id) {
+                Row(Modifier.fillMaxWidth(), verticalAlignment = Alignment.CenterVertically, horizontalArrangement = Arrangement.spacedBy(10.dp)) {
+                    TChannelAvatar(channel.login, size = 24.dp)
+                    Text(channel.title, Modifier.weight(1f), color = look.text, style = ThystType.body, maxLines = 1, overflow = TextOverflow.Ellipsis)
+                    TButton(tr("Don’t record"), ButtonVariant.Ghost, compact = true) { onAlways(channel) }
+                }
+            }
+        }
         if (downloads.all.isEmpty()) {
             TSectionCard(
                 title = tr("Nothing downloaded yet"),

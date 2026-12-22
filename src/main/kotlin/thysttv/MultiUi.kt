@@ -151,6 +151,7 @@ internal fun MultiPage(
     onOnly: (StreamTile) -> Unit,
     onPage: (HelixItem) -> Unit,
     onTwitchChat: (HelixItem) -> Unit,
+    onPicture: () -> Unit,
     openTeam: (String, String) -> Unit,
     onBack: () -> Unit,
     onFullscreen: () -> Unit,
@@ -197,7 +198,7 @@ internal fun MultiPage(
             if (multi.tiles.size > 1) TIconButton(if (focus) TIcon.Tiles else TIcon.TilesFocus, if (focus) tr("Show all in the same size") else tr("Show one large"), size = 32.dp, iconSize = 16.dp) {
                 change(settings.copy(multiLook = if (focus) MultiLook.Grid else MultiLook.Focus))
             }
-            key(tile) { PlayerHeaderActions(account, tile.play, settings, onPage = { onPage(tile.item) }, onTwitchChat = { onTwitchChat(tile.item) }) }
+            key(tile) { PlayerHeaderActions(account, tile.play, settings, onPage = { onPage(tile.item) }, onTwitchChat = { onTwitchChat(tile.item) }, onPicture = onPicture) }
         },
         settingsMenu = { dismiss -> MultiSettingsItems(multi, settings, change, dismiss) },
         sourceLabel = tile.quality?.name ?: "Twitch",

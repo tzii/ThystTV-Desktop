@@ -27,6 +27,7 @@ internal fun PlayerHeaderActions(
     onTwitchPlayer: (() -> Unit)? = null,
     /** Opens other streams beside this one. */
     onSeveral: (() -> Unit)? = null,
+    onPicture: (() -> Unit)? = null,
     sharedMillis: Long? = null,
     onShared: () -> Unit = {},
 ) {
@@ -104,6 +105,7 @@ internal fun PlayerHeaderActions(
             if (canClip) {
                 DropdownMenuItem({ Text(tr("Create clip…")) }, { moreOpen = false; clipping = true })
             }
+            onPicture?.let { DropdownMenuItem({ Text(tr("Save a picture")) }, { moreOpen = false; it() }) }
             onWatchBack?.let {
                 DropdownMenuItem({ Text(tr("Watch the last…")) }, { moreOpen = false; goingBack = true })
                 DropdownMenuItem({ Text(tr("Watch from beginning")) }, { moreOpen = false; it(null) })

@@ -154,9 +154,14 @@ internal fun TwitchChatContent(
     me: String? = null,
     composing: ChatComposing? = null,
     moderator: ChatModerator? = null,
+    rules: ChatRulesStore = ChatRulesStore.shared,
 ) {
+    val sieve = remember(rules.rules) { ChatSieve(rules.rules) }
     @Suppress("NAME_SHADOWING")
-    val state = remember(state, settings.subNotices) { if (settings.subNotices) state else state.copy(lines = state.lines.filterNot { it.passing }) }
+    val state = remember(state, settings.subNotices, sieve) {
+        val lines = sieve.shown(if (settings.subNotices) state.lines else state.lines.filterNot { it.passing })
+        if (lines === state.lines) state else state.copy(lines = lines)
+    }
     var picked by remember { mutableStateOf<TwitchChatLine?>(null) }
     var thread by remember { mutableStateOf<TwitchChatLine?>(null) }
     var emote by remember { mutableStateOf<List<ChatEmotePick>?>(null) }
@@ -220,13 +225,13 @@ internal fun TwitchChatContent(
                     val seen by animateFloatAsState(if (away) 0f else 1f, tween(if (away) 900 else 200))
                     Box(Modifier.graphicsLayer { alpha = seen }.then(if (!striped) Modifier else Modifier.clip(ThystShape.xs)
                         .background(if (arrivals.odd(row.id)) LocalLook.current.text.copy(alpha = .05f) else Color.Transparent).padding(horizontal = 5.dp, vertical = 3.dp))) {
-                        ChatLineText(row, settings, compact, assets, people?.get(row.userId), ticker, me, onThread = { thread = row }, onEmote = { emote = it }) { picked = row }
+                        ChatLineText(row, settings, compact, assets, people?.get(row.userId), ticker, me, onThread = { thread = row }, onEmote = { emote = it }, stands = sieve.marks(row)) { picked = row }
                     }
                 }
             }
             picked?.let { row ->
                 val talk = remember(row, state.lines) { row.reply != null || chatThread(row, state.lines).size > 1 }
-                ChatPersonCard(row, state.lines, composing, { picked = null }, moderator, if (talk) ({ picked = null; thread = row }) else null) { line ->
+                ChatPersonCard(row, state.lines, composing, { picked = null }, moderator, if (talk) ({ picked = null; thread = row }) else null, rules) { line ->
                     ChatLineText(line, settings, false, assets, people?.get(line.userId), ticker, me)
                 }
             }
@@ -502,7 +507,9 @@ internal fun TwitchChatComposer(
 @Composable
 private fun ChatLineText(
     row: TwitchChatLine, settings: DesktopSettings, compact: Boolean, assets: ChatAssets, style: SevenTvStyle?, ticker: ChatTicker,
-    me: String? = null, onThread: (() -> Unit)? = null, onEmote: ((List<ChatEmotePick>) -> Unit)? = null, quote: Boolean = true, onPick: (() -> Unit)? = null,
+    me: String? = null, onThread: (() -> Unit)? = null, onEmote: ((List<ChatEmotePick>) -> Unit)? = null, quote: Boolean = true,
+    /** It has a word that the viewer looks out for. */
+    stands: Boolean = false, onPick: (() -> Unit)? = null,
 ) {
     val size = settings.chatFontSize.spSize
     val look = LocalLook.current
@@ -585,12 +592,12 @@ private fun ChatLineText(
     val shadow = androidx.compose.ui.text.TextStyle(shadow = if (compact) Shadow(Color.Black, blurRadius = 4f) else null,
         textDecoration = if (row.removed) TextDecoration.LineThrough else null)
     val named = remember(row, me) { me != null && !row.notice && (row.reply?.login.equals(me, true) || chatNames(row.text, me)) }
-    val marked = named || row.label != null
+    val marked = named || stands || row.label != null
     val click = if (onPick == null || row.notice || row.author.isEmpty() || row.userId.isEmpty() && row.login.isEmpty()) Modifier
         // Not clickable(), which would put every message between the buttons when moving with the Tab key.
         else Modifier.pointerHoverIcon(PointerIcon.Hand).pointerInput(row) { detectTapGestures { onPick() } }.semantics { onClick(tr("Show {0}", row.author)) { onPick(); true } }
     Column(
-        (if (marked) Modifier.clip(RoundedCornerShape(6.dp)).background(look.accent.copy(alpha = if (named) .3f else .14f)).padding(horizontal = 6.dp, vertical = 3.dp) else Modifier)
+        (if (marked) Modifier.clip(RoundedCornerShape(6.dp)).background(look.accent.copy(alpha = if (named || stands) .3f else .14f)).padding(horizontal = 6.dp, vertical = 3.dp) else Modifier)
             .fillMaxWidth().then(click).alpha(if (row.removed) .6f else 1f),
         verticalArrangement = Arrangement.spacedBy(2.dp),
     ) {

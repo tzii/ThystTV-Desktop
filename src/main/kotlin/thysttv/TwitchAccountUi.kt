@@ -199,6 +199,7 @@ internal class TwitchAccountState(
     }
 
     fun toggleFollow(item: HelixItem) = updateShelf(shelf.toggleFollow(item))
+    fun toggleRecorded(item: HelixItem) = updateShelf(shelf.toggleRecorded(item))
     fun toggleNotices(item: HelixItem) = updateShelf(shelf.toggleNotices(item.broadcasterId))
     /** Whether a channel is announced when it goes live, or null for one that isn't followed. */
     fun notices(item: HelixItem): Boolean? = if (item.kind != HelixKind.GAME && (shelf.isFollowing(item) || item.broadcasterId in accountFollows)) item.broadcasterId !in shelf.quiet else null
@@ -1991,7 +1992,7 @@ private fun CatalogCard(
                     onSave?.let { save ->
                         DropdownMenuItem({ Text(if (saved) tr("Remove from Saved") else tr("Save for later")) }, { menuOpen = false; save() })
                     }
-                    onSeveral?.let { DropdownMenuItem({ Text(tr("Watch with others…")) }, { menuOpen = false; it() }) }
+                    onSeveral?.let { DropdownMenuItem({ Text(tr("Watch with other streams…")) }, { menuOpen = false; it() }) }
                     onDownload?.let { dl ->
                         DropdownMenuItem({ Text(if (item.live) tr("Record stream…") else tr("Download…")) }, { menuOpen = false; dl() })
                     }

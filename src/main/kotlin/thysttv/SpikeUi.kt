@@ -719,6 +719,7 @@ private fun DockedChatPane(
             horizontalArrangement = Arrangement.spacedBy(6.dp),
         ) {
             Text(title, Modifier.weight(1f), color = Paper, style = ThystType.label, maxLines = 1, overflow = TextOverflow.Ellipsis)
+            LocalChatSearch.current?.let { TIconButton(TIcon.Search, tr("Find in this chat"), active = it.open, size = 28.dp, iconSize = 15.dp, tint = Muted, onClick = it.toggle) }
             if (appearance != null) AppearanceButton(adjusting, { adjusting = it }, 28.dp, Muted, appearance)
             TIconButton(TIcon.ChatFloat, tr("Float chat over video"), size = 28.dp, iconSize = 16.dp, strokeWidth = 2.0f, tint = Muted, onClick = onFloat)
             TIconButton(TIcon.Close, tr("Hide chat"), size = 28.dp, iconSize = 16.dp, strokeWidth = 2.0f, tint = Muted, onClick = onClose)
@@ -1244,6 +1245,7 @@ private fun ChatBar(
         }
         Text(title, Modifier.weight(1f).padding(start = 8.dp), color = Paper, style = ThystType.label, maxLines = 1, overflow = TextOverflow.Ellipsis)
         rate?.let { Text(it, Modifier.padding(end = 8.dp), color = Accent, style = ThystType.caption) }
+        LocalChatSearch.current?.let { TIconButton(TIcon.Search, tr("Find in this chat"), active = it.open, size = 26.dp, iconSize = 13.dp, onClick = it.toggle) }
         if (appearance != null) AppearanceButton(adjusting, onAdjust, 26.dp, null, appearance)
         if (canDock) TIconButton(TIcon.ChatDock, tr("Dock chat beside video"), size = 26.dp, iconSize = 13.dp, onClick = onDock)
         TIconButton(TIcon.Minus, tr("Make chat smaller"), size = 26.dp, iconSize = 13.dp, onClick = onSmaller)

@@ -83,6 +83,8 @@ data class DesktopSettings(
     val followRaids: Boolean = true,
     /** Notify when a followed channel goes live, while the app is open. */
     val liveNotices: Boolean = false,
+    /** Closing the window leaves the app next to the clock. */
+    val keepRunning: Boolean = false,
     val theme: ThemeChoice = ThemeChoice.Dark,
     val language: AppLanguage = AppLanguage.System,
     /** Ask GitHub once a week whether there is a new version. */
@@ -105,6 +107,7 @@ data class DesktopSettings(
     /** How several streams share the window, and how many lines each of them may have at most (0 for as many as it needs). */
     val multiLook: MultiLook = MultiLook.Grid,
     val multiMost: Int = 0,
+    val keys: ShortcutKeys = ShortcutKeys(),
 ) {
     val muted: Boolean get() = volume <= 0
 
@@ -166,6 +169,7 @@ class DesktopSettingsStore(private val path: Path = defaultPath()) {
                 chatInput = fields["chatInput"]?.toBooleanStrictOrNull() ?: defaults.chatInput,
                 followRaids = fields["followRaids"]?.toBooleanStrictOrNull() ?: defaults.followRaids,
                 liveNotices = fields["liveNotices"]?.toBooleanStrictOrNull() ?: defaults.liveNotices,
+                keepRunning = fields["keepRunning"]?.toBooleanStrictOrNull() ?: defaults.keepRunning,
                 updateCheck = fields["updateCheck"]?.toBooleanStrictOrNull() ?: defaults.updateCheck,
                 downloadFolder = fields["downloadFolder"] ?: defaults.downloadFolder,
                 pictureFit = PictureFit.entries.find { it.name == fields["pictureFit"] } ?: defaults.pictureFit,
@@ -178,6 +182,7 @@ class DesktopSettingsStore(private val path: Path = defaultPath()) {
                 miniChat = fields["miniChat"]?.toBooleanStrictOrNull() ?: defaults.miniChat,
                 multiLook = MultiLook.entries.find { it.name == fields["multiLook"] } ?: defaults.multiLook,
                 multiMost = fields["multiMost"]?.toIntOrNull() ?: defaults.multiMost,
+                keys = ShortcutKeys.read(fields["keys"]),
             ).normalized()
         } catch (_: IOException) {
             defaults
@@ -212,6 +217,7 @@ class DesktopSettingsStore(private val path: Path = defaultPath()) {
             "chatInput=" + prefs.chatInput,
             "followRaids=" + prefs.followRaids,
             "liveNotices=" + prefs.liveNotices,
+            "keepRunning=" + prefs.keepRunning,
             "updateCheck=" + prefs.updateCheck,
             "downloadFolder=" + prefs.downloadFolder,
             "pictureFit=" + prefs.pictureFit.name,
@@ -224,6 +230,7 @@ class DesktopSettingsStore(private val path: Path = defaultPath()) {
             "miniChat=" + prefs.miniChat,
             "multiLook=" + prefs.multiLook.name,
             "multiMost=" + prefs.multiMost,
+            "keys=" + prefs.keys.text(),
         ).joinToString("\n")
         return try {
             val parent = path.toAbsolutePath().parent ?: return false
@@ -262,7 +269,7 @@ class DesktopSettingsStore(private val path: Path = defaultPath()) {
 
 /** The groups in Settings, in the order they are shown. */
 internal enum class SettingsGroup(private val text: String) {
-    General(word("General")), Playback(word("Playback")), Ads(word("Ad blocking")), Chat(word("Chat")), Emotes(word("Emotes")), Data(word("Updates and backup"));
+    General(word("General")), Playback(word("Playback")), Keys(word("Keys")), Ads(word("Ad blocking")), Chat(word("Chat")), Emotes(word("Emotes")), Data(word("Updates and backup"));
 
     val label get() = tr(text)
 }
@@ -348,6 +355,15 @@ private fun GroupTab(label: String, selected: Boolean, onClick: () -> Unit) {
     }
 }
 
+@Composable
+private fun WindowsStartSetting() {
+    val start = remember { WindowsStart() }
+    if (!start.possible) return
+    var on by remember { mutableStateOf(start.on) }
+    SettingLine()
+    SettingSwitch(tr("Start with Windows"), on, tr("Next to the clock, without a window")) { start.set(it); on = start.on }
+}
+
 /** Every quality Twitch commonly offers. A stream without the chosen one plays the next lower. */
 private val QualityChoices = listOf(AUTO_QUALITY to word("Auto"), BEST_QUALITY to word("Best available"), "1080p60" to "1080p60", "720p60" to "720p60",
     "480p" to "480p", "360p" to "360p", "160p" to "160p")
@@ -370,6 +386,11 @@ private fun ColumnScope.SettingsRows(
             SettingSwitch(tr("Hide spoilers"), settings.spoilerShield, tr("Covers titles, previews and lengths everywhere")) { change(settings.copy(spoilerShield = it)) }
             SettingLine()
             SettingSwitch(tr("Tell me when a channel goes live"), settings.liveNotices, tr("A Windows notification for channels you follow, while ThystTV is open. Single channels can be left out in their menu")) { change(settings.copy(liveNotices = it)) }
+            if (java.awt.SystemTray.isSupported()) {
+                SettingLine()
+                SettingSwitch(tr("Keep running when I close the window"), settings.keepRunning, tr("ThystTV stays next to the clock, so notices and recordings go on")) { change(settings.copy(keepRunning = it)) }
+                WindowsStartSetting()
+            }
         }
         SettingsGroup.Playback -> {
             VolumeSetting(settings, change)
@@ -388,6 +409,7 @@ private fun ColumnScope.SettingsRows(
             SettingLine()
             SettingSwitch(tr("Follow raids"), settings.followRaids, tr("Moves on with everyone when a stream ends in a raid")) { change(settings.copy(followRaids = it)) }
         }
+        SettingsGroup.Keys -> ShortcutSettings(settings.keys) { change(settings.copy(keys = it)) }
         SettingsGroup.Ads -> ads?.invoke(this)
         SettingsGroup.Chat -> {
             SettingRow(tr("Chat over the video"), tr("How much of the picture shows behind it")) {
@@ -419,6 +441,8 @@ private fun ColumnScope.SettingsRows(
             SettingSwitch(tr("Subs and raids"), settings.subNotices, tr("Says who subscribed, gave a sub or came with a raid")) { change(settings.copy(subNotices = it)) }
             SettingLine()
             SettingSwitch(tr("Polls and predictions"), settings.voteCards) { change(settings.copy(voteCards = it)) }
+            SettingLine()
+            ChatRulesSetting()
         }
         SettingsGroup.Emotes -> {
             SettingRow(tr("Emote size")) {

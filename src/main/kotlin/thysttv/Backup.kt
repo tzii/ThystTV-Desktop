@@ -105,7 +105,7 @@ internal class Backup(private val folder: Path = LocalData.path("settings-v1.txt
         private val LAYOUT = Regex("chat-layouts/channel-[A-Za-z0-9_-]{1,160}\\.txt")
         val NAMES = listOf("settings-v1.txt", "library-v1.txt", "spoiler-rules-v1.json", "twitch-shelf-v1.json", "twitch-links-v1.txt",
             "twitch-vod-resume-v1.txt", "local-resume-v1.txt", "twitch-watch-v1.json", "watch-stats-v1.txt",
-            "recent-emotes-v1.json")
+            "recent-emotes-v1.json", "chat-rules-v1.json")
     }
 }
 
