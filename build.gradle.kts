@@ -7,7 +7,7 @@ plugins {
     kotlin("plugin.compose") version "2.5.0"
     id("org.jetbrains.compose") version "1.13.0"
 }
-version = "0.6.0"
+version = "0.7.0"
 kotlin { jvmToolchain(21) }
 
 val windows = configurations.create("windowsRuntime") {
