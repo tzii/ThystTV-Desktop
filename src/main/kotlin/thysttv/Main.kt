@@ -571,6 +571,10 @@ fun main(args: Array<String>) {
                 try { twitch.chapters = TwitchGql().chapters(twitch.play.item.id) } catch (_: HelixException) {}
             }
 
+            val highlighted = remember { object : LinkedHashMap<String, ChatHighlights>(8, .75f, true) {
+                override fun removeEldestEntry(eldest: Map.Entry<String, ChatHighlights>) = size > 8
+            } }
+
             val tray = rememberTrayState()
             var noticed by remember { mutableStateOf<HelixItem?>(null) }
             LaunchedEffect(Unit) {
@@ -1254,6 +1258,17 @@ fun main(args: Array<String>) {
                                 }
                                 else -> replay?.search
                             }
+                            // Kept by video, because the player starts over for another quality.
+                            val highlights = when {
+                                twitch != null -> if (twitch.play.live || twitch.play.clip) null else highlighted.getOrPut(twitch.play.item.id) {
+                                    val gql = TwitchGql()
+                                    ChatHighlights { offset -> gql.comments(twitch.play.item.id, offset) }
+                                }
+                                else -> remember(replay) { replay?.highlights }
+                            }
+                            if (highlights != null && active && duration > 0 && !shielded) LaunchedEffect(highlights, highlights.asked) {
+                                if (highlights.asked > 0) highlights.load(duration)
+                            }
                             var searching by remember(search) { mutableStateOf(false) }
                             val playerChat: (@Composable (Modifier) -> Unit)? = when {
                                 search != null && searching && active -> { modifier ->
@@ -1397,6 +1412,7 @@ fun main(args: Array<String>) {
                                 chapters = if (twitch != null && !shielded) twitch.chapters.map { it.title to it.positionMillis } else emptyList(),
                                 onChapter = if (twitch != null) ({ seekVideo(it) }) else null,
                                 seekPreviews = twitch?.previews,
+                                highlights = highlights,
                                 fit = settings.pictureFit, onFit = { saveSettings(settings.copy(pictureFit = it)) },
                                 zoom = zoom, onZoom = { zoom = it },
                                 chatShade = settings.chatShade / 100f, chatFades = settings.chatFades,

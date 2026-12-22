@@ -204,6 +204,8 @@ internal fun SpikeUi(
     onChapter: ((Long) -> Unit)? = null,
     /** Pictures of a recording, shown where the pointer is on the seek bar. */
     seekPreviews: SeekPreviews? = null,
+    /** Where the chat of a recording was busiest, on the seek bar and as a list. */
+    highlights: ChatHighlights? = null,
     fit: PictureFit = PictureFit.Fit,
     onFit: ((PictureFit) -> Unit)? = null,
     zoom: PictureZoom = PictureZoom(),
@@ -299,6 +301,7 @@ internal fun SpikeUi(
                         rewind = rewind,
                         chapterMarkers = chapterMarkers,
                         previews = seekPreviews,
+                        highlights = highlights,
                         chapterAt = { at -> chapters.lastOrNull { it.second <= at }?.first },
                     )
                 }
@@ -340,6 +343,7 @@ internal fun SpikeUi(
                         if (wide && currentChapter != null && onChapter != null && chapters.isNotEmpty()) {
                             ChapterPickerButton(currentChapter, chapters, onChapter)
                         }
+                        if (wide && !spoilerShield && highlights != null && onSeek != null && durationMillis > 0) HighlightsButton(highlights, onSeek)
                     }
 
                     if (fullscreen && wide) {
@@ -786,10 +790,14 @@ private fun SeekOrRewindRow(
     chapterMarkers: List<Float> = emptyList(),
     previews: SeekPreviews? = null,
     chapterAt: (Long) -> String? = { null },
+    highlights: ChatHighlights? = null,
 ) {
+    val busy = highlights?.state?.collectAsState()?.value?.takeIf { !spoilerShield && onSeek != null && durationMillis > 0 && it.curve.size > 1 }
+    // The curve needs room above the bar, and the times stay next to the bar.
+    val extra = if (busy == null) 0.dp else 16.dp
     Row(
-        Modifier.fillMaxWidth().height(32.dp).padding(horizontal = 12.dp),
-        verticalAlignment = Alignment.CenterVertically,
+        Modifier.fillMaxWidth().height(32.dp + extra).padding(horizontal = 12.dp, vertical = 4.dp),
+        verticalAlignment = Alignment.Bottom,
         horizontalArrangement = Arrangement.spacedBy(8.dp),
     ) {
         if (!spoilerShield && onSeek != null && durationMillis > 0) {
@@ -797,7 +805,7 @@ private fun SeekOrRewindRow(
             val current = (positionMillis.toDouble() / durationMillis).toFloat().coerceIn(0f, 1f)
             val displayedPosition = pending?.let { (it * durationMillis.toDouble()).roundToLong() }
                 ?: positionMillis.coerceIn(0L, durationMillis)
-            Text(timeLabel(displayedPosition), color = Paper, style = ThystType.tabular)
+            Text(timeLabel(displayedPosition), Modifier.height(24.dp).wrapContentHeight(), color = Paper, style = ThystType.tabular)
             var pointed by remember { mutableStateOf<Float?>(null) }
             Box(Modifier.weight(1f)) {
                 TSlider(
@@ -811,6 +819,9 @@ private fun SeekOrRewindRow(
                     modifier = Modifier.fillMaxWidth().semantics { contentDescription = tr("Video position") },
                     trackColor = Color.White.copy(alpha = 0.26f),
                     markers = chapterMarkers,
+                    height = 24.dp + extra,
+                    curve = busy?.curve.orEmpty(),
+                    peaks = busy?.moments.orEmpty().map { (it.busiestMillis.toDouble() / durationMillis).toFloat() },
                     onHover = if (previews != null) ({ pointed = it }) else null,
                 )
                 if (previews != null) (pending ?: pointed)?.let { at ->
@@ -818,7 +829,7 @@ private fun SeekOrRewindRow(
                     SeekPreview(previews, millis, at, chapterAt(millis))
                 }
             }
-            Text(timeLabel(durationMillis), color = Muted, style = ThystType.tabular)
+            Text(timeLabel(durationMillis), Modifier.height(24.dp).wrapContentHeight(), color = Muted, style = ThystType.tabular)
         } else if (rewind != null) {
             rewind()
         } else {

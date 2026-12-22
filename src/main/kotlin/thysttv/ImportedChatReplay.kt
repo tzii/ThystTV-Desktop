@@ -51,6 +51,7 @@ internal class ImportedChatReplay private constructor(private val messages: List
 
     /** For looking something up in all of it. */
     val search by lazy { ChatSearch(messages.map { it.line.copy(replayPositionMs = it.at) }) }
+    val highlights by lazy { ChatHighlights(messages.map { it.line.copy(replayPositionMs = it.at) }) }
 
     fun visible(window: Window): List<TwitchChatLine> =
         messages.subList(window.start, window.end).map { it.line.copy(replayPositionMs = it.at) }

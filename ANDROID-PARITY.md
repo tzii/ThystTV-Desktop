@@ -91,6 +91,7 @@ Left out for now, not ruled out for good:
 
 - Up to four streams at once, with the sound and chat of one of them
 - Searching the chat of a recording
+- Highlights: where the chat of a recording was busiest, on the seek bar and as a list
 - Hiding words and people in chat, and words that stand out
 - Recording every stream of a channel
 - Running next to the clock, and starting with Windows

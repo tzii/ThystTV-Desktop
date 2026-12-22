@@ -21,6 +21,7 @@ import java.nio.file.Path
 import kotlin.math.abs
 import kotlin.test.Test
 import kotlin.test.assertEquals
+import kotlin.test.assertFalse
 import kotlin.test.assertNotNull
 import kotlin.test.assertTrue
 
@@ -280,6 +281,23 @@ class TwitchLiveDataTest {
         println("[smoke] ${chapters.count { it.isNotEmpty() }} of ${chapters.size} videos have chapters")
         assertTrue(chapters.any { it.size > 1 })
         println("[smoke] ${streams.size} streams, ${games.size} games, ${videos.size} videos, ${clips.size} clips, ${clips.count { it.sourceVodId.isNotEmpty() }} with a source video")
+    }
+
+    @Test fun highlightsOfARecordingAreFound() = check {
+        val gql = TwitchGql()
+        val video = gql.streams().items.firstNotNullOf { stream ->
+            gql.videos(stream.broadcasterId).items.drop(1).firstOrNull { (it.vodDurationMillis ?: 0) in 3_600_000..14_400_000 && gql.comments(it.id, 600).lines.isNotEmpty() }
+        }
+        // Pages have to start at or before what was asked for, or silence would be taken for granted.
+        val first = gql.comments(video.id, 1_800).lines.mapNotNull { it.replayPositionMs }.min()
+        val requests = java.util.concurrent.atomic.AtomicInteger()
+        val highlights = ChatHighlights { requests.incrementAndGet(); gql.comments(video.id, it) }
+        val began = System.nanoTime()
+        withTimeoutOrNull(30_000) { highlights.load(video.vodDurationMillis!!) }
+        val found = highlights.state.value
+        println("[smoke] highlights of ${video.vodDurationMillis!! / 60_000} min: ${(found.done * 100).toInt()}% with $requests pages in ${(System.nanoTime() - began) / 1_000_000_000} s, page at 1800 s starts at ${first / 1000} s, ${found.moments.map { "${it.positionMillis / 1000} s ${it.times}x" }}")
+        assertFalse(found.failed)
+        assertTrue(found.done > .3f && found.curve.isNotEmpty())
     }
 
     @Test fun qualitiesArriveThroughAnHttpProxyWithAPassword() = check {

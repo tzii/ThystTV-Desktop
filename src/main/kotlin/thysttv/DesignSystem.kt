@@ -32,7 +32,9 @@ import androidx.compose.ui.geometry.Offset
 import androidx.compose.ui.geometry.Size
 import androidx.compose.ui.graphics.Color
 import androidx.compose.ui.graphics.FilterQuality
+import androidx.compose.ui.graphics.Path
 import androidx.compose.ui.graphics.Shape
+import androidx.compose.ui.graphics.drawscope.clipRect
 import androidx.compose.ui.graphics.lerp
 import androidx.compose.ui.input.pointer.PointerEventPass
 import androidx.compose.ui.input.pointer.PointerEventType
@@ -256,6 +258,10 @@ internal fun TSlider(
     height: Dp = 24.dp,
     /** Optional normalized 0..1 chapter boundary positions drawn as crisp ticks along the seek bar. */
     markers: List<Float> = emptyList(),
+    /** Heights from 0 to 1, drawn above the bar from its start to its end. The bar is then at the bottom. */
+    curve: List<Float> = emptyList(),
+    /** Points of the curve to look at, as parts of the bar's length. */
+    peaks: List<Float> = emptyList(),
     /** Where the pointer is on the bar, as a part of its length, or null once it has left. */
     onHover: ((Float?) -> Unit)? = null,
 ) {
@@ -320,12 +326,29 @@ internal fun TSlider(
     ) {
         val pad = 7.dp.toPx()
         val trackHeight = if (hovered || dragging) 5.dp.toPx() else 3.5.dp.toPx()
-        val cy = size.height / 2f
+        val cy = if (curve.isEmpty()) size.height / 2f else size.height - 12.dp.toPx()
         val startX = pad
         val endX = (size.width - pad).coerceAtLeast(startX + 1f)
         val width = endX - startX
         val activeX = startX + width * fraction
 
+        if (curve.size > 1) {
+            val floor = cy - trackHeight / 2f - 2.dp.toPx()
+            val room = floor - 4.dp.toPx()
+            fun at(i: Int) = Offset(startX + width * i / (curve.size - 1), floor - room * curve[i].coerceIn(0f, 1f))
+            val shape = Path().apply {
+                moveTo(startX, floor)
+                for (i in curve.indices) at(i).let { lineTo(it.x, it.y) }
+                lineTo(endX, floor)
+                close()
+            }
+            drawPath(shape, trackColor)
+            clipRect(right = activeX) { drawPath(shape, activeColor.copy(alpha = .55f)) }
+            for (peak in peaks) {
+                val i = (peak * (curve.size - 1)).roundToInt().coerceIn(curve.indices)
+                drawCircle(thumbColor, 2.dp.toPx(), Offset(startX + width * peak.coerceIn(0f, 1f), (at(i).y - 1.dp.toPx()).coerceAtLeast(2.dp.toPx())))
+            }
+        }
         drawRoundRect(
             color = trackColor,
             topLeft = Offset(startX, cy - trackHeight / 2f),
