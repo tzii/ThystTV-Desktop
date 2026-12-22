@@ -61,6 +61,22 @@ class SpikeUiRenderTest {
         }
     }
 
+    /** A Twitch stream starts with the chat docked, which fullscreen has no room for. */
+    @Test
+    fun fullscreenChatHasTheSavedBackground() {
+        fun besideTheMessages(saved: String): Int {
+            val scene = ImageComposeScene(960, 780)
+            try {
+                scene.setContent {
+                    SpikeUi("Fixture", true, false, true, {}, {}, {}, {}, initialChatMode = saved, defaultDocked = true) { Box(it.background(Color.Green)) }
+                }
+                return scene.render().use { image -> requireNotNull(image.encodeToData()).use { ImageIO.read(ByteArrayInputStream(it.bytes)).getRGB(953, 400) } }
+            } finally { scene.close() }
+        }
+        assertEquals(0xff00ff00.toInt(), besideTheMessages("Clear"))
+        assertEquals(3, listOf("Clear", "Shade", "Solid").map(::besideTheMessages).toSet().size)
+    }
+
     /** The rewind bar appears after a while. It must not push buttons out of the window. */
     @Test
     fun everyButtonOfALiveStreamIsInsideTheWindow() {

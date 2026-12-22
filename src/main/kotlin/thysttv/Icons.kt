@@ -69,6 +69,7 @@ internal enum class TIcon {
     Heart,
     HeartFilled,
     Info,
+    TextSize,
 }
 
 @Composable
@@ -358,6 +359,14 @@ internal fun TIconGlyph(
             TIcon.ChatFloat -> {
                 rect(3.5f, 4.5f, 17f, 15f, 2.4f)
                 drawRoundRect(tint, Offset(12.2f * u, 7.6f * u), Size(6f * u, 8.8f * u), CornerRadius(1.3f * u))
+            }
+            TIcon.TextSize -> {
+                // "Aa"
+                line(2.5f, 18.5f, 7.7f, 5.5f)
+                line(7.7f, 5.5f, 12.9f, 18.5f)
+                line(4.4f, 14f, 11f, 14f)
+                drawCircle(tint, 2.9f * u, Offset(18f * u, 15.4f * u), style = stroke)
+                line(20.9f, 12.2f, 20.9f, 18.5f)
             }
             TIcon.Captions -> {
                 rect(3f, 5.5f, 18f, 13f, 2.4f)

@@ -407,6 +407,20 @@ private fun ChatSettingsCard(draft: DesktopSettings, update: (DesktopSettings) -
     }
 }
 
+/** The chat settings that are worth changing while watching. They act at once. */
+@Composable
+internal fun ChatAppearance(settings: DesktopSettings, change: (DesktopSettings) -> Unit) {
+    val look = LocalLook.current
+    Text("Background", color = look.quiet, style = ThystType.label)
+    TSegmentedControl(ChatMode.entries - ChatMode.Off, settings.chatMode, { it.name }, compact = true, fillWidth = true) { change(settings.copy(chatMode = it)) }
+    Text("Text size", color = look.quiet, style = ThystType.label)
+    TSegmentedControl(ChatFontSize.entries, settings.chatFontSize, { it.name }, compact = true, fillWidth = true) { change(settings.copy(chatFontSize = it)) }
+    SettingSwitch("Timestamps", settings.timestamps) { change(settings.copy(timestamps = it)) }
+    SettingSwitch("Animated emotes", settings.animatedEmotes) { change(settings.copy(animatedEmotes = it)) }
+    SettingSwitch("Removed messages", settings.removedMessages) { change(settings.copy(removedMessages = it)) }
+    SettingSwitch("Polls and predictions", settings.voteCards) { change(settings.copy(voteCards = it)) }
+}
+
 @Composable
 private fun EmotesSettingsCard(draft: DesktopSettings, update: (DesktopSettings) -> Unit) {
     val look = LocalLook.current

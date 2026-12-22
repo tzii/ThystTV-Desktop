@@ -88,9 +88,13 @@ private fun miniBounds(window: java.awt.Window, video: Pair<Int, Int>?): java.aw
     return java.awt.Rectangle(screen.x + screen.width - edge.right - size.width - 16, screen.y + screen.height - edge.bottom - size.height - 16, size.width, size.height)
 }
 
+@OptIn(androidx.compose.ui.ExperimentalComposeUiApi::class)
 fun main() {
     DesktopPerformance.start()
     val folder = claimDataFolder() ?: return sayAlreadyOpen()
+    val errors = ErrorLog()
+    errors.watchThreads()
+    var failed = false
     if (Backup().finishRestore() == false) say("The backup couldn’t be put back completely. Restore it again in Settings.")
     StartupArchive.later()
     ProxyRoute.allowPasswords()
@@ -750,7 +754,7 @@ fun main() {
                 }
             }
 
-            Window(
+            CompositionLocalProvider(LocalWindowExceptionHandlerFactory provides errors.windows) { Window(
                 onCloseRequest = { if (twitchAccount.downloads.recording) confirmClose = true else closeApp() }, state = windowState,
                 title = "ThystTV Desktop • Windows preview", icon = AppIcon, alwaysOnTop = mini,
                 onPreviewKeyEvent = { if (it.key == Key.Tab && it.type == KeyEventType.KeyDown) tabs++; false },
@@ -1154,6 +1158,7 @@ fun main() {
                                 },
                                 volume = settings.volume, onVolume = { saveSettings(settings.withVolume(it)) },
                                 initialChatMode = settings.chatMode.name,
+                                chatAppearance = { ChatAppearance(settings, ::saveSettings) },
                                 chatFontScale = settings.chatFontSize.spSize / 13f, chatTimestamps = settings.timestamps,
                                 mini = mini, onMini = { mini = !mini }, tabs = tabs,
                                 playbackMode = playbackMode, onPlaybackMode = if (active) ({ changeMode(it) }) else null,
@@ -1246,8 +1251,13 @@ fun main() {
                         }
                     }
                 } }
-            }
+            } }
         }
+    } catch (e: Throwable) {
+        // An error in one of the app's own tasks ends all of it.
+        e.printStackTrace()
+        failed = true
+        errors.save(e)
     } finally {
         try {
             fixture.close()
@@ -1260,5 +1270,6 @@ fun main() {
             folder.close()
         }
     }
+    if (failed) say("ThystTV closed because of an error. What happened is saved on this PC in ${LocalData.path("errors.txt")}")
     try { afterClose() } catch (_: java.io.IOException) { say("ThystTV couldn’t start again. Open it yourself.") }
 }
