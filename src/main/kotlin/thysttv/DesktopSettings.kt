@@ -43,6 +43,7 @@ import kotlin.math.roundToInt
 
 enum class ChatMode { Clear, Shade, Solid, Off }
 enum class ChatFontSize(val spSize: Int) { Compact(12), Normal(14), Large(17) }
+enum class EmoteSize(val scale: Float) { Small(.8f), Normal(1f), Large(1.45f) }
 
 data class DesktopSettings(
     val volume: Int = 100,
@@ -76,6 +77,15 @@ data class DesktopSettings(
     val updateCheck: Boolean = false,
     /** Where videos are saved. Blank means the ThystTV folder next to the user's other videos. */
     val downloadFolder: String = "",
+    val pictureFit: PictureFit = PictureFit.Fit,
+    /** How dark the shade behind a chat over the video is, in percent. */
+    val chatShade: Int = 72,
+    val chatBold: Boolean = false,
+    /** Shade every other message of a chat that isn't over the video. */
+    val chatRows: Boolean = false,
+    /** Messages over the video go after ten seconds. */
+    val chatFades: Boolean = false,
+    val emoteSize: EmoteSize = EmoteSize.Normal,
 ) {
     val muted: Boolean get() = volume <= 0
 
@@ -84,6 +94,7 @@ data class DesktopSettings(
         return copy(
             volume = level,
             lastNonZeroVolume = if (level > 0) level else lastNonZeroVolume.coerceIn(1, 100),
+            chatShade = chatShade.coerceIn(10, 95),
             downloadFolder = downloadFolder.takeIf { it.length <= 400 && it.none(Char::isISOControl) }.orEmpty(),
             quality = quality.takeIf { it == BEST_QUALITY || it.matches(Regex("[0-9]{3,4}p[0-9]{0,3}")) }.orEmpty(),
         )
@@ -135,6 +146,12 @@ class DesktopSettingsStore(private val path: Path = defaultPath()) {
                 liveNotices = fields["liveNotices"]?.toBooleanStrictOrNull() ?: defaults.liveNotices,
                 updateCheck = fields["updateCheck"]?.toBooleanStrictOrNull() ?: defaults.updateCheck,
                 downloadFolder = fields["downloadFolder"] ?: defaults.downloadFolder,
+                pictureFit = PictureFit.entries.find { it.name == fields["pictureFit"] } ?: defaults.pictureFit,
+                chatShade = fields["chatShade"]?.toIntOrNull() ?: defaults.chatShade,
+                chatBold = fields["chatBold"]?.toBooleanStrictOrNull() ?: defaults.chatBold,
+                chatRows = fields["chatRows"]?.toBooleanStrictOrNull() ?: defaults.chatRows,
+                chatFades = fields["chatFades"]?.toBooleanStrictOrNull() ?: defaults.chatFades,
+                emoteSize = EmoteSize.entries.find { it.name == fields["emoteSize"] } ?: defaults.emoteSize,
             ).normalized()
         } catch (_: IOException) {
             defaults
@@ -169,6 +186,12 @@ class DesktopSettingsStore(private val path: Path = defaultPath()) {
             "liveNotices=" + prefs.liveNotices,
             "updateCheck=" + prefs.updateCheck,
             "downloadFolder=" + prefs.downloadFolder,
+            "pictureFit=" + prefs.pictureFit.name,
+            "chatShade=" + prefs.chatShade,
+            "chatBold=" + prefs.chatBold,
+            "chatRows=" + prefs.chatRows,
+            "chatFades=" + prefs.chatFades,
+            "emoteSize=" + prefs.emoteSize.name,
         ).joinToString("\n")
         return try {
             val parent = path.toAbsolutePath().parent ?: return false
@@ -306,6 +329,10 @@ private fun ColumnScope.SettingsRows(
             SettingLine()
             QualitySetting(settings.quality) { change(settings.copy(quality = it)) }
             SettingLine()
+            SettingRow("Picture", "Fill cuts off the edges, and Stretch changes the shape") {
+                TSegmentedControl(PictureFit.entries, settings.pictureFit, { it.name }, compact = true) { change(settings.copy(pictureFit = it)) }
+            }
+            SettingLine()
             SettingSwitch("Even sound", settings.evenSound, "Quiet voices get louder and sudden noise quieter") { change(settings.copy(evenSound = it)) }
             SettingLine()
             SettingSwitch("Captions", settings.captions, "When a stream or video has them") { change(settings.copy(captions = it)) }
@@ -317,10 +344,20 @@ private fun ColumnScope.SettingsRows(
             SettingRow("Chat over the video", "How much of the picture shows behind it") {
                 TSegmentedControl(ChatMode.entries, settings.chatMode, { it.name }, compact = true) { change(settings.copy(chatMode = it)) }
             }
+            if (settings.chatMode == ChatMode.Shade) {
+                SettingLine()
+                SettingRow("Shade behind the chat") { ShadeSlider(settings, 170.dp, change) }
+            }
+            SettingLine()
+            SettingSwitch("Fade messages", settings.chatFades, "Over the video, they go after 10 seconds and come back with the controls") { change(settings.copy(chatFades = it)) }
             SettingLine()
             SettingRow("Text size") {
                 TSegmentedControl(ChatFontSize.entries, settings.chatFontSize, { it.name }, compact = true) { change(settings.copy(chatFontSize = it)) }
             }
+            SettingLine()
+            SettingSwitch("Bold text", settings.chatBold) { change(settings.copy(chatBold = it)) }
+            SettingLine()
+            SettingSwitch("Shade every other message", settings.chatRows, "Beside the video, not over it") { change(settings.copy(chatRows = it)) }
             SettingLine()
             SettingSwitch("Message box", settings.chatInput, "Where you write once you’re signed in. When it’s off, Reply and Mention still open it") { change(settings.copy(chatInput = it)) }
             SettingLine()
@@ -333,6 +370,10 @@ private fun ColumnScope.SettingsRows(
             SettingSwitch("Polls and predictions", settings.voteCards) { change(settings.copy(voteCards = it)) }
         }
         SettingsGroup.Emotes -> {
+            SettingRow("Emote size") {
+                TSegmentedControl(EmoteSize.entries, settings.emoteSize, { it.name }, compact = true) { change(settings.copy(emoteSize = it)) }
+            }
+            SettingLine()
             SettingSwitch("Animated emotes", settings.animatedEmotes) { change(settings.copy(animatedEmotes = it)) }
             for (service in EmoteService.entries) {
                 SettingLine()
@@ -372,6 +413,21 @@ private fun VolumeSetting(settings: DesktopSettings, change: (DesktopSettings) -
             )
             TIconButton(if (settings.muted) TIcon.VolumeMute else TIcon.VolumeHigh, if (settings.muted) "Unmute" else "Mute", size = 30.dp, iconSize = 16.dp) { change(settings.toggleMute()) }
         }
+    }
+}
+
+/** Shows its effect while it is moved. */
+@Composable
+private fun ShadeSlider(settings: DesktopSettings, width: androidx.compose.ui.unit.Dp?, change: (DesktopSettings) -> Unit) {
+    Row(verticalAlignment = Alignment.CenterVertically, horizontalArrangement = Arrangement.spacedBy(8.dp)) {
+        val said = "${settings.chatShade}%"
+        TSlider(
+            settings.chatShade.toFloat(), { change(settings.copy(chatShade = it.roundToInt())) }, (width?.let { Modifier.width(it) } ?: Modifier.weight(1f)).semantics {
+                contentDescription = "Shade behind the chat"
+                stateDescription = said
+            }, valueRange = 10f..95f,
+        )
+        Text(said, color = LocalLook.current.quiet, style = ThystType.tabular)
     }
 }
 
@@ -439,10 +495,16 @@ internal fun ChatAppearance(
     val look = LocalLook.current
     Text("Background over the video", color = look.quiet, style = ThystType.overline)
     TSegmentedControl(ChatMode.entries - ChatMode.Off, background, { it.name }, compact = true, fillWidth = true, onSelect = onBackground)
+    if (background == ChatMode.Shade) ShadeSlider(settings, null, change)
     Text("Text size", color = look.quiet, style = ThystType.overline)
     TSegmentedControl(ChatFontSize.entries, settings.chatFontSize, { it.name }, compact = true, fillWidth = true) { change(settings.copy(chatFontSize = it)) }
+    Text("Emote size", color = look.quiet, style = ThystType.overline)
+    TSegmentedControl(EmoteSize.entries, settings.emoteSize, { it.name }, compact = true, fillWidth = true) { change(settings.copy(emoteSize = it)) }
     Column {
         if (canWrite) SettingSwitch("Message box", settings.chatInput, null, dense = true) { change(settings.copy(chatInput = it)) }
+        SettingSwitch("Bold text", settings.chatBold, null, dense = true) { change(settings.copy(chatBold = it)) }
+        SettingSwitch("Fade messages over the video", settings.chatFades, null, dense = true) { change(settings.copy(chatFades = it)) }
+        SettingSwitch("Shade every other message", settings.chatRows, null, dense = true) { change(settings.copy(chatRows = it)) }
         SettingSwitch("Timestamps", settings.timestamps, null, dense = true) { change(settings.copy(timestamps = it)) }
         SettingSwitch("Animated emotes", settings.animatedEmotes, null, dense = true) { change(settings.copy(animatedEmotes = it)) }
         SettingSwitch("Removed messages", settings.removedMessages, null, dense = true) { change(settings.copy(removedMessages = it)) }

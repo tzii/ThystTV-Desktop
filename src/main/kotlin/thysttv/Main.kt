@@ -3,6 +3,7 @@ package thysttv
 import java.nio.file.Path
 import androidx.compose.foundation.background
 import androidx.compose.foundation.layout.Box
+import androidx.compose.foundation.layout.BoxWithConstraints
 import androidx.compose.foundation.layout.fillMaxSize
 import androidx.compose.material3.AlertDialog
 import androidx.compose.material3.TextButton
@@ -11,6 +12,7 @@ import androidx.compose.runtime.*
 import androidx.compose.runtime.saveable.rememberSaveableStateHolder
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
+import androidx.compose.ui.geometry.Size
 import androidx.compose.ui.graphics.Color
 import androidx.compose.ui.input.key.*
 import androidx.compose.ui.unit.dp
@@ -202,6 +204,8 @@ fun main() {
             var watchingItem by remember { mutableStateOf<DemoItem?>(null) }
             var watchingTwitch by remember { mutableStateOf<HelixItem?>(null) }
             var speed by remember { mutableFloatStateOf(1f) }
+            /** Stays while the same thing is loaded again, such as in another quality. */
+            var zoom by remember(twitch ?: current?.local?.resumeKey ?: current?.item?.id) { mutableStateOf(PictureZoom()) }
             var fixtureError by remember { mutableStateOf<String?>(null) }
             var diagnostics by remember { mutableStateOf("") }
             val hardware = player?.impl as? MPVHandle
@@ -466,6 +470,7 @@ fun main() {
 
             LaunchedEffect(twitch) {
                 if (twitch?.play?.item?.kind != HelixKind.VIDEO) return@LaunchedEffect
+                launch { try { twitch.previews = TwitchGql().storyboard(twitch.play.item.id)?.let { SeekPreviews(it) } } catch (e: CancellationException) { throw e } catch (_: Exception) {} }
                 try { twitch.chapters = TwitchGql().chapters(twitch.play.item.id) } catch (_: HelixException) {}
             }
 
@@ -618,6 +623,32 @@ fun main() {
                         if (watchingSince == start) flushWatchTime()
                     }
                 }
+            }
+
+            val pressMedia by rememberUpdatedState<(MediaButton) -> Unit> { button ->
+                when (button) {
+                    MediaButton.Play -> if (player?.state?.value?.playWhenReady == false || player?.state?.value?.mediaStatus == MediaStatus.Ended) togglePlayback()
+                    MediaButton.Pause, MediaButton.Stop -> if (player?.state?.value?.playWhenReady == true) togglePlayback()
+                    MediaButton.Next -> skip(true)
+                    MediaButton.Previous -> skip(false)
+                }
+            }
+            val nowPlaying = if (!playbackActive || playbackMode == "Chat only") null else {
+                val item = twitch?.play?.let { channelNow.current(it.returnLive ?: it.item) }
+                val covered = item?.let { twitchAccount.shield.view(it, settings.spoilerShield) }
+                val channel = item?.let { if (it.kind == HelixKind.STREAM || it.kind == HelixKind.CHANNEL) it.title else it.login }.orEmpty()
+                val title = when {
+                    item == null -> current.item.title
+                    covered?.title == true -> ""
+                    twitch.play.live || twitch.play.returnLive != null -> item.subtitle
+                    else -> item.title
+                }
+                NowPlaying(title.ifBlank { channel }, if (title.isBlank()) "" else channel, playerState?.playWhenReady == true,
+                    item?.thumbnail.takeUnless { covered?.thumbnail == true }.orEmpty(), current.item.isVod || twitch?.rewinds == true)
+            }
+            LaunchedEffect(nowPlaying, frame) {
+                val window = frame as? androidx.compose.ui.awt.ComposeWindow ?: return@LaunchedEffect
+                MediaControls.show(window.windowHandle, nowPlaying) { button -> playerScope.launch { pressMedia(button) } }
             }
 
             val showing = current != null && (playbackMode == "Chat only" || playbackMode != "Audio only" && playerState?.playWhenReady == true)
@@ -1137,6 +1168,10 @@ fun main() {
                                 chatFooterText = if (twitch != null && !twitch.play.live && !shielded && duration > 0) "Synced to ${timeLabel(position)}" else null,
                                 chapters = if (twitch != null && !shielded) twitch.chapters.map { it.title to it.positionMillis } else emptyList(),
                                 onChapter = if (twitch != null) ({ seekVideo(it) }) else null,
+                                seekPreviews = twitch?.previews,
+                                fit = settings.pictureFit, onFit = { saveSettings(settings.copy(pictureFit = it)) },
+                                zoom = zoom, onZoom = { zoom = it },
+                                chatShade = settings.chatShade / 100f, chatFades = settings.chatFades,
                                 onDvrRewind = if (activeDvr != null && current.replay == null && !rewinding && active)
                                     ({ rewindLocalFeed() }) else null,
                                 onDvrLive = if (activeDvr != null && current.replay != null)
@@ -1178,7 +1213,9 @@ fun main() {
                                 defaultDocked = twitch != null,
                                 video = { modifier ->
                                     // Keep the same native surface attached when changing tracks.
-                                    Box(modifier.fillMaxSize().background(Color.Black), contentAlignment = Alignment.Center) {
+                                    BoxWithConstraints(modifier.fillMaxSize().background(Color.Black), contentAlignment = Alignment.Center) {
+                                        val picture = PicturePlace.of(settings.pictureFit, zoom, aspect, Size(constraints.maxWidth.toFloat(), constraints.maxHeight.toFloat()))
+                                        LaunchedEffect(hardware, picture) { hardware?.let(picture::send) }
                                         if (player != null) MpvMediampPlayerSurface(player, Modifier.fillMaxSize())
                                         if (player == null || playbackMode != "Video") {
                                             Box(Modifier.fillMaxSize().background(Color(0xFF13151F)), contentAlignment = Alignment.Center) {

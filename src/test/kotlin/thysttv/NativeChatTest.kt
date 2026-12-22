@@ -279,3 +279,41 @@ class NativeChatTest {
         assertSame(image.frames[0], image.frameAt(150))
     }
 }
+
+class ChatArrivalsTest {
+    private fun line(id: Int) = TwitchChatLine("$id", "1", "author", "text", null, null, null)
+
+    @Test
+    fun messagesGoTenSecondsAfterTheyCame() {
+        var now = 1_000L
+        val arrivals = ChatArrivals { now }
+        val first = (1..3).map(::line)
+        arrivals.see(first)
+        now += 20_000
+        assertTrue(first.all { arrivals.gone(it.id) })
+        assertNull(arrivals.next(first))
+        val more = first + line(4)
+        arrivals.see(more)
+        now += 4_000
+        val latest = more + line(5)
+        arrivals.see(latest)
+        assertFalse(arrivals.gone("4"))
+        assertEquals(6_000, arrivals.next(latest))
+        now += 6_000
+        assertTrue(arrivals.gone("4"))
+        assertFalse(arrivals.gone("5"))
+        assertEquals(4_000, arrivals.next(latest))
+    }
+
+    @Test
+    fun aRowKeepsItsShadeWhenOthersComeAndGo() {
+        val arrivals = ChatArrivals { 0 }
+        val lines = (1..600).map(::line)
+        arrivals.see(lines.take(4))
+        assertEquals(listOf(false, true, false, true), lines.take(4).map { arrivals.odd(it.id) })
+        for (end in 5..600) arrivals.see(lines.subList((end - 100).coerceAtLeast(0), end))
+        assertTrue(arrivals.odd("600"))
+        assertFalse(arrivals.odd("599"))
+        assertFalse(arrivals.odd("1"), "Forgotten by now")
+    }
+}

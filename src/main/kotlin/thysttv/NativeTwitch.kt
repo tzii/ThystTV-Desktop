@@ -191,6 +191,7 @@ internal class TwitchMedia(
     /** Whether enough of a live stream has been loaded to go back in it. */
     val rewinds: Boolean get() = play.live && window.availableMillis >= 20_000
     var chapters by mutableStateOf<List<TwitchChapter>>(emptyList())
+    var previews by mutableStateOf<SeekPreviews?>(null)
     /** Whether captions came with the picture so far. */
     var captioned by mutableStateOf(false)
     private val timeline = LiveTimeline()

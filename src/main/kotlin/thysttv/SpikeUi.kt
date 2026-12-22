@@ -124,7 +124,7 @@ private val playbackChoices = listOf("Video", "Audio only", "Chat only")
 private val stampFormat = DateTimeFormatter.ofPattern("HH:mm:ss").withZone(ZoneId.systemDefault())
 
 @Composable
-fun SpikeUi(
+internal fun SpikeUi(
     status: String,
     playing: Boolean,
     muted: Boolean,
@@ -198,6 +198,16 @@ fun SpikeUi(
     /** VOD chapters (title to start position in millis) shown as seek-bar markers and a chapter selector. */
     chapters: List<Pair<String, Long>> = emptyList(),
     onChapter: ((Long) -> Unit)? = null,
+    /** Pictures of a recording, shown where the pointer is on the seek bar. */
+    seekPreviews: SeekPreviews? = null,
+    fit: PictureFit = PictureFit.Fit,
+    onFit: ((PictureFit) -> Unit)? = null,
+    zoom: PictureZoom = PictureZoom(),
+    onZoom: ((PictureZoom) -> Unit)? = null,
+    /** How dark the shade behind a floating chat is, from 0 to 1. */
+    chatShade: Float = .72f,
+    /** Let the messages of a floating chat go after a while. */
+    chatFades: Boolean = false,
     video: @Composable (Modifier) -> Unit,
 ) {
     val savedStyle = ChatStyle.entries.firstOrNull { it.name.equals(initialChatMode, true) } ?: ChatStyle.Shade
@@ -283,6 +293,8 @@ fun SpikeUi(
                         spoilerShield = spoilerShield,
                         rewind = rewind,
                         chapterMarkers = chapterMarkers,
+                        previews = seekPreviews,
+                        chapterAt = { at -> chapters.lastOrNull { it.second <= at }?.first },
                     )
                 }
                 Row(
@@ -363,6 +375,8 @@ fun SpikeUi(
                             hasChat = hasChat,
                             onPlaybackMode = onPlaybackMode,
                             settingsMenu = settingsMenu,
+                            fit = fit,
+                            onFit = onFit,
                         )
                     }
                     if (fullscreen && onInfo != null) {
@@ -434,12 +448,16 @@ fun SpikeUi(
                 Row(Modifier.fillMaxWidth().weight(1f).padding(horizontal = gap), horizontalArrangement = Arrangement.spacedBy(gap)) {
                     Column(Modifier.weight(1f).fillMaxHeight()) {
                         // Video Stage — perfectly centered vertically in windowed mode; full viewport in fullscreen/mini
+                        val pictured = !chatOnly && !audioOnly
                         Box(
-                            Modifier.fillMaxWidth().weight(1f).then(if (floating) Modifier else Modifier.sheet()).background(Color.Black),
+                            Modifier.fillMaxWidth().weight(1f).then(if (floating) Modifier else Modifier.sheet()).background(Color.Black)
+                                .then(if (onZoom != null && pictured) Modifier.zooming(fit, ratio, zoom, onZoom) else Modifier),
                             contentAlignment = Alignment.Center,
                         ) {
                             if (backdrop != null && !floating && !chatOnly) Ambient(backdrop, .38f, Modifier.matchParentSize())
-                            Box((if (chatOnly) Modifier.fillMaxSize().background(Panel) else Modifier.aspectRatio(ratio)).clipToBounds()) {
+                            Box((if (chatOnly) Modifier.fillMaxSize().background(Panel)
+                                // Otherwise the picture can go beyond the bars, so it gets the whole stage.
+                                else if (fit != PictureFit.Fit || zoom.on) Modifier.fillMaxSize() else Modifier.aspectRatio(ratio)).clipToBounds()) {
                                 video(Modifier.fillMaxSize().pointerInput(Unit) {
                                     detectTapGestures(onDoubleTap = { toggleFull() })
                                 })
@@ -473,6 +491,9 @@ fun SpikeUi(
                                     wholePane = chatOnly,
                                     edge = if (fullscreen) 0.dp else 8.dp,
                                     pointerRests = fullscreen && !controlsShown,
+                                    shade = chatShade,
+                                    fades = chatFades,
+                                    revealed = fullscreen && controlsShown,
                                     onPointer = { overChat = it },
                                     canDock = canDockChat,
                                     onDock = { show(ChatStyle.Docked) },
@@ -480,6 +501,11 @@ fun SpikeUi(
                                     appearance = appearance,
                                 )
                             }
+
+                            if (zoom.on && onZoom != null && pictured && (!floating || controlsShown)) TButton(
+                                "${(zoom.scale * 100).roundToInt()}%", ButtonVariant.Secondary, Modifier.align(Alignment.TopStart).padding(10.dp),
+                                trailingIcon = TIcon.Close, compact = true, description = "Stop zooming",
+                            ) { onZoom(PictureZoom()) }
 
                             // Auto-hiding translucent gradient overlay HUD in fullscreen & mini player
                             if (floating && controlsShown) {
@@ -742,6 +768,8 @@ private fun SeekOrRewindRow(
     spoilerShield: Boolean,
     rewind: (@Composable RowScope.() -> Unit)?,
     chapterMarkers: List<Float> = emptyList(),
+    previews: SeekPreviews? = null,
+    chapterAt: (Long) -> String? = { null },
 ) {
     Row(
         Modifier.fillMaxWidth().height(32.dp).padding(horizontal = 12.dp),
@@ -754,18 +782,26 @@ private fun SeekOrRewindRow(
             val displayedPosition = pending?.let { (it * durationMillis.toDouble()).roundToLong() }
                 ?: positionMillis.coerceIn(0L, durationMillis)
             Text(timeLabel(displayedPosition), color = Paper, style = ThystType.tabular)
-            TSlider(
-                value = pending ?: current,
-                onValueChange = { pending = it },
-                onValueChangeFinished = {
-                    val target = pending
-                    pending = null
-                    if (target != null) onSeek((target * durationMillis.toDouble()).roundToLong())
-                },
-                modifier = Modifier.weight(1f).semantics { contentDescription = "Video position" },
-                trackColor = Color.White.copy(alpha = 0.26f),
-                markers = chapterMarkers,
-            )
+            var pointed by remember { mutableStateOf<Float?>(null) }
+            Box(Modifier.weight(1f)) {
+                TSlider(
+                    value = pending ?: current,
+                    onValueChange = { pending = it },
+                    onValueChangeFinished = {
+                        val target = pending
+                        pending = null
+                        if (target != null) onSeek((target * durationMillis.toDouble()).roundToLong())
+                    },
+                    modifier = Modifier.fillMaxWidth().semantics { contentDescription = "Video position" },
+                    trackColor = Color.White.copy(alpha = 0.26f),
+                    markers = chapterMarkers,
+                    onHover = if (previews != null) ({ pointed = it }) else null,
+                )
+                if (previews != null) (pending ?: pointed)?.let { at ->
+                    val millis = (at * durationMillis.toDouble()).roundToLong()
+                    SeekPreview(previews, millis, at, chapterAt(millis))
+                }
+            }
             Text(timeLabel(durationMillis), color = Muted, style = ThystType.tabular)
         } else if (rewind != null) {
             rewind()
@@ -828,6 +864,8 @@ private fun PlayerSettingsGearMenu(
     hasChat: Boolean,
     onPlaybackMode: ((String) -> Unit)?,
     settingsMenu: (@Composable ColumnScope.(dismiss: () -> Unit) -> Unit)?,
+    fit: PictureFit,
+    onFit: ((PictureFit) -> Unit)?,
 ) {
     var open by remember { mutableStateOf(false) }
     Box {
@@ -844,6 +882,12 @@ private fun PlayerSettingsGearMenu(
             TIconButton(TIcon.Settings, "Playback settings", size = 30.dp, iconSize = 15.dp) { open = true }
         }
         DropdownMenu(open, { open = false }, Modifier.widthIn(min = 210.dp)) {
+            if (onFit != null && playbackMode == "Video") {
+                Text("Picture", Modifier.padding(horizontal = 12.dp, vertical = 6.dp), color = Muted, style = ThystType.caption)
+                TSegmentedControl(PictureFit.entries, fit, { it.name }, Modifier.padding(horizontal = 12.dp).fillMaxWidth(), compact = true, fillWidth = true, onSelect = onFit)
+                Text("Ctrl and the mouse wheel zoom in", Modifier.padding(horizontal = 12.dp, vertical = 6.dp), color = Muted, style = ThystType.caption)
+                HorizontalDivider()
+            }
             settingsMenu?.invoke(this) { open = false }
             if (onPlaybackMode != null) {
                 if (settingsMenu != null) HorizontalDivider()
@@ -1017,6 +1061,10 @@ private fun ChatOverlay(
     edge: Dp = 8.dp,
     /** The pointer hasn't moved for a while, so nothing but the messages should be seen. */
     pointerRests: Boolean = false,
+    shade: Float = .72f,
+    fades: Boolean = false,
+    /** Faded messages come back, as the viewer is doing something. */
+    revealed: Boolean = false,
     onPointer: (Boolean) -> Unit = {},
     canDock: Boolean = false,
     onDock: () -> Unit = {},
@@ -1056,10 +1104,12 @@ private fun ChatOverlay(
         val latestPointer by rememberUpdatedState(onPointer)
         LaunchedEffect(over, dragging, adjusting) { latestPointer(over || dragging || adjusting) }
 
+        val fade = remember(fades, wholePane) { if (fades && !wholePane) ChatFade() else null }
+        val surface by animateFloatAsState(if (fade?.empty == true && !barShown && !revealed) 0f else 1f, tween(500))
         val background = if (wholePane) Panel else when (mode) {
             ChatStyle.Clear, ChatStyle.Off -> Color.Transparent
-            ChatStyle.Shade -> Ink.copy(alpha = .72f)
-            ChatStyle.Solid, ChatStyle.Docked -> Ink
+            ChatStyle.Shade -> Ink.copy(alpha = shade.coerceIn(0f, 1f) * surface)
+            ChatStyle.Solid, ChatStyle.Docked -> Ink.copy(alpha = surface)
         }
         val shape = if (wholePane) RectangleShape else ThystShape.lg
         Box(
@@ -1090,7 +1140,7 @@ private fun ChatOverlay(
                     } } finally { dragging = false }
                 })
                 .clip(shape).background(background)
-                .border(1.dp, Color.White.copy(alpha = if (wholePane) 0f else if (mode == ChatStyle.Clear) .30f * bar else .12f + .14f * bar), shape),
+                .border(1.dp, Color.White.copy(alpha = if (wholePane) 0f else if (mode == ChatStyle.Clear) .30f * bar else .12f * surface + .14f * bar), shape),
         ) {
             // Votes at the top make room for the bar. The messages stay where they are, as they are laid out from the bottom.
             Column(Modifier.fillMaxSize().padding(top = if (wholePane) 0.dp else ChatBarHeight * bar)) {
@@ -1108,7 +1158,7 @@ private fun ChatOverlay(
                         mode == ChatStyle.Shade -> ChatGround.Shade
                         else -> ChatGround.Picture
                     }
-                    if (liveChat != null) CompositionLocalProvider(LocalChatPlace provides ChatPlace(ground, wholePane || barShown)) {
+                    if (liveChat != null) CompositionLocalProvider(LocalChatPlace provides ChatPlace(ground, wholePane || barShown, floats = !wholePane, fade = fade, revealed = revealed)) {
                         liveChat(Modifier.fillMaxSize().padding(horizontal = 6.dp))
                     } else ChatFeed(burst, fontScale, timestamps)
                 }

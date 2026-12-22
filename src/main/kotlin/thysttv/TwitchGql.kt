@@ -215,6 +215,10 @@ internal class TwitchGql(private val post: suspend (String) -> HelixReply = { gq
             moment.whole("positionMilliseconds")?.takeIf { title.isNotBlank() }?.let { TwitchChapter(title, it) }
         }.sortedBy { it.positionMillis }.takeIf { it.size > 1 }.orEmpty()
 
+    /** Pictures from all over a recording, to show along the seek bar. */
+    suspend fun storyboard(videoId: String): Storyboard? =
+        query("query(\$id:ID!){video(id:\$id){seekPreviewsURL}}", "id" to id(videoId)).obj("video")?.text("seekPreviewsURL")?.let { Storyboard.of(it) }
+
     /** The given channels that are live now, with the most watched first. */
     suspend fun live(channelIds: List<String>): List<HelixItem> = channelIds.filter(digits::matches).distinct().chunked(100)
         .flatMap { ids ->

@@ -157,13 +157,26 @@ internal fun TwitchChatContent(
     if (people != null) LaunchedEffect(people, state.lines) { people.seen(state.lines.mapTo(LinkedHashSet()) { it.userId }) }
     val list = rememberLazyListState()
     val ticker = rememberChatTicker()
-    val scope = rememberCoroutineScope()
+    val place = LocalChatPlace.current
+    val arrivals = remember { ChatArrivals() }
+    remember(state.lines) { arrivals.see(state.lines) }
     // The list keeps its place by message, so without this a new message would leave it one line behind.
     var following by remember { mutableStateOf(true) }
     LaunchedEffect(list) {
         snapshotFlow { list.isScrollInProgress to list.canScrollBackward }.collect { (moving, away) -> if (moving) following = !away }
     }
     SideEffect { if (following && !list.isScrollInProgress) list.requestScrollToItem(0) }
+    val fades = place.fade != null && !place.inUse && !place.revealed && following && composing?.busy != true
+    var gone by remember { mutableStateOf(emptySet<String>()) }
+    LaunchedEffect(fades, state.lines) {
+        while (fades) {
+            gone = state.lines.mapNotNullTo(HashSet()) { line -> line.id.takeIf(arrivals::gone) }
+            delay(arrivals.next(state.lines) ?: break)
+        }
+        if (!fades) gone = emptySet()
+    }
+    SideEffect { place.fade?.empty = fades && state.online && state.lines.all { it.id in gone } }
+    val striped = settings.chatRows && !place.floats
     val shape = RoundedCornerShape(14.dp)
     val panelModifier = if (compact) modifier else modifier.clip(shape).background(LocalLook.current.card)
     Column(panelModifier.fillMaxSize().padding(if (compact) 4.dp else 12.dp)) {
@@ -194,10 +207,15 @@ internal fun TwitchChatContent(
             // Index 0 is the newest line. The key preserves the reader's anchor
             // when older messages are in view, without per-message scroll jobs.
             LazyColumn(Modifier.fillMaxSize().then(if (compact) Modifier.fadingTop() else Modifier), state = list, reverseLayout = true,
-                verticalArrangement = Arrangement.spacedBy(6.dp, Alignment.Bottom),
+                verticalArrangement = Arrangement.spacedBy(if (striped) 0.dp else 6.dp, Alignment.Bottom),
                 contentPadding = PaddingValues(vertical = 8.dp)) {
                 items(state.lines.asReversed(), key = { it.id }) { row ->
-                    ChatLineText(row, settings, compact, assets, people?.get(row.userId), ticker, me) { picked = row }
+                    val away = row.id in gone
+                    val seen by animateFloatAsState(if (away) 0f else 1f, tween(if (away) 900 else 200))
+                    Box(Modifier.graphicsLayer { alpha = seen }.then(if (!striped) Modifier else Modifier.clip(ThystShape.xs)
+                        .background(if (arrivals.odd(row.id)) LocalLook.current.text.copy(alpha = .05f) else Color.Transparent).padding(horizontal = 5.dp, vertical = 3.dp))) {
+                        ChatLineText(row, settings, compact, assets, people?.get(row.userId), ticker, me) { picked = row }
+                    }
                 }
             }
             picked?.let { row ->
@@ -225,7 +243,39 @@ private fun Modifier.fadingTop() = graphicsLayer { compositingStrategy = Composi
 internal enum class ChatGround { Surface, Shade, Picture }
 
 /** [inUse] while the pointer is on the chat; until then only the messages should catch the eye. */
-internal data class ChatPlace(val ground: ChatGround = ChatGround.Surface, val inUse: Boolean = true)
+internal data class ChatPlace(
+    val ground: ChatGround = ChatGround.Surface, val inUse: Boolean = true, val floats: Boolean = false,
+    /** Set where old messages go away. They are back while the chat is [inUse] or [revealed]. */
+    val fade: ChatFade? = null, val revealed: Boolean = false,
+)
+
+/** Tells what is around the messages that all of them have gone. */
+@Stable
+internal class ChatFade { var empty by mutableStateOf(false) }
+
+/** When each message came and which one it was, for fading and for the shading of every other row. */
+internal class ChatArrivals(private val clock: () -> Long = { System.nanoTime() / 1_000_000L }) {
+    private class Arrival(val at: Long, val odd: Boolean)
+    private val known = HashMap<String, Arrival>()
+    private var count = 0L
+
+    fun see(lines: List<TwitchChatLine>) {
+        val at = clock()
+        for (line in lines) if (line.id !in known) known[line.id] = Arrival(at, count++ % 2 == 1L)
+        if (known.size > lines.size * 2 + 200) lines.mapTo(HashSet()) { it.id }.let { shown -> known.keys.retainAll(shown) }
+    }
+
+    fun odd(id: String) = known[id]?.odd == true
+    fun gone(id: String) = known[id]?.let { clock() - it.at >= FADE_AFTER_MS } == true
+
+    /** How long until the next message goes, or null when none is left that could. */
+    fun next(lines: List<TwitchChatLine>): Long? {
+        val now = clock()
+        return lines.mapNotNull { known[it.id]?.let { seen -> seen.at + FADE_AFTER_MS - now } }.filter { it > 0 }.minOrNull()
+    }
+
+    companion object { const val FADE_AFTER_MS = 10_000L }
+}
 
 internal val LocalChatPlace = compositionLocalOf { ChatPlace() }
 
@@ -448,7 +498,7 @@ private fun ChatLineText(
         key(id) {
             val images = stack.map { url -> key(url) { produceState(ChatImages.cached(url), url) { value = ChatImages.load(url) }.value } }
             if (images.firstOrNull() != null) {
-                val height = if (badges.any { it.second == id }) size + 3 else size + 9
+                val height = if (badges.any { it.second == id }) size + 3 else ((size + 9) * settings.emoteSize.scale).roundToInt()
                 val shown = images.filterNotNull()
                 inline[id] = InlineTextContent(Placeholder((height * shown.maxOf { it.ratio.coerceIn(.25f, 6f) }).sp, height.sp,
                     PlaceholderVerticalAlign.TextCenter)) { description -> ChatPicture(shown, description, settings.animatedEmotes, ticker) }
@@ -541,7 +591,8 @@ private fun ChatLineText(
                 )
             }
         }
-        Text(body, Modifier.fillMaxWidth(), inlineContent = inline, color = if (row.notice) chatMint else chatPaper, fontSize = size.sp, lineHeight = (size + 5).sp, style = shadow)
+        Text(body, Modifier.fillMaxWidth(), inlineContent = inline, color = if (row.notice) chatMint else chatPaper, fontSize = size.sp, lineHeight = (size + 5).sp,
+            fontWeight = if (settings.chatBold) FontWeight.SemiBold else null, style = shadow)
     }
 }
 

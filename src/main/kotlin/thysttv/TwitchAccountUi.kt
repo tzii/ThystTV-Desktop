@@ -159,6 +159,7 @@ internal class TwitchAccountState(
     val downloads: TwitchDownloads = TwitchDownloads(scope),
     /** Where the viewer stopped in recordings. */
     val positions: TwitchVodProgressStore = TwitchVodProgressStore(),
+    private val clock: () -> Long = { System.nanoTime() / 1_000_000L },
 ) {
     /** What the viewer is about to download or record. The window shows the dialog, over the player or the catalog. */
     var downloading by mutableStateOf<HelixItem?>(null)
@@ -537,6 +538,7 @@ internal class TwitchAccountState(
         navigationProbe = null
         trail = emptyList()
         rows = emptyList()
+        followedAt = null
         resetList()
     }
 
@@ -646,9 +648,36 @@ internal class TwitchAccountState(
         }
     }
 
-    /** Followed channels that are live, or null when there is nothing to look at. */
-    suspend fun followedLive(): List<HelixItem>? =
-        if (session == null && shelf.follows.isEmpty()) null else fetch(CatalogPage(TwitchSection.Following), epoch)?.items
+    /** When it was last seen who of the followed channels is live, on [clock]. */
+    private var followedAt: Long? = null
+    val followedAge: Long? get() = followedAt?.let { clock() - it }
+
+    /** Followed channels that are live, or null when there is nothing to look at. An open Following page shows them right away. */
+    suspend fun followedLive(): List<HelixItem>? {
+        if (session == null && shelf.follows.isEmpty()) return null
+        val run = epoch
+        val serial = request
+        val live = fetch(CatalogPage(TwitchSection.Following), run)?.items?.distinctBy { it.kind to it.id } ?: return null
+        if (epoch != run) return null
+        followedAt = clock()
+        // Not into a list that was opened or loaded again meanwhile.
+        if (page.section == TwitchSection.Following && serial == request && !loading) {
+            pageError = null
+            rows = live
+        }
+        return live
+    }
+
+    /** Looks at the followed channels again whenever what is known about them is [every] old. */
+    suspend fun keepFollowing(every: Long = LiveNotices.EVERY_MS, found: (List<HelixItem>) -> Unit) {
+        while (true) {
+            delay((every - (followedAge ?: 0)).coerceIn(if (followedAt == null) every else 0, every))
+            if ((followedAge ?: every) < every) continue
+            val live = try { followedLive() } catch (e: CancellationException) { throw e } catch (_: Exception) { null }
+            // Without an answer the list stays as it is until the next look.
+            if (live != null) found(live) else delay(every)
+        }
+    }
 
     /** Rows from the account or from public lists. Null when the sign-in ended meanwhile. */
     private suspend fun fetch(target: CatalogPage, run: Long, after: String? = null): CatalogRows? {
@@ -758,6 +787,7 @@ internal class TwitchAccountState(
                 if (!isActive || serial != request) return@launch
                 rows = result.items.distinctBy { it.kind to it.id }
                 next = result.next
+                if (target.section == TwitchSection.Following) followedAt = clock()
             } catch (e: CancellationException) {
                 throw e
             } catch (e: Exception) {
@@ -823,6 +853,7 @@ internal fun TwitchAccountUi(
             cachedFollowedLive = account.rows.filter { it.live }.take(24)
         }
     }
+    LaunchedEffect(account.epoch) { account.keepFollowing { cachedFollowedLive = it.filter(HelixItem::live).take(24) } }
     val allSidebarLive = remember(cachedFollowedLive, account.liveNow) {
         if (cachedFollowedLive.isNotEmpty()) cachedFollowedLive else account.liveNow.filter { it.live }
     }

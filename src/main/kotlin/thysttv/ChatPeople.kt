@@ -38,6 +38,9 @@ import java.time.format.FormatStyle
 /** What the message being written answers or names. The message field and the card about a person share it. */
 @Stable
 internal class ChatComposing {
+    /** Something is being written or answered. */
+    val busy get() = draft.text.isNotEmpty() || reply != null
+
     var reply by mutableStateOf<TwitchChatLine?>(null)
     /** A name to put into the message. */
     var mention by mutableStateOf<String?>(null)

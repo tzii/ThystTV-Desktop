@@ -10,6 +10,7 @@ import androidx.compose.foundation.TooltipPlacement
 import androidx.compose.foundation.background
 import androidx.compose.foundation.border
 import androidx.compose.foundation.clickable
+import androidx.compose.foundation.hoverable
 import androidx.compose.foundation.gestures.detectHorizontalDragGestures
 import androidx.compose.foundation.gestures.detectTapGestures
 import androidx.compose.foundation.interaction.MutableInteractionSource
@@ -33,6 +34,8 @@ import androidx.compose.ui.graphics.Color
 import androidx.compose.ui.graphics.FilterQuality
 import androidx.compose.ui.graphics.Shape
 import androidx.compose.ui.graphics.lerp
+import androidx.compose.ui.input.pointer.PointerEventPass
+import androidx.compose.ui.input.pointer.PointerEventType
 import androidx.compose.ui.input.pointer.PointerIcon
 import androidx.compose.ui.input.pointer.pointerHoverIcon
 import androidx.compose.ui.input.pointer.pointerInput
@@ -253,6 +256,8 @@ internal fun TSlider(
     height: Dp = 24.dp,
     /** Optional normalized 0..1 chapter boundary positions drawn as crisp ticks along the seek bar. */
     markers: List<Float> = emptyList(),
+    /** Where the pointer is on the bar, as a part of its length, or null once it has left. */
+    onHover: ((Float?) -> Unit)? = null,
 ) {
     val span = (valueRange.endInclusive - valueRange.start).takeIf { it > 0f } ?: 1f
     val fraction = ((value - valueRange.start) / span).coerceIn(0f, 1f)
@@ -261,6 +266,7 @@ internal fun TSlider(
     var dragging by remember { mutableStateOf(false) }
     val latestOnChange by rememberUpdatedState(onValueChange)
     val latestOnFinished by rememberUpdatedState(onValueChangeFinished)
+    val latestOnHover by rememberUpdatedState(onHover)
 
     fun fractionToValue(f: Float) = valueRange.start + f.coerceIn(0f, 1f) * span
 
@@ -268,6 +274,17 @@ internal fun TSlider(
         modifier
             .height(height)
             .pointerHoverIcon(PointerIcon.Hand)
+            .hoverable(interaction)
+            .then(if (onHover == null) Modifier else Modifier.pointerInput(Unit) {
+                awaitPointerEventScope {
+                    while (true) {
+                        val event = awaitPointerEvent(PointerEventPass.Initial)
+                        val pad = 7.dp.toPx()
+                        latestOnHover?.invoke(if (event.type == PointerEventType.Exit) null
+                            else event.changes.firstOrNull()?.let { ((it.position.x - pad) / (size.width - pad * 2).coerceAtLeast(1f)).coerceIn(0f, 1f) })
+                    }
+                }
+            })
             .pointerInput(valueRange) {
                 detectTapGestures { offset ->
                     val pad = 7.dp.toPx()

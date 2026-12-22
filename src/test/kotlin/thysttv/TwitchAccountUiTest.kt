@@ -280,6 +280,45 @@ class TwitchAccountUiTest {
         assertEquals(5, asked.size, "The same place again means the end")
     }
 
+    @Test fun followingIsLookedAtAgainWithoutTheListGoingAway() = runBlocking {
+        var now = 0L
+        var live = numbered(1..2)
+        var answer: suspend () -> List<HelixItem> = { live }
+        backend.fetch = { _, page -> if (page.section == TwitchSection.Following) answer() else emptyList() }
+        val state = TwitchAccountState(scope, backend, "publicid", clock = { now })
+        state.signIn()
+        assertEquals(2, state.rows.size)
+        assertEquals(0, state.followedAge)
+
+        now = 90_000
+        assertEquals(90_000, state.followedAge)
+        live = numbered(1..3)
+        val waiting = CompletableDeferred<List<HelixItem>>()
+        answer = { waiting.await() }
+        val look = scope.async { state.followedLive() }
+        assertEquals(2, state.rows.size, "The old list stays until the new one is there")
+        assertFalse(state.loading)
+        waiting.complete(live)
+        assertEquals(3, look.await()?.size)
+        assertEquals(3, state.rows.size)
+        assertEquals(0, state.followedAge)
+
+        answer = { throw HelixException("No network") }
+        assertFailsWith<HelixException> { state.followedLive() }
+        assertEquals(3, state.rows.size)
+        assertNull(state.pageError)
+
+        // Someone who opened another page meanwhile stays there.
+        val late = CompletableDeferred<List<HelixItem>>()
+        answer = { late.await() }
+        val again = scope.async { state.followedLive() }
+        backend.public = { _, _ -> CatalogRows(numbered(7..7)) }
+        state.load(CatalogPage(TwitchSection.Popular))
+        late.complete(numbered(1..1))
+        assertEquals(1, again.await()?.size)
+        assertEquals(listOf("7"), state.rows.map { it.id })
+    }
+
     @Test fun rowsOfAListLeftBehindAreDropped() = runBlocking {
         val late = CompletableDeferred<CatalogRows>()
         backend.public = { page, after ->
