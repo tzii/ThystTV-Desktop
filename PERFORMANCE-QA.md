@@ -37,7 +37,7 @@ What keeps this low, and should stay so:
 - A stream in a small tile loads a small quality. After a change of size it changes behind the picture, once the size has stayed the same for a moment.
 - Streams that can't be heard rest while the window is minimized.
 - Without its window, the app draws nothing. A second start wakes it through a Windows event, not by asking again and again.
-- A stream that lost the graphics card's decoder is loaded again, at most once a minute.
+- The player waits for the next full picture, up to 300 frames, before it gives up the graphics card's decoder. By default it gave up after three, so 3 of 12 streams stayed on the processor after **Audio only**. If the decoder is lost anyway, it starts again, at most once a minute.
 
 ## Playback
 

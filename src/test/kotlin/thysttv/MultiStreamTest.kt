@@ -158,6 +158,18 @@ class StreamTileTest {
         assertNotSame(second, tile.deck)
     }
 
+    @Test fun theDecoderStartsAgainAtMostOnceAMinute() {
+        var now = 0L
+        val watch = DecoderWatch { now }
+        fun ask(decoder: String?, times: Int = 1) = (1..times).count { now += 1_000; watch.lost(onGraphicsCard(decoder)) }
+        assertEquals(0, ask("no", 5), "It never was on the graphics card")
+        assertEquals(0, ask("d3d11va") + ask("no") + ask("d3d11va") + ask(null, 5), "Only for a moment, or without a picture")
+        assertEquals(1, ask("no", 50))
+        assertEquals(1, ask("d3d11va-copy", 50))
+        watch.opened()
+        assertEquals(0, ask("no", 100))
+    }
+
     @Test fun aCardThatCannotPlayItIsLeftAlone() {
         card = false
         val (tile) = open("a")

@@ -134,7 +134,7 @@ internal class MpvDeck(val player: MpvMediampPlayer) : StreamDeck {
     override fun loading() = player.state.value.isBuffering
     override fun loadedMillis() = ((handle.getPropertyString("demuxer-cache-time")?.toDoubleOrNull() ?: 0.0) * 1_000).toLong()
     override fun captions(wanted: Boolean) { showCaptions(handle, wanted) }
-    override fun hardware() = handle.getPropertyString("hwdec-current")?.ifEmpty { null }?.let { it != "no" && !it.endsWith("-copy") }
+    override fun hardware() = onGraphicsCard(handle.getPropertyString("hwdec-current"))
     override fun stop() { if (player.state.value.mediaStatus != MediaStatus.Idle) player.stopPlayback() }
     override fun close() = player.close()
 }
@@ -202,7 +202,7 @@ internal class StreamTile(
     private val asked = MutableStateFlow(0)
     private var answered = 0
     private var adoptedAt: Long? = null
-    private var softAt: Long? = null
+    private val decoder = DecoderWatch(clock)
 
     /** Goes on with a player that already shows this stream. It is replaced soon, because it keeps much more for rewinding. */
     fun adopt(deck: StreamDeck) {
@@ -293,8 +293,7 @@ internal class StreamTile(
     private suspend fun watch(): Next {
         val deck = shown ?: return Next.Load
         var steady = 0
-        var hard = false
-        var soft = 0
+        decoder.opened()
         var fits = clock()
         var adsAt = clock()
         var pausedAt: Long? = if (paused) clock() else null
@@ -327,13 +326,8 @@ internal class StreamTile(
                 if (wanted?.name == playing.name) fits = clock() else if (clock() - fits > patience) return Next.Load
             } else if (clock() - fits > 60_000) return Next.Load // The addresses were given up after another quality failed.
             deck.captions(captions && volume > 0)
-            // After a damaged part, or when an ad and the stream don't fit together, the player gives up the graphics card for
-            // good. That costs many times the power, so it gets a new start.
-            when (deck.hardware()) {
-                true -> { hard = true; soft = 0 }
-                false -> if (hard && ++soft >= 2 && softAt?.let { clock() - it < SOFT_AGAIN } != true) { softAt = clock(); return Next.Load }
-                null -> {}
-            }
+            // Such as after a long damaged part. Another player is ready behind the picture, so nothing stands still.
+            if (decoder.lost(deck.hardware())) return Next.Load
             if (clock() - adsAt > (if (volume > 0) 5_000 else 15_000)) {
                 adsAt = clock()
                 if (media.adGotThrough()) { media.avoidServer(); media.expire(); return Next.Load }
@@ -351,8 +345,6 @@ internal class StreamTile(
     private companion object {
         const val OPEN_LIMIT = 30_000L
         const val LONG_PAUSE = 10_000L
-        /** A stream that breaks it again at once is left as it is for a while. */
-        const val SOFT_AGAIN = 60_000L
     }
 }
 

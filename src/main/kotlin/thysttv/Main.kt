@@ -150,6 +150,7 @@ fun main(args: Array<String>) {
             var hidden by remember { mutableStateOf(background && java.awt.SystemTray.isSupported()) }
             /** The next window comes in front of the others. */
             var raise by remember { mutableStateOf(false) }
+            val decoderWatch = remember { DecoderWatch() }
             var mini by remember { mutableStateOf(false) }
             var tabs by remember { mutableIntStateOf(0) }
             /** Where the window was before the mini player, and whether it was maximized. */
@@ -868,8 +869,13 @@ fun main(args: Array<String>) {
             LaunchedEffect(current, player, loadedRequestId) {
                 if (hardware == null || current == null || loadedRequestId != current.requestId) return@LaunchedEffect
                 var observedAdvance = false
+                decoderWatch.opened()
                 while (true) {
                     val decoder = hardware.getPropertyString("hwdec-current")
+                    if (decoderWatch.lost(onGraphicsCard(decoder))) {
+                        println("[thysttv] The graphics card's decoder starts again")
+                        restartDecoder(hardware)
+                    }
                     val drops = hardware.getPropertyLongOrNull("frame-drop-count")
                     val position = player.currentPositionMillis.value
                     diagnostics = buildList {

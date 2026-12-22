@@ -127,6 +127,44 @@ internal fun configureMediaSource(handle: MPVHandle, bundled: Boolean) {
         handle.getPropertyString("access-references") != (if (bundled) "yes" else "no")) {
         check(bundled) { "Unable to isolate the selected local video." }
     }
+    // Frames that can't be decoded in a row before the player gives up the graphics card for good. A stream often goes on in
+    // the middle of a group of pictures, such as after "Audio only", and only its next full picture, seconds later, can be shown.
+    handle.setPropertyString("vd-lavc-software-fallback", if (bundled) "300" else "3")
+}
+
+/** Whether the graphics card decodes the picture, or null while that isn't known. */
+internal fun onGraphicsCard(decoder: String?): Boolean? = decoder?.ifEmpty { null }?.let { it != "no" && !it.endsWith("-copy") }
+
+/** Starts only the decoder again. The picture stands still until the next full one, and nothing is loaded again. */
+internal fun restartDecoder(handle: MPVHandle) {
+    val wanted = handle.getPropertyString("hwdec") ?: return
+    handle.setPropertyString("hwdec", "no")
+    handle.setPropertyString("hwdec", wanted)
+}
+
+/**
+ * Notices when a picture that the graphics card decoded is left to the processor, which costs many times the power.
+ * Asked about once a second.
+ */
+internal class DecoderWatch(private val clock: () -> Long = { System.nanoTime() / 1_000_000L }) {
+    private var hard = false
+    private var soft = 0
+    private var at: Long? = null
+
+    /** Something else plays now. */
+    fun opened() { hard = false; soft = 0 }
+
+    /** True when it should start again. One that is lost again at once is left as it is for a while. */
+    fun lost(hardware: Boolean?): Boolean {
+        when (hardware) {
+            true -> { hard = true; soft = 0 }
+            false -> if (hard && ++soft >= 2 && at?.let { clock() - it < AGAIN } != true) { at = clock(); soft = 0; return true }
+            null -> {}
+        }
+        return false
+    }
+
+    private companion object { const val AGAIN = 60_000L }
 }
 
 
