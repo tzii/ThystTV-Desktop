@@ -171,6 +171,8 @@ internal class TwitchAccountState(
     var showDownloads by mutableStateOf(false)
     /** The next item for the native player. The window takes it and sets this back to null. */
     var nativePlay by mutableStateOf<TwitchPlay?>(null)
+    /** The same for a stream that others are to be put beside. */
+    var several by mutableStateOf<HelixItem?>(null)
     var showLogin by mutableStateOf(false)
     var shelf by mutableStateOf(shelfStore?.load() ?: TwitchShelf())
         private set
@@ -1749,6 +1751,7 @@ private fun ColumnScope.Catalog(
                             keeps = account.page.section == TwitchSection.Saved,
                             onSave = if (item.kind == HelixKind.VIDEO || item.kind == HelixKind.CLIP) { { account.toggleSaved(item) } } else null,
                             onDownload = if (item.kind == HelixKind.VIDEO || item.kind == HelixKind.CLIP || item.kind == HelixKind.STREAM) { { account.downloading = item } } else null,
+                            onSeveral = if (item.kind == HelixKind.STREAM && item.live) { { account.several = item } } else null,
                         )
                     }
                     val problem = account.moreError
@@ -1799,6 +1802,7 @@ private fun CatalogCard(
     keeps: Boolean,
     onSave: (() -> Unit)?,
     onDownload: (() -> Unit)?,
+    onSeveral: (() -> Unit)? = null,
 ) {
     val look = LocalLook.current
     val game = item.kind == HelixKind.GAME
@@ -1987,6 +1991,7 @@ private fun CatalogCard(
                     onSave?.let { save ->
                         DropdownMenuItem({ Text(if (saved) tr("Remove from Saved") else tr("Save for later")) }, { menuOpen = false; save() })
                     }
+                    onSeveral?.let { DropdownMenuItem({ Text(tr("Watch with others…")) }, { menuOpen = false; it() }) }
                     onDownload?.let { dl ->
                         DropdownMenuItem({ Text(if (item.live) tr("Record stream…") else tr("Download…")) }, { menuOpen = false; dl() })
                     }

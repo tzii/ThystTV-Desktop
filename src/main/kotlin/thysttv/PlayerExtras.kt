@@ -25,6 +25,8 @@ internal fun PlayerHeaderActions(
     onWatchBack: ((Long?) -> Unit)? = null,
     onGoLive: (() -> Unit)? = null,
     onTwitchPlayer: (() -> Unit)? = null,
+    /** Opens other streams beside this one. */
+    onSeveral: (() -> Unit)? = null,
     sharedMillis: Long? = null,
     onShared: () -> Unit = {},
 ) {
@@ -72,6 +74,8 @@ internal fun PlayerHeaderActions(
             description = if (play.live) tr("Record this stream") else tr("Download this video"),
         ) { account.downloading = item }
     }
+
+    onSeveral?.let { TIconButton(TIcon.Tiles, tr("Watch several streams at once"), size = 32.dp, iconSize = 16.dp, onClick = it) }
 
     val view = account.shield.view(item, settings.spoilerShield)
     Box {

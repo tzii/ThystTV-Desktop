@@ -143,10 +143,14 @@ fun main() {
             // only after the user requests valid local/sample playback; retain it across visits.
             var wantLocalPlayer by remember { mutableStateOf(false) }
             var playerResult by remember { mutableStateOf<Result<MpvMediampPlayer>?>(null) }
+            /** Several streams at once, which have their own players, and the player that the first of them went on with. */
+            var multi by remember { mutableStateOf<MultiStream?>(null) }
+            var addingStream by remember { mutableStateOf(false) }
+            var lent by remember { mutableStateOf<MpvMediampPlayer?>(null) }
             LaunchedEffect(wantLocalPlayer) {
                 if (!wantLocalPlayer) return@LaunchedEffect
                 val prepared = runCatching {
-                    preparePlayer()
+                    playerReady
                     if (System.getProperty("thysttv.mpv.logs") == "true") {
                         MPVHandle.setLogHandler { m ->
                             if (m.level <= 40) println("[mpv/${m.prefix}] ${m.line.trim()}")
@@ -159,7 +163,7 @@ fun main() {
                     playerResult = prepared
                     awaitCancellation()
                 } finally {
-                    prepared.getOrNull()?.close()
+                    prepared.getOrNull()?.takeIf { it !== lent }?.close()
                 }
             }
             val player = playerResult?.getOrNull()
@@ -336,11 +340,19 @@ fun main() {
 
             fun toggleMute() = saveSettings(settings.toggleMute())
 
+            fun leaveMulti() {
+                multi?.close()
+                multi = null
+                lent = null
+                addingStream = false
+            }
+
             fun goBack() {
                 saveCheckpoint()
                 flushWatchTime()
                 sleepDeadline = 0
                 open = null
+                leaveMulti()
                 if (isFull || mini) toggleFullscreen()
             }
 
@@ -369,6 +381,31 @@ fun main() {
                 media.failures = 0
                 reloadTwitch(fresh = true)
                 return true
+            }
+
+            /** Goes on with [item] in one of several tiles. What already plays keeps playing there. */
+            fun openSeveral(item: HelixItem) {
+                val playing = player?.takeIf {
+                    twitch != null && twitch.play.live && twitch.play.item.login == item.login && twitch.window.atLive && loadedRequestId == current.requestId &&
+                        playbackMode == "Video" && it.state.value.mediaStatus == MediaStatus.Ready && it.state.value.playWhenReady
+                }
+                saveCheckpoint()
+                flushWatchTime()
+                twitchAccount.stopWatching()
+                leaveMulti()
+                val next = MultiStream(playerScope, StreamDecks { playerReady; MpvDeck(MpvMediampPlayer(Any(), playerScope.coroutineContext)) })
+                next.set(settings.volume, settings.evenSound, settings.captions, settings.multiMost)
+                if (playing != null) {
+                    lent = playing
+                    playerResult = null
+                    speedControl?.set(1f)
+                    (playing.impl as? MPVHandle)?.let { PicturePlace().send(it) }
+                    next.adopt(twitch!!, MpvDeck(playing))
+                } else next.add(item)
+                wantLocalPlayer = false
+                open = null
+                multi = next
+                addingStream = true
             }
 
             fun openTwitch(play: TwitchPlay) {
@@ -422,6 +459,7 @@ fun main() {
             }
 
             fun togglePlayback() {
+                multi?.let { it.pause(!it.paused); return }
                 if (current == null || loadedRequestId != current.requestId || player == null || playbackMode == "Chat only") return
                 if (player.state.value.mediaStatus == MediaStatus.Ended) {
                     restart()
@@ -520,8 +558,27 @@ fun main() {
             LaunchedEffect(twitchAccount.nativePlay) {
                 val play = twitchAccount.nativePlay ?: return@LaunchedEffect
                 twitchAccount.nativePlay = null
-                openTwitch(play)
+                val several = multi
+                val tile = several?.active
+                // Chosen from inside a tile, so it goes there.
+                if (tile != null && play.live) several.replace(tile, play.item) else openTwitch(play)
             }
+            LaunchedEffect(twitchAccount.several) {
+                val item = twitchAccount.several ?: return@LaunchedEffect
+                twitchAccount.several = null
+                openSeveral(item)
+            }
+            LaunchedEffect(current?.requestId) { if (current != null) leaveMulti() }
+            DisposableEffect(Unit) { onDispose { multi?.close() } }
+            LaunchedEffect(multi, settings.volume, settings.evenSound, settings.captions, settings.multiMost) {
+                multi?.set(settings.volume, settings.evenSound, settings.captions, settings.multiMost)
+            }
+            // The streams nobody sees or hears are only stopped after a while, so that looking elsewhere for a moment costs nothing.
+            LaunchedEffect(multi, windowState.isMinimized) {
+                if (windowState.isMinimized) delay(30_000)
+                multi?.rest(windowState.isMinimized)
+            }
+            LaunchedEffect(multi?.tiles?.size) { if (multi?.tiles?.isEmpty() == true) goBack() }
 
             LaunchedEffect(channelNow) {
                 if (twitch?.play?.live == true) channelEvents(twitch.play.item.broadcasterId).collect(channelNow::apply)
@@ -620,11 +677,13 @@ fun main() {
 
             val playbackActive = current != null && loadedRequestId == current.requestId
             val countWatch = playbackActive && playbackMode != "Chat only" && playerState?.isPlaying == true
-            LaunchedEffect(current, countWatch, channelNow.details?.game) {
-                while (countWatch) {
+            /** The one of several streams that is heard, as long as it plays. */
+            val heard = multi?.takeIf { !it.paused }?.active?.takeIf { it.shown != null }
+            LaunchedEffect(current, countWatch, channelNow.details?.game, heard, heard?.now?.details?.game) {
+                while (countWatch || heard != null) {
                     val start = System.nanoTime()
-                    watchingItem = current.item
-                    watchingTwitch = twitch?.play?.let { channelNow.current(it.returnLive ?: it.item) }
+                    watchingItem = heard?.play?.asItem() ?: current?.item
+                    watchingTwitch = heard?.let { it.now.current(it.item) } ?: twitch?.play?.let { channelNow.current(it.returnLive ?: it.item) }
                     watchingSince = start
                     // Saved every few minutes, so a crash or power cut loses little and time lands on the right day.
                     try { delay(5 * 60_000L) } finally {
@@ -635,13 +694,18 @@ fun main() {
 
             val pressMedia by rememberUpdatedState<(MediaButton) -> Unit> { button ->
                 when (button) {
-                    MediaButton.Play -> if (player?.state?.value?.playWhenReady == false || player?.state?.value?.mediaStatus == MediaStatus.Ended) togglePlayback()
-                    MediaButton.Pause, MediaButton.Stop -> if (player?.state?.value?.playWhenReady == true) togglePlayback()
+                    MediaButton.Play -> if (multi?.paused == true || player?.state?.value?.playWhenReady == false || player?.state?.value?.mediaStatus == MediaStatus.Ended) togglePlayback()
+                    MediaButton.Pause, MediaButton.Stop -> if (multi?.paused == false || player?.state?.value?.playWhenReady == true) togglePlayback()
                     MediaButton.Next -> skip(true)
                     MediaButton.Previous -> skip(false)
                 }
             }
-            val nowPlaying = if (!playbackActive || playbackMode == "Chat only") null else {
+            val nowPlaying = multi?.active?.let { tile ->
+                val item = tile.now.current(tile.item)
+                val covered = twitchAccount.shield.view(item, settings.spoilerShield)
+                val title = if (covered.title) "" else item.subtitle
+                NowPlaying(title.ifBlank { item.title }, if (title.isBlank()) "" else item.title, multi?.paused == false, item.thumbnail.takeUnless { covered.thumbnail }.orEmpty(), false)
+            } ?: if (!playbackActive || playbackMode == "Chat only") null else {
                 val item = twitch?.play?.let { channelNow.current(it.returnLive ?: it.item) }
                 val covered = item?.let { twitchAccount.shield.view(it, settings.spoilerShield) }
                 val channel = item?.let { if (it.kind == HelixKind.STREAM || it.kind == HelixKind.CHANNEL) it.title else it.login }.orEmpty()
@@ -659,12 +723,12 @@ fun main() {
                 MediaControls.show(window.windowHandle, nowPlaying) { button -> playerScope.launch { pressMedia(button) } }
             }
 
-            val showing = current != null && (playbackMode == "Chat only" || playbackMode != "Audio only" && playerState?.playWhenReady == true)
+            val showing = heard != null || current != null && (playbackMode == "Chat only" || playbackMode != "Audio only" && playerState?.playWhenReady == true)
             val working = twitchAccount.downloads.active > 0
             LaunchedEffect(showing, working) { StayAwake.request(screen = showing, computer = working) }
 
-            LaunchedEffect(sleepDeadline, current?.requestId) {
-                if (sleepDeadline == 0L || current == null) {
+            LaunchedEffect(sleepDeadline, current?.requestId, multi) {
+                if (sleepDeadline == 0L || current == null && multi == null) {
                     sleepLabel = null
                     return@LaunchedEffect
                 }
@@ -676,6 +740,7 @@ fun main() {
                 }
                 resumeAfterChat = false
                 player?.pause()
+                multi?.pause(true)
                 saveCheckpoint()
                 sleepDeadline = 0
                 sleepLabel = null
@@ -765,7 +830,8 @@ fun main() {
                 runBlocking { withTimeoutOrNull(2_000) { sharedProgress?.settle() } }
                 exitApplication()
             }
-            val dialogOpen = activeDialog != null || shellView != ShellView.Browse || updates.showing || restoring != null || twitchAccount.downloading != null || twitchAccount.showDownloads || confirmClose
+            val dialogOpen = activeDialog != null || shellView != ShellView.Browse || updates.showing || restoring != null || twitchAccount.downloading != null || twitchAccount.showDownloads || confirmClose || addingStream
+            val watching = current != null || multi != null
             val handleKey by rememberUpdatedState<(KeyEvent) -> Boolean> { event ->
                 if (event.type != KeyEventType.KeyDown || event.isAltPressed || event.isMetaPressed ||
                     event.isShiftPressed || dialogOpen || pickingFile || pickingChat || pickingFeed || pickingFolder || fileError || chatFileError || feedError) false
@@ -773,20 +839,23 @@ fun main() {
                     if (event.key == Key.O) { pickingFile = true; true } else false
                 } else {
                     when (event.key) {
-                        Key.M -> if (current != null) { toggleMute(); player != null } else false
-                        Key.I -> if (current != null) { mini = !mini; true } else false
-                        Key.F, Key.F11 -> if (current != null) { toggleFullscreen(); true } else false
-                        Key.K, Key.Spacebar -> if (current != null && playbackMode != "Chat only") { togglePlayback(); true } else false
+                        Key.M -> if (watching) { toggleMute(); multi != null || player != null } else false
+                        Key.I -> if (watching) { mini = !mini; true } else false
+                        Key.F, Key.F11 -> if (watching) { toggleFullscreen(); true } else false
+                        Key.K, Key.Spacebar -> if (watching && playbackMode != "Chat only") { togglePlayback(); true } else false
                         Key.J -> skip(false)
                         Key.L -> skip(true)
-                        Key.DirectionUp, Key.DirectionDown -> if (current != null && playbackMode != "Chat only") {
+                        Key.One, Key.Two, Key.Three, Key.Four -> multi?.let { several ->
+                            several.tiles.getOrNull(listOf(Key.One, Key.Two, Key.Three, Key.Four).indexOf(event.key))?.let { several.activate(it); true }
+                        } ?: false
+                        Key.DirectionUp, Key.DirectionDown -> if (watching && playbackMode != "Chat only") {
                             val change = if (event.key == Key.DirectionUp) 5 else -5
                             saveSettings(settings.withVolume(settings.volume + change))
                             true
                         } else false
                         Key.Escape -> when {
                             isFull || mini -> { toggleFullscreen(); true }
-                            current != null -> { goBack(); true }
+                            watching -> { goBack(); true }
                             else -> false
                         }
                         else -> false
@@ -822,7 +891,7 @@ fun main() {
                         if (windowState.placement == WindowPlacement.Maximized) { windowState.placement = WindowPlacement.Floating; delay(150) }
                         beforeMini = window.bounds to maximized
                         window.bounds = miniBounds(window, twitch?.let { player?.mediaProperties?.value }?.let { (it.videoWidth ?: 0) to (it.videoHeight ?: 0) },
-                            chat = settings.miniChat && (twitch != null || importedChat != null))
+                            chat = settings.miniChat && (multi != null || twitch != null || importedChat != null))
                     } else beforeMini?.let { (bounds, maximized) ->
                         beforeMini = null
                         bounds?.let { window.bounds = it }
@@ -945,7 +1014,7 @@ fun main() {
                 }
                 val avatars = remember { Avatars(playerScope) }
                 ThystTheme(settings.theme) { CompositionLocalProvider(LocalAvatars provides avatars) {
-                    TitleBar(window, if (current == null) LocalLook.current else LocalLook.current.forVideo)
+                    TitleBar(window, if (!watching) LocalLook.current else LocalLook.current.forVideo)
                     Box(Modifier.fillMaxSize().measureFirstVisiblePaint(
                         isShowing = { window.isShowing },
                         onBenchmarkClose = { exitApplication() },
@@ -968,7 +1037,26 @@ fun main() {
                             text = { Text(tr("Select a readable Android ThystTV chat export or a supported local chat JSON file.")) },
                             confirmButton = { TextButton({ chatFileError = false }) { Text("OK") } },
                         )
-                        if (current == null) {
+                        val several = multi
+                        fun switchMiniChat() {
+                            val more = if (settings.miniChat) -MINI_CHAT else MINI_CHAT
+                            val now = window.bounds
+                            val top = window.graphicsConfiguration.bounds.y
+                            saveSettings(settings.copy(miniChat = !settings.miniChat))
+                            // The lower edge stays where it is, as long as the screen is high enough.
+                            window.setBounds(now.x, maxOf(top, now.y - more), now.width, (now.height + more).coerceAtLeast(window.minimumSize.height))
+                        }
+                        if (current == null && several != null) CompositionLocalProvider(LocalLook provides LocalLook.current.forVideo) {
+                            MultiPage(several, twitchAccount, settings, { saveSettings(it) }, addingStream, { addingStream = it },
+                                onOnly = { openTwitch(it.play) },
+                                onPage = { goBack(); twitchAccount.drill(TwitchSection.Videos, it) },
+                                onTwitchChat = { twitchChat.show(it.login) },
+                                openTeam = { name, label -> goBack(); twitchAccount.openTeam(name, label) },
+                                onBack = { goBack() }, onFullscreen = { toggleFullscreen() }, onMute = { toggleMute() },
+                                onMini = { mini = !mini }, onMiniChat = { switchMiniChat() },
+                                onSleepTimer = { sleepDeadline = if (it == 0) 0 else System.nanoTime() + it * 60_000_000_000L }, sleepLabel = sleepLabel,
+                                fullscreen = isFull, mini = mini, tabs = tabs, layouts = chatLayoutStore)
+                        } else if (current == null) {
                             browseState.SaveableStateProvider("library") {
                                 LibraryUi(
                                     items = DemoLibrary.items,
@@ -1152,6 +1240,7 @@ fun main() {
                                             }
                                         }) else null,
                                         onGoLive = media.play.returnLive?.let { live -> { twitchAccount.play(live) } },
+                                        onSeveral = if (media.play.live) ({ openSeveral(channelNow.current(media.play.item)) }) else null,
                                         onTwitchPlayer = if (twitchAccount.session != null && TwitchWatchTarget.from(media.play.item) != null) ({
                                             goBack()
                                             twitchAccount.watch(media.play.item)
@@ -1218,14 +1307,7 @@ fun main() {
                                 chatFontScale = settings.chatFontSize.spSize / 13f, chatTimestamps = settings.timestamps,
                                 mini = mini, onMini = { mini = !mini }, tabs = tabs,
                                 miniChat = settings.miniChat,
-                                onMiniChat = {
-                                    val more = if (settings.miniChat) -MINI_CHAT else MINI_CHAT
-                                    val now = window.bounds
-                                    val top = window.graphicsConfiguration.bounds.y
-                                    saveSettings(settings.copy(miniChat = !settings.miniChat))
-                                    // The lower edge stays where it is, as long as the screen is high enough.
-                                    window.setBounds(now.x, maxOf(top, now.y - more), now.width, (now.height + more).coerceAtLeast(window.minimumSize.height))
-                                },
+                                onMiniChat = { switchMiniChat() },
                                 playbackMode = playbackMode, onPlaybackMode = if (active) ({ changeMode(it) }) else null,
                                 chatLayoutKey = current.item.channel,
                                 chatLayout = savedChatLayout,

@@ -72,6 +72,8 @@ internal enum class TIcon {
     Bell,
     BellOff,
     TextSize,
+    Tiles,
+    TilesFocus,
 }
 
 @Composable
@@ -373,6 +375,16 @@ internal fun TIconGlyph(
             TIcon.ChatFloat -> {
                 rect(3.5f, 4.5f, 17f, 15f, 2.4f)
                 drawRoundRect(tint, Offset(12.2f * u, 7.6f * u), Size(6f * u, 8.8f * u), CornerRadius(1.3f * u))
+            }
+            TIcon.Tiles -> {
+                rect(3.5f, 4.5f, 17f, 15f, 2.4f)
+                line(12f, 4.8f, 12f, 19.2f)
+                line(3.8f, 12f, 20.2f, 12f)
+            }
+            TIcon.TilesFocus -> {
+                rect(3.5f, 4.5f, 17f, 15f, 2.4f)
+                line(14.8f, 4.8f, 14.8f, 19.2f)
+                line(15f, 12f, 20.2f, 12f)
             }
             TIcon.TextSize -> {
                 // "Aa"

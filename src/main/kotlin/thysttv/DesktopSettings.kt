@@ -102,6 +102,9 @@ data class DesktopSettings(
     val rewindKeep: RewindKeep = RewindKeep.Memory,
     /** Whether the mini player has the chat under its picture. It is switched there. */
     val miniChat: Boolean = false,
+    /** How several streams share the window, and how many lines each of them may have at most (0 for as many as it needs). */
+    val multiLook: MultiLook = MultiLook.Grid,
+    val multiMost: Int = 0,
 ) {
     val muted: Boolean get() = volume <= 0
 
@@ -111,6 +114,7 @@ data class DesktopSettings(
             volume = level,
             lastNonZeroVolume = if (level > 0) level else lastNonZeroVolume.coerceIn(1, 100),
             chatShade = chatShade.coerceIn(10, 95),
+            multiMost = multiMost.takeIf { it in MultiLimits } ?: 0,
             downloadFolder = downloadFolder.takeIf { it.length <= 400 && it.none(Char::isISOControl) }.orEmpty(),
             quality = quality.takeIf { it == BEST_QUALITY || it.matches(Regex("[0-9]{3,4}p[0-9]{0,3}")) }.orEmpty(),
         )
@@ -172,6 +176,8 @@ class DesktopSettingsStore(private val path: Path = defaultPath()) {
                 emoteSize = EmoteSize.entries.find { it.name == fields["emoteSize"] } ?: defaults.emoteSize,
                 rewindKeep = RewindKeep.entries.find { it.name == fields["rewindKeep"] } ?: defaults.rewindKeep,
                 miniChat = fields["miniChat"]?.toBooleanStrictOrNull() ?: defaults.miniChat,
+                multiLook = MultiLook.entries.find { it.name == fields["multiLook"] } ?: defaults.multiLook,
+                multiMost = fields["multiMost"]?.toIntOrNull() ?: defaults.multiMost,
             ).normalized()
         } catch (_: IOException) {
             defaults
@@ -216,6 +222,8 @@ class DesktopSettingsStore(private val path: Path = defaultPath()) {
             "emoteSize=" + prefs.emoteSize.name,
             "rewindKeep=" + prefs.rewindKeep.name,
             "miniChat=" + prefs.miniChat,
+            "multiLook=" + prefs.multiLook.name,
+            "multiMost=" + prefs.multiMost,
         ).joinToString("\n")
         return try {
             val parent = path.toAbsolutePath().parent ?: return false

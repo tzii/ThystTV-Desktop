@@ -230,7 +230,10 @@ internal class TwitchMedia(
     private val openedAt = clock()
 
     /** Playlist URLs carry a token that expires, so an old one is replaced instead of reused. */
-    suspend fun source(preferred: String, auto: AutoQuality? = null): String {
+    suspend fun source(preferred: String, auto: AutoQuality? = null): String =
+        source { if (preferred == AUTO_QUALITY && auto != null) auto.pick(it) else pickQuality(it, preferred.ifBlank { null }) }
+
+    suspend fun source(pick: (List<TwitchQuality>) -> TwitchQuality?): String {
         if (qualities.isEmpty() || clock() - resolvedAt > 10 * 60_000L) {
             qualities = when {
                 play.live -> {
@@ -244,7 +247,7 @@ internal class TwitchMedia(
             }
             resolvedAt = clock()
         }
-        val picked = (if (preferred == AUTO_QUALITY && auto != null) auto.pick(qualities) else pickQuality(qualities, preferred.ifBlank { null })) ?: throw PlaybackUnavailable(tr("Twitch returned no playable quality."))
+        val picked = pick(qualities) ?: throw PlaybackUnavailable(tr("Twitch returned no playable quality."))
         quality = picked
         return picked.url
     }
