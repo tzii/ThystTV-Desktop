@@ -37,6 +37,7 @@ import androidx.compose.ui.semantics.semantics
 import androidx.compose.ui.text.font.FontWeight
 import androidx.compose.ui.text.style.TextOverflow
 import androidx.compose.ui.unit.Constraints
+import androidx.compose.ui.unit.IntRect
 import androidx.compose.ui.unit.IntSize
 import androidx.compose.ui.unit.dp
 import kotlinx.coroutines.delay
@@ -83,7 +84,7 @@ internal fun MultiStage(
                 MultiTile(tile, multi.active === tile, tiles.size > 1, awake, { multi.activate(tile) }, { onOnly(tile) }, { multi.remove(tile) }, onFullscreen, picture)
             }
         }) { measurables, _ ->
-            val placed = measurables.mapIndexed { index, tile -> places[index].let { tile.measure(Constraints.fixed(it.width, it.height)) to it } }
+            val placed = measurables.mapIndexed { index, tile -> (places.getOrNull(index) ?: IntRect.Zero).let { tile.measure(Constraints.fixed(it.width, it.height)) to it } }
             layout(stage.width, stage.height) { placed.forEach { (tile, at) -> tile.place(at.left, at.top) } }
         }
         if (tiles.size == 1 && awake) TButton(tr("Add a stream"), ButtonVariant.Secondary, Modifier.align(Alignment.TopEnd).padding(10.dp), icon = TIcon.Plus, compact = true, onClick = onAdd)

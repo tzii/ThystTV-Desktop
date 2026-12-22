@@ -227,9 +227,12 @@ internal class StreamTile(
                     Next.Lost -> media.expire()
                     Next.Load -> {}
                 }
+                answered = asked.value
                 try {
                     load()
                     problem = null
+                    // Asked for while it was loading, so this was it.
+                    answered = asked.value
                 } catch (e: CancellationException) {
                     // Its own time limit is a failure like any other.
                     if (e !is TimeoutCancellationException) throw e
@@ -280,9 +283,8 @@ internal class StreamTile(
         val wait = if (error is ChannelOffline) 60_000L else 1_000L shl failures.coerceAtMost(5)
         failures++
         if (failures > 1) media.avoidServer()
-        answered = asked.value
+        // Someone may have asked for another try while this one was still loading.
         withTimeoutOrNull(wait) { merge(asked.filter { it != answered }, snapshotFlow { resting }.filter { it }).first() }
-        answered = asked.value
     }
 
     private enum class Next { Load, Lost, Rest }

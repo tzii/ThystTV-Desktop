@@ -220,6 +220,27 @@ class StreamTileTest {
         assertNull(a.problem)
     }
 
+    @Test fun askingAgainWhileItLoadsIsNotForgotten() {
+        failing = true
+        val (a) = open("a")
+        time.pass(40_000)
+        while (a.coming == null) time.pass(100)
+        val before = made.sumOf { it.played.size }
+        a.reload()
+        time.pass(1_000)
+        assertEquals(before + 1, made.sumOf { it.played.size }, "At once and not after half a minute")
+        failing = false
+        time.pass(1_100)
+        assertNotNull(a.shown)
+        // Nor is it done twice.
+        val loads = made.sumOf { it.played.size }
+        a.reload()
+        time.pass(1_200)
+        a.reload()
+        time.pass(10_000)
+        assertEquals(loads + 1, made.sumOf { it.played.size })
+    }
+
     @Test fun aShortPauseGoesOnAndALongOneStartsAtNow() {
         val (a, b) = open("a", "b")
         val first = a.deck!!
@@ -264,6 +285,29 @@ class StreamTileTest {
         multi.close()
         assertTrue(made.all { it.closed })
         time.pass(5_000)
+    }
+
+    @Test fun leavingWhileAnotherQualityLoadsClosesBothPlayers() {
+        val (a, b) = open("a", "b", pixels = 300)
+        a.pixels = 1000
+        b.pixels = 1000
+        while (a.coming == null || b.coming == null) time.pass(100)
+        multi.remove(a)
+        time.pass(1)
+        assertNull(a.shown ?: a.coming)
+        assertEquals(1, made.count { !it.closed && it !== b.shown && it !== b.coming }, "One is kept for later")
+        multi.close()
+        time.pass(5_000)
+        assertTrue(made.all { it.closed })
+    }
+
+    @Test fun replacingOneThatIsNotHeardKeepsTheSound() {
+        val (a, b) = open("a", "b")
+        multi.activate(b)
+        multi.replace(a, item("c"))
+        time.pass(10)
+        assertSame(b, multi.active)
+        assertEquals(80, b.deck!!.heard)
     }
 
     @Test fun aTakenOverPlayerIsReplacedByOneThatKeepsLess() {
