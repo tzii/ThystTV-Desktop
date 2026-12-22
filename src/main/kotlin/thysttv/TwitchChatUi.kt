@@ -1,5 +1,7 @@
 package thysttv
 
+import androidx.compose.animation.core.animateFloatAsState
+import androidx.compose.animation.core.tween
 import androidx.compose.foundation.Canvas
 import androidx.compose.foundation.background
 import androidx.compose.foundation.border
@@ -29,6 +31,13 @@ import androidx.compose.ui.draw.alpha
 import androidx.compose.ui.draw.clip
 import androidx.compose.ui.focus.FocusRequester
 import androidx.compose.ui.focus.focusRequester
+import androidx.compose.ui.focus.onFocusChanged
+import androidx.compose.ui.draw.drawWithContent
+import androidx.compose.ui.graphics.BlendMode
+import androidx.compose.ui.graphics.Brush
+import androidx.compose.ui.graphics.CompositingStrategy
+import androidx.compose.ui.graphics.graphicsLayer
+import androidx.compose.ui.geometry.Size
 import androidx.compose.ui.graphics.Color
 import androidx.compose.ui.graphics.FilterQuality
 import androidx.compose.ui.graphics.Shadow
@@ -161,8 +170,7 @@ internal fun TwitchChatContent(
         if (!compact) {
             Row(Modifier.fillMaxWidth(), verticalAlignment = Alignment.CenterVertically) {
                 Column(Modifier.weight(1f), verticalArrangement = Arrangement.spacedBy(3.dp)) {
-                    Text(if (composer == null) "LIVE CHAT  /  READ ONLY" else "LIVE CHAT", color = chatLilac, fontSize = 10.sp, letterSpacing = 1.sp,
-                        fontWeight = FontWeight.Bold)
+                    Text(if (composer == null) "Live chat, read only" else "Live chat", color = chatQuiet, style = ThystType.overline)
                     Text(channelName, color = chatPaper, fontSize = 17.sp, fontWeight = FontWeight.SemiBold,
                         maxLines = 1, overflow = TextOverflow.Ellipsis)
                 }
@@ -185,7 +193,7 @@ internal fun TwitchChatContent(
             }
             // Index 0 is the newest line. The key preserves the reader's anchor
             // when older messages are in view, without per-message scroll jobs.
-            LazyColumn(Modifier.fillMaxSize(), state = list, reverseLayout = true,
+            LazyColumn(Modifier.fillMaxSize().then(if (compact) Modifier.fadingTop() else Modifier), state = list, reverseLayout = true,
                 verticalArrangement = Arrangement.spacedBy(6.dp, Alignment.Bottom),
                 contentPadding = PaddingValues(vertical = 8.dp)) {
                 items(state.lines.asReversed(), key = { it.id }) { row ->
@@ -201,9 +209,25 @@ internal fun TwitchChatContent(
                 }
             }
         }
-        if (composer != null) composer()
+        // An answer opens the field also where it is switched off, until the message is sent or given up.
+        if (composer != null && (settings.chatInput || composing?.open == true)) composer()
     }
 }
+
+/** Old messages fade out at the top instead of being cut through. */
+private fun Modifier.fadingTop() = graphicsLayer { compositingStrategy = CompositingStrategy.Offscreen }.drawWithContent {
+    drawContent()
+    val end = 28.dp.toPx()
+    drawRect(Brush.verticalGradient(listOf(Color.Transparent, Color.Black), endY = end), size = Size(size.width, end), blendMode = BlendMode.DstIn)
+}
+
+/** What a chat lies on: a surface of its own, a shaded picture or the bare picture. */
+internal enum class ChatGround { Surface, Shade, Picture }
+
+/** [inUse] while the pointer is on the chat; until then only the messages should catch the eye. */
+internal data class ChatPlace(val ground: ChatGround = ChatGround.Surface, val inUse: Boolean = true)
+
+internal val LocalChatPlace = compositionLocalOf { ChatPlace() }
 
 /** What the word being typed could become: ":name" finds emotes and "@name" finds people in the chat. */
 internal fun chatCompletions(draft: String, emotes: Collection<String>, lines: List<TwitchChatLine>): List<String> {
@@ -246,7 +270,7 @@ internal fun TwitchChatComposer(
     val known = remember(emotes) { buildMap { for (group in emotes.asReversed()) putAll(group.emotes) } }
     var picking by remember { mutableStateOf(false) }
     val typing = remember { FocusRequester() }
-    var field by remember { mutableStateOf(TextFieldValue("")) }
+    val field = composing.draft
     val draft = field.text
     var sending by remember { mutableStateOf(false) }
     var result by remember { mutableStateOf<String?>(null) }
@@ -258,14 +282,16 @@ internal fun TwitchChatComposer(
     val completions = remember(field.selection, draft, known, lines) { if (field.selection.end == draft.length) chatCompletions(draft, known.keys, lines) else emptyList() }
     fun complete(choice: String) {
         val text = draft.dropLast(draft.substringAfterLast(' ').length) + choice + " "
-        if (text.length <= CHAT_DRAFT_LIMIT) field = TextFieldValue(text, TextRange(text.length))
+        if (text.length <= CHAT_DRAFT_LIMIT) composing.draft = TextFieldValue(text, TextRange(text.length))
     }
     fun add(emote: String) {
         val start = field.selection.min
         val before = draft.take(start).let { if (it.isEmpty() || it.endsWith(' ')) it else "$it " } + emote + " "
         val text = before + draft.drop(field.selection.max).trimStart()
-        if (text.length <= CHAT_DRAFT_LIMIT) field = TextFieldValue(text, TextRange(before.length))
+        if (text.length <= CHAT_DRAFT_LIMIT) composing.draft = TextFieldValue(text, TextRange(before.length))
     }
+    // The message shows up in the chat, so this doesn't have to stay.
+    LaunchedEffect(result) { if (result == "Sent.") { delay(2_500); result = null } }
     LaunchedEffect(composing.reply, composing.mention, sending) {
         if (sending) return@LaunchedEffect
         composing.mention?.let { add("@$it"); composing.mention = null }
@@ -273,7 +299,7 @@ internal fun TwitchChatComposer(
     }
     fun submit() {
         // Guard here as well as in the button's enabled state: a queued second click can run before recomposition.
-        val captured = field.text.trim()
+        val captured = composing.draft.text.trim()
         if (!connected || sending || chatMessageError(captured) != null) return
         sending = true
         unconfirmed = null
@@ -281,7 +307,7 @@ internal fun TwitchChatComposer(
         scope.launch {
             try {
                 when (val sent = post(captured)) {
-                    ChatSendResult.Sent -> { field = TextFieldValue(""); composing.reply = null; result = "Sent."; recent?.sent(captured) { it in known } }
+                    ChatSendResult.Sent -> { composing.draft = TextFieldValue(""); composing.reply = null; result = "Sent."; recent?.sent(captured) { it in known }; composing.rest() }
                     is ChatSendResult.Rejected -> result = sent.text
                     is ChatSendResult.AwaitingConfirmation -> { unconfirmed = captured; result = sent.text }
                 }
@@ -290,98 +316,114 @@ internal fun TwitchChatComposer(
             }
         }
     }
-    Column(Modifier.fillMaxWidth().padding(top = 6.dp, bottom = 4.dp), verticalArrangement = Arrangement.spacedBy(5.dp)) {
-        Box(Modifier.fillMaxWidth().height(1.dp).background(LocalLook.current.line))
-        if (rules.isNotEmpty()) {
-            Text(rules.joinToString("  ·  "), color = chatQuiet, style = ThystType.caption, maxLines = 1, overflow = TextOverflow.Ellipsis)
+    val look = LocalLook.current
+    val place = LocalChatPlace.current
+    var focused by remember { mutableStateOf(false) }
+    val awake = place.inUse || focused || picking || draft.isNotEmpty() || composing.reply != null
+    val alive by animateFloatAsState(if (awake) 1f else 0f, tween(180))
+    // On a picture everything needs a ground or a shadow of its own.
+    val back = when (place.ground) {
+        ChatGround.Surface -> look.control
+        ChatGround.Shade -> Color.White.copy(alpha = .07f + .06f * alive)
+        ChatGround.Picture -> Color(0xFF121114).copy(alpha = .30f + .36f * alive)
+    }
+    val lit = if (place.ground == ChatGround.Surface) null else Shadow(Color.Black, blurRadius = 4f)
+    val hint = if (place.ground == ChatGround.Picture) look.text.copy(alpha = .82f) else look.quiet
+    val small = ThystType.caption.copy(shadow = lit)
+    Column(Modifier.fillMaxWidth().padding(top = 4.dp, bottom = 4.dp), verticalArrangement = Arrangement.spacedBy(5.dp)) {
+        // Over the picture they are in the empty field instead, to take no room away from the messages.
+        if (rules.isNotEmpty() && place.ground == ChatGround.Surface) {
+            Text(rules.joinToString("  ·  "), Modifier.padding(horizontal = 4.dp), color = look.quiet, style = small, maxLines = 1, overflow = TextOverflow.Ellipsis)
         }
         composing.reply?.let { answered ->
-            Row(Modifier.fillMaxWidth(), verticalAlignment = Alignment.CenterVertically, horizontalArrangement = Arrangement.spacedBy(6.dp)) {
-                Text("Replying to ${answered.author}: ${answered.text}", Modifier.weight(1f), color = chatLilac, style = ThystType.caption, maxLines = 1, overflow = TextOverflow.Ellipsis)
-                ChatAction("Cancel") { if (!sending) composing.reply = null }
+            Row(Modifier.fillMaxWidth().clip(ThystShape.sm).background(back).padding(start = 10.dp, end = 2.dp), verticalAlignment = Alignment.CenterVertically, horizontalArrangement = Arrangement.spacedBy(6.dp)) {
+                Text("Replying to ${answered.author}: ${answered.text}", Modifier.weight(1f), color = look.text, style = small, maxLines = 1, overflow = TextOverflow.Ellipsis)
+                TIconButton(TIcon.Close, "Cancel", size = 28.dp, iconSize = 12.dp, tint = hint) { if (!sending) { composing.reply = null; composing.rest() } }
             }
         }
         if (completions.isNotEmpty()) Row(Modifier.fillMaxWidth().horizontalScroll(rememberScrollState()), horizontalArrangement = Arrangement.spacedBy(4.dp)) {
             val ticker = rememberChatTicker()
             for (choice in completions) ChatAction(choice, known[choice]?.let { emote -> { EmotePicture(emote, animate, ticker, Modifier.height(18.dp).width(22.dp)) } }) { complete(choice) }
         }
-        Row(
-            Modifier.fillMaxWidth(),
-            verticalAlignment = Alignment.CenterVertically,
-            horizontalArrangement = Arrangement.spacedBy(6.dp),
-        ) {
-            val look = LocalLook.current
-            BasicTextField(
-                value = field,
-                onValueChange = { next ->
-                    val value = next.text
-                    if (value.length <= CHAT_DRAFT_LIMIT && value.none { it.isISOControl() ||
-                            it == '\u2028' || it == '\u2029' }) {
-                        if (value != draft) result = null
-                        field = next
-                    } else {
-                        result = if (value.length > CHAT_DRAFT_LIMIT) "Keep chat messages to 500 characters."
-                            else "Chat messages must fit on one line."
+        BasicTextField(
+            value = field,
+            onValueChange = { next ->
+                val value = next.text
+                if (value.length <= CHAT_DRAFT_LIMIT && value.none { it.isISOControl() ||
+                        it == '\u2028' || it == '\u2029' }) {
+                    if (value != draft) result = null
+                    composing.draft = next
+                } else {
+                    result = if (value.length > CHAT_DRAFT_LIMIT) "Keep chat messages to 500 characters."
+                        else "Chat messages must fit on one line."
+                }
+            },
+            modifier = Modifier
+                .fillMaxWidth()
+                .height(36.dp)
+                .focusRequester(typing)
+                .onFocusChanged {
+                    if (focused && !it.isFocused && !picking && !sending) composing.rest()
+                    focused = it.isFocused
+                }
+                .clip(ThystShape.sm)
+                .background(back)
+                .then(if (focused) Modifier.border(1.dp, look.accent.copy(alpha = .7f), ThystShape.sm) else Modifier)
+                .semantics { contentDescription = "Send a chat message as @$login" }
+                .onPreviewKeyEvent { event ->
+                    val pressed = event.type == KeyEventType.KeyDown
+                    when (event.key) {
+                        Key.Tab -> completions.isNotEmpty().also { if (it && pressed) complete(completions.first()) }
+                        Key.Enter, Key.NumPadEnter -> true.also { if (pressed && message != unconfirmed) submit() }
+                        Key.Escape -> (composing.reply != null && !sending).also { if (it && pressed) { composing.reply = null; composing.rest() } }
+                        else -> false
                     }
-                },
-                modifier = Modifier
-                    .weight(1f)
-                    .height(34.dp)
-                    .focusRequester(typing)
-                    .clip(ThystShape.sm)
-                    .background(look.card)
-                    .border(1.dp, look.line, ThystShape.sm)
-                    .semantics { contentDescription = "Send a chat message as @$login" }
-                    .onPreviewKeyEvent { event ->
-                        val pressed = event.type == KeyEventType.KeyDown
-                        when (event.key) {
-                            Key.Tab -> completions.isNotEmpty().also { if (it && pressed) complete(completions.first()) }
-                            Key.Enter, Key.NumPadEnter -> true.also { if (pressed && message != unconfirmed) submit() }
-                            Key.Escape -> (composing.reply != null && !sending).also { if (it && pressed) composing.reply = null }
-                            else -> false
-                        }
-                    }.keepTyping(),
-                singleLine = true,
-                readOnly = sending,
-                cursorBrush = androidx.compose.ui.graphics.SolidColor(chatLilac),
-                textStyle = ThystType.bodySmall.copy(color = chatPaper),
-                decorationBox = { input ->
-                    Row(
-                        Modifier.fillMaxSize().padding(horizontal = 10.dp),
-                        verticalAlignment = Alignment.CenterVertically,
-                        horizontalArrangement = Arrangement.spacedBy(6.dp),
-                    ) {
-                        Box(Modifier.weight(1f), contentAlignment = Alignment.CenterStart) {
-                            if (draft.isEmpty()) Text("Message as @$login…", color = chatQuiet, style = ThystType.bodySmall, maxLines = 1, overflow = TextOverflow.Ellipsis)
-                            input()
-                        }
-                        if (emotes.isNotEmpty() && !sending) {
-                            Box {
-                                EmoteButton(chatQuiet) { picking = true }
-                                if (picking) EmotePicker(emotes, recent?.names.orEmpty(), animate, { add(it) }) { picking = false; typing.requestFocus() }
-                            }
+                }.keepTyping(),
+            singleLine = true,
+            readOnly = sending,
+            cursorBrush = androidx.compose.ui.graphics.SolidColor(look.accent),
+            textStyle = ThystType.bodySmall.copy(color = look.text, shadow = lit),
+            decorationBox = { input ->
+                Row(
+                    Modifier.fillMaxSize().padding(start = 11.dp, end = 3.dp),
+                    verticalAlignment = Alignment.CenterVertically,
+                    horizontalArrangement = Arrangement.spacedBy(2.dp),
+                ) {
+                    Box(Modifier.weight(1f), contentAlignment = Alignment.CenterStart) {
+                        if (draft.isEmpty()) Text(
+                            if (place.ground == ChatGround.Surface || rules.isEmpty()) "Send a message" else rules.joinToString(" · "),
+                            color = hint, style = ThystType.bodySmall.copy(shadow = lit), maxLines = 1, overflow = TextOverflow.Ellipsis,
+                        )
+                        input()
+                    }
+                    // At rest the text in the empty field gets its room.
+                    if (emotes.isNotEmpty() && !sending && (place.ground == ChatGround.Surface || alive > 0f)) {
+                        Box(Modifier.alpha(if (place.ground == ChatGround.Surface) 1f else alive)) {
+                            EmoteButton(hint) { picking = true }
+                            if (picking) EmotePicker(emotes, recent?.names.orEmpty(), animate, { add(it) }) { picking = false; typing.requestFocus() }
                         }
                     }
-                },
-            )
-            TIconButton(
-                icon = TIcon.Send,
-                contentDescription = if (message.isNotEmpty() && message == unconfirmed) "Send message again" else "Send message",
-                highlight = canSend,
-                tint = if (canSend) null else chatQuiet.copy(alpha = 0.7f),
-                size = 34.dp,
-                iconSize = 16.dp,
-                strokeWidth = 2.0f,
-                onClick = { if (canSend) submit() },
-            )
-        }
+                    if (draft.isNotEmpty()) TIconButton(
+                        icon = TIcon.Send,
+                        contentDescription = if (message.isNotEmpty() && message == unconfirmed) "Send message again" else "Send message",
+                        highlight = canSend,
+                        tint = if (canSend) null else hint.copy(alpha = 0.7f),
+                        size = 30.dp,
+                        iconSize = 15.dp,
+                        strokeWidth = 2.0f,
+                        shape = RoundedCornerShape(6.dp),
+                        onClick = { if (canSend) submit() },
+                    )
+                }
+            },
+        )
         val notice = result ?: when {
             unconfirmed != null && message == unconfirmed -> "Check chat before resending this message."
             message.isNotEmpty() && error != null -> error
             else -> null
         }
-        if (notice != null) Text(notice, Modifier.semantics { liveRegion = LiveRegionMode.Polite },
-            color = chatQuiet, style = ThystType.caption)
+        if (notice != null) Text(notice, Modifier.padding(horizontal = 4.dp).semantics { liveRegion = LiveRegionMode.Polite },
+            color = hint, style = small)
     }
 }
 

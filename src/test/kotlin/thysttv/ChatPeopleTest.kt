@@ -1,5 +1,6 @@
 package thysttv
 
+import androidx.compose.runtime.DisposableEffect
 import androidx.compose.runtime.mutableStateOf
 import androidx.compose.ui.ExperimentalComposeUiApi
 import androidx.compose.ui.ImageComposeScene
@@ -143,6 +144,36 @@ class ChatPeopleTest {
             draw()
             press(Key.Escape)
             assertNull(composing.reply)
+        } finally { scene.close() }
+    }
+
+    @OptIn(ExperimentalComposeUiApi::class, androidx.compose.ui.InternalComposeUiApi::class)
+    @Test fun withoutAMessageBoxAReplyOpensItForOneMessage() {
+        val line = TwitchChatLine("a", "1", "Ann", "hello", null, null, null, login = "ann")
+        val composing = ChatComposing()
+        val sent = mutableListOf<String>()
+        var shown = false
+        val scene = ImageComposeScene(400, 300)
+        var frame = 0L
+        fun draw() = repeat(4) { scene.render(frame).close(); frame += 16_000_000 }
+        try {
+            scene.setContent {
+                TwitchChatContent(TwitchChatState("Connected", listOf(line), true), "sample", {}, {}, settings = DesktopSettings(chatInput = false), me = "reader", composing = composing, composer = {
+                    DisposableEffect(Unit) { shown = true; onDispose { shown = false } }
+                    TwitchChatComposer("reader", true, composing = composing) { sent += it; ChatSendResult.Sent }
+                })
+            }
+            draw()
+            assertFalse(shown)
+            composing.answer(line)
+            draw()
+            assertTrue(shown)
+            composing.draft = androidx.compose.ui.text.input.TextFieldValue("yes")
+            draw()
+            for (type in listOf(KeyEventType.KeyDown, KeyEventType.KeyUp)) scene.sendKeyEvent(KeyEvent(Key.Enter, type))
+            draw()
+            assertEquals(listOf("yes"), sent)
+            assertFalse(shown, "It goes away again once the message is sent")
         } finally { scene.close() }
     }
 

@@ -246,7 +246,7 @@ class UiGalleryTest {
 
     private fun makeGateway(streams: List<HelixItem>, games: List<HelixItem>): TwitchGateway = object : TwitchGateway {
         override suspend fun login(client: String, readChat: Boolean, writeChat: Boolean) =
-            TwitchSession("galleryclient123", "token", "42", "simon", setOf("user:read:follows", "user:read:chat", CHAT_WRITE_SCOPE, CLIP_SCOPE), fixedNow + 86_400_000L)
+            TwitchSession("galleryclient123", "token", "42", "reader", setOf("user:read:follows", "user:read:chat", CHAT_WRITE_SCOPE, CLIP_SCOPE), fixedNow + 86_400_000L)
         override suspend fun validate(session: TwitchSession) = session
         override suspend fun revoke(session: TwitchSession) {}
         override suspend fun list(session: TwitchSession, page: CatalogPage) = streams
@@ -281,7 +281,7 @@ class UiGalleryTest {
         account.signIn()
 
         val avatars = Avatars(scope, { names -> names.associateWith { "gallery://stream/${(it.hashCode() and 0xFFFF) % 6}" } }, loader::load)
-        runBlocking { for (name in streams.map { it.login } + "simon") avatars.load(name) }
+        runBlocking { for (name in streams.map { it.login } + "reader") avatars.load(name) }
 
         val manifestEntries = mutableListOf<CaptureSpec>()
         var measuredVideoRatio = 0.0
@@ -382,7 +382,7 @@ class UiGalleryTest {
                     liveChatTitle = "Live chat",
                     liveChat = { mod ->
                         TwitchChatContent(chatState, "namidraws", {}, {}, mod, DesktopSettings(), compact = true,
-                            composer = { TwitchChatComposer("simon", true, emptyList(), chatState.lines) { ChatSendResult.Sent } })
+                            composer = { TwitchChatComposer("reader", true, emptyList(), chatState.lines) { ChatSendResult.Sent } })
                     },
                     headerActions = {
                         PlayerHeaderActions(account, livePlay, DesktopSettings(), onPage = {}, onTwitchChat = {}, onFromStart = {}, onTwitchPlayer = {})
@@ -478,6 +478,19 @@ class UiGalleryTest {
                     liveChat = { mod -> TwitchChatContent(chatState, "namidraws", {}, {}, mod, DesktopSettings(), compact = true) },
                     settingsMenu = {}, onMini = {}, defaultDocked = true,
                 ) { mod -> SampleVideoCanvas(mod) }
+            }
+
+            // 13. The floating chat on every background, with the message field at rest and without it
+            for (style in listOf("Clear", "Shade", "Solid")) for (input in listOf(true, false)) capture(CaptureSpec("13-chat-${style.lowercase()}-${if (input) "input" else "read"}.png",
+                "Player (Floating chat)", "floating-chat", ThemeChoice.Dark, 760, 520, description = "$style chat ${if (input) "with" else "without"} the message field.")) {
+                SpikeUi(
+                    status = "", playing = true, muted = false, fullscreen = true, initialChatMode = style,
+                    onPlayPause = {}, onMute = {}, onFullscreen = {}, onRestart = {}, onBack = {},
+                    localFile = true, channelName = "NamiDraws", isLive = true, liveChatTitle = "Live chat",
+                    liveChat = { mod -> TwitchChatContent(chatState, "namidraws", {}, {}, mod, DesktopSettings(chatInput = input), compact = true,
+                        composer = { TwitchChatComposer("reader", true, listOf(EmoteGroup("Channel", emptyMap())), chatState.lines, rules = listOf("Followers only", "Slow mode 30 s")) { ChatSendResult.Sent } }) },
+                    defaultDocked = true,
+                ) { mod -> Canvas(mod.fillMaxSize()) { drawRect(Brush.linearGradient(listOf(Color(0xFFF7F2D8), Color(0xFF6FB7D6), Color(0xFF24402B)))) } }
             }
 
             // 12. Channel information over the player

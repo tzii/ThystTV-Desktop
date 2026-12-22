@@ -190,7 +190,9 @@ fun SpikeUi(
     /** Playback settings menu items (Quality, Even sound, Captions, Chapters) consolidated under the gear button. */
     settingsMenu: (@Composable ColumnScope.(dismiss: () -> Unit) -> Unit)? = null,
     /** What the button on the floating chat's bar opens: how the chat looks and what it shows. */
-    chatAppearance: (@Composable ColumnScope.() -> Unit)? = null,
+    chatAppearance: (@Composable ColumnScope.(background: String, onBackground: (String) -> Unit) -> Unit)? = null,
+    /** Another background was chosen for the floating chat, in the chat's own panel or in the player's menu. */
+    onChatBackground: (String) -> Unit = {},
     /** Optional footer caption for docked chat replay (e.g., "Synced to 47:25"). */
     chatFooterText: String? = null,
     /** VOD chapters (title to start position in millis) shown as seek-bar markers and a chapter selector. */
@@ -205,7 +207,9 @@ fun SpikeUi(
         mutableStateOf(if (savedStyle == ChatStyle.Off) ChatStyle.Off else if (defaultDocked) ChatStyle.Docked else null)
     }
     val mode = place ?: background
-    fun show(style: ChatStyle) { if (style.floats) { background = style; place = null } else place = style }
+    fun ground(style: ChatStyle) { if (style != background) { background = style; onChatBackground(style.name) } }
+    fun show(style: ChatStyle) { if (style.floats) { ground(style); place = null } else place = style }
+    val appearance: (@Composable ColumnScope.() -> Unit)? = chatAppearance?.let { panel -> { panel(background.name) { ground(ChatStyle.valueOf(it)) } } }
     var burst by remember(chatLayoutKey) { mutableStateOf(false) }
     val placement = remember(chatLayoutKey, chatLayout) { mutableStateOf((chatLayout ?: DesktopChatLayout()).bounded()) }
     val showDemo = !localFile
@@ -473,7 +477,7 @@ fun SpikeUi(
                                     canDock = canDockChat,
                                     onDock = { show(ChatStyle.Docked) },
                                     close = { show(ChatStyle.Off) },
-                                    appearance = chatAppearance,
+                                    appearance = appearance,
                                 )
                             }
 
@@ -557,6 +561,7 @@ fun SpikeUi(
                             footerText = chatFooterText,
                             onFloat = { show(background) },
                             onClose = { show(ChatStyle.Off) },
+                            appearance = appearance,
                             modifier = Modifier.width(if (stageWidth >= 1320.dp) 316.dp else 276.dp).fillMaxHeight().padding(bottom = gap).sheet(),
                         )
                     }
@@ -662,8 +667,10 @@ private fun DockedChatPane(
     onFloat: () -> Unit,
     onClose: () -> Unit,
     modifier: Modifier = Modifier,
+    appearance: (@Composable ColumnScope.() -> Unit)? = null,
 ) {
     val look = LocalLook.current
+    var adjusting by remember { mutableStateOf(false) }
     Column(modifier.background(look.page)) {
         Row(
             Modifier.fillMaxWidth().height(40.dp).padding(horizontal = 12.dp),
@@ -671,6 +678,7 @@ private fun DockedChatPane(
             horizontalArrangement = Arrangement.spacedBy(6.dp),
         ) {
             Text(title, Modifier.weight(1f), color = Paper, style = ThystType.label, maxLines = 1, overflow = TextOverflow.Ellipsis)
+            if (appearance != null) AppearanceButton(adjusting, { adjusting = it }, 28.dp, Muted, appearance)
             TIconButton(TIcon.ChatFloat, "Float chat over video", size = 28.dp, iconSize = 16.dp, strokeWidth = 2.0f, tint = Muted, onClick = onFloat)
             TIconButton(TIcon.Close, "Hide chat", size = 28.dp, iconSize = 16.dp, strokeWidth = 2.0f, tint = Muted, onClick = onClose)
         }
@@ -1095,8 +1103,14 @@ private fun ChatOverlay(
                     overflow = TextOverflow.Ellipsis,
                 )
                 Box(Modifier.weight(1f).fillMaxWidth()) {
-                    if (liveChat != null) liveChat(Modifier.fillMaxSize().padding(horizontal = 6.dp))
-                    else ChatFeed(burst, fontScale, timestamps)
+                    val ground = when {
+                        wholePane || mode == ChatStyle.Solid || mode == ChatStyle.Docked -> ChatGround.Surface
+                        mode == ChatStyle.Shade -> ChatGround.Shade
+                        else -> ChatGround.Picture
+                    }
+                    if (liveChat != null) CompositionLocalProvider(LocalChatPlace provides ChatPlace(ground, wholePane || barShown)) {
+                        liveChat(Modifier.fillMaxSize().padding(horizontal = 6.dp))
+                    } else ChatFeed(burst, fontScale, timestamps)
                 }
             }
             if (!wholePane) {
@@ -1135,6 +1149,15 @@ private fun ChatOverlay(
 
 private val ChatBarHeight = 34.dp
 
+/** Opens what can be changed about the chat while watching. */
+@Composable
+private fun AppearanceButton(open: Boolean, onOpen: (Boolean) -> Unit, size: Dp, tint: Color?, content: @Composable ColumnScope.() -> Unit) = Box {
+    TIconButton(TIcon.TextSize, "Chat appearance", active = open, size = size, iconSize = 15.dp, tint = tint) { onOpen(true) }
+    DropdownMenu(open, { onOpen(false) }) {
+        Column(Modifier.width(280.dp).padding(horizontal = 14.dp, vertical = 6.dp), verticalArrangement = Arrangement.spacedBy(8.dp), content = content)
+    }
+}
+
 /** What can be done with the floating chat. Only shows while the pointer is on the chat. */
 @Composable
 private fun ChatBar(
@@ -1156,12 +1179,7 @@ private fun ChatBar(
         }
         Text(title, Modifier.weight(1f).padding(start = 8.dp), color = Paper, style = ThystType.label, maxLines = 1, overflow = TextOverflow.Ellipsis)
         rate?.let { Text(it, Modifier.padding(end = 8.dp), color = Accent, style = ThystType.caption) }
-        if (appearance != null) Box {
-            TIconButton(TIcon.TextSize, "Chat appearance", active = adjusting, size = 26.dp, iconSize = 15.dp) { onAdjust(true) }
-            DropdownMenu(adjusting, { onAdjust(false) }) {
-                Column(Modifier.width(280.dp).padding(horizontal = 14.dp, vertical = 6.dp), verticalArrangement = Arrangement.spacedBy(8.dp), content = appearance)
-            }
-        }
+        if (appearance != null) AppearanceButton(adjusting, onAdjust, 26.dp, null, appearance)
         if (canDock) TIconButton(TIcon.ChatDock, "Dock chat beside video", size = 26.dp, iconSize = 13.dp, onClick = onDock)
         TIconButton(TIcon.Minus, "Make chat smaller", size = 26.dp, iconSize = 13.dp, onClick = onSmaller)
         TIconButton(TIcon.Plus, "Make chat larger", size = 26.dp, iconSize = 13.dp, onClick = onLarger)

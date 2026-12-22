@@ -65,6 +65,8 @@ data class DesktopSettings(
     /** Show captions when a stream or video has any. */
     val captions: Boolean = false,
     val voteCards: Boolean = true,
+    /** The field to write in, under the chat of a signed-in viewer. */
+    val chatInput: Boolean = true,
     /** Move to the raided channel together with the other viewers. */
     val followRaids: Boolean = true,
     /** Notify when a followed channel goes live, while the app is open. */
@@ -128,6 +130,7 @@ class DesktopSettingsStore(private val path: Path = defaultPath()) {
                 evenSound = fields["evenSound"]?.toBooleanStrictOrNull() ?: defaults.evenSound,
                 captions = fields["captions"]?.toBooleanStrictOrNull() ?: defaults.captions,
                 voteCards = fields["voteCards"]?.toBooleanStrictOrNull() ?: defaults.voteCards,
+                chatInput = fields["chatInput"]?.toBooleanStrictOrNull() ?: defaults.chatInput,
                 followRaids = fields["followRaids"]?.toBooleanStrictOrNull() ?: defaults.followRaids,
                 liveNotices = fields["liveNotices"]?.toBooleanStrictOrNull() ?: defaults.liveNotices,
                 updateCheck = fields["updateCheck"]?.toBooleanStrictOrNull() ?: defaults.updateCheck,
@@ -161,6 +164,7 @@ class DesktopSettingsStore(private val path: Path = defaultPath()) {
             "evenSound=" + prefs.evenSound,
             "captions=" + prefs.captions,
             "voteCards=" + prefs.voteCards,
+            "chatInput=" + prefs.chatInput,
             "followRaids=" + prefs.followRaids,
             "liveNotices=" + prefs.liveNotices,
             "updateCheck=" + prefs.updateCheck,
@@ -318,6 +322,8 @@ private fun ColumnScope.SettingsRows(
                 TSegmentedControl(ChatFontSize.entries, settings.chatFontSize, { it.name }, compact = true) { change(settings.copy(chatFontSize = it)) }
             }
             SettingLine()
+            SettingSwitch("Message box", settings.chatInput, "Where you write once you’re signed in. When it’s off, Reply and Mention still open it") { change(settings.copy(chatInput = it)) }
+            SettingLine()
             SettingSwitch("Timestamps", settings.timestamps) { change(settings.copy(timestamps = it)) }
             SettingLine()
             SettingSwitch("Earlier messages", settings.recentMessages, "Fills the chat with what was written just before you joined") { change(settings.copy(recentMessages = it)) }
@@ -425,13 +431,18 @@ private fun ThemeSketch(colors: Look, modifier: Modifier) = Row(
 
 /** The chat settings that are worth changing while watching. They act at once. */
 @Composable
-internal fun ChatAppearance(settings: DesktopSettings, change: (DesktopSettings) -> Unit) {
+internal fun ChatAppearance(
+    settings: DesktopSettings, canWrite: Boolean,
+    /** The one that shows now. It differs from the saved one where the chat starts hidden. */
+    background: ChatMode, onBackground: (ChatMode) -> Unit, change: (DesktopSettings) -> Unit,
+) {
     val look = LocalLook.current
-    Text("Background", color = look.quiet, style = ThystType.overline)
-    TSegmentedControl(ChatMode.entries - ChatMode.Off, settings.chatMode, { it.name }, compact = true, fillWidth = true) { change(settings.copy(chatMode = it)) }
+    Text("Background over the video", color = look.quiet, style = ThystType.overline)
+    TSegmentedControl(ChatMode.entries - ChatMode.Off, background, { it.name }, compact = true, fillWidth = true, onSelect = onBackground)
     Text("Text size", color = look.quiet, style = ThystType.overline)
     TSegmentedControl(ChatFontSize.entries, settings.chatFontSize, { it.name }, compact = true, fillWidth = true) { change(settings.copy(chatFontSize = it)) }
     Column {
+        if (canWrite) SettingSwitch("Message box", settings.chatInput, null, dense = true) { change(settings.copy(chatInput = it)) }
         SettingSwitch("Timestamps", settings.timestamps, null, dense = true) { change(settings.copy(timestamps = it)) }
         SettingSwitch("Animated emotes", settings.animatedEmotes, null, dense = true) { change(settings.copy(animatedEmotes = it)) }
         SettingSwitch("Removed messages", settings.removedMessages, null, dense = true) { change(settings.copy(removedMessages = it)) }

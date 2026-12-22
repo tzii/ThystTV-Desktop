@@ -15,10 +15,12 @@ class ErrorLogTest {
             assertEquals(file, log.save(error))
             log.save(error)
             log.save(IllegalArgumentException("another"))
+            log.save(java.io.IOException("socks5://me:hidden@proxy.example failed for ${System.getProperty("user.home")}${java.io.File.separator}Videos"))
             val text = Files.readString(file)
             assertEquals(1, Regex("IllegalStateException").findAll(text).count())
             assertTrue("ErrorLogTest" in text && "inner" in text && "another" in text)
-            assertFalse("secret" in text || "ttvnw" in text)
+            assertFalse("secret" in text || "ttvnw" in text || "hidden" in text || "proxy.example" in text)
+            assertFalse(System.getProperty("user.home") in text, "The folder has the user's name in it")
         } finally { folder.toFile().deleteRecursively() }
     }
 

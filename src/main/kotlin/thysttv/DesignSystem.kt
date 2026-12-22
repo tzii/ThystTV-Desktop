@@ -370,7 +370,10 @@ internal fun TMediaPill(
 ) {
     val look = LocalLook.current
     Row(
-        modifier.clip(ThystShape.xs).background(look.scrim).padding(horizontal = 6.dp, vertical = 2.dp),
+        modifier.clip(ThystShape.xs).background(look.scrim)
+            // The dot says it to the eye only.
+            .then(if (live && text != "Live") Modifier.semantics { contentDescription = "Live, $text" } else Modifier)
+            .padding(horizontal = 6.dp, vertical = 2.dp),
         verticalAlignment = Alignment.CenterVertically,
         horizontalArrangement = Arrangement.spacedBy(5.dp),
     ) {
@@ -512,9 +515,8 @@ internal fun TSectionCard(
 internal fun TSwitch(checked: Boolean, modifier: Modifier = Modifier) {
     val look = LocalLook.current
     val on by animateFloatAsState(if (checked) 1f else 0f, tween(150))
-    val off = if (look.light) lerp(look.outline, look.control, .25f) else look.outline
     Box(
-        modifier.size(34.dp, 20.dp).clip(ThystShape.pill).background(lerp(off, look.accent, on)).padding(3.dp),
+        modifier.size(34.dp, 20.dp).clip(ThystShape.pill).background(lerp(look.outline, look.accent, on)).padding(3.dp),
     ) {
         Box(Modifier.offset { IntOffset((14.dp.toPx() * on).roundToInt(), 0) }.size(14.dp).clip(CircleShape).background(lerp(Color.White, look.onAccent, on)))
     }
@@ -559,7 +561,7 @@ internal fun PageHeader(title: String, gutter: Dp, actions: @Composable RowScope
 /** Says what an icon is for once the pointer rests on it. */
 @OptIn(ExperimentalFoundationApi::class)
 @Composable
-internal fun THint(text: String, content: @Composable () -> Unit) {
+internal fun THint(text: String, below: Boolean = false, content: @Composable () -> Unit) {
     val look = LocalLook.current
     TooltipArea(
         tooltip = {
@@ -569,7 +571,8 @@ internal fun THint(text: String, content: @Composable () -> Unit) {
             )
         },
         delayMillis = 450,
-        tooltipPlacement = TooltipPlacement.ComponentRect(Alignment.TopCenter, Alignment.TopCenter, DpOffset(0.dp, (-4).dp)),
+        tooltipPlacement = if (below) TooltipPlacement.ComponentRect(Alignment.BottomCenter, Alignment.BottomCenter, DpOffset(0.dp, 4.dp))
+            else TooltipPlacement.ComponentRect(Alignment.TopCenter, Alignment.TopCenter, DpOffset(0.dp, (-4).dp)),
         content = content,
     )
 }

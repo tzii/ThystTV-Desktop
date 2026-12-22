@@ -95,6 +95,7 @@ fun main() {
     val errors = ErrorLog()
     errors.watchThreads()
     var failed = false
+    var saved: java.nio.file.Path? = null
     if (Backup().finishRestore() == false) say("The backup couldn’t be put back completely. Restore it again in Settings.")
     StartupArchive.later()
     ProxyRoute.allowPasswords()
@@ -1158,7 +1159,12 @@ fun main() {
                                 },
                                 volume = settings.volume, onVolume = { saveSettings(settings.withVolume(it)) },
                                 initialChatMode = settings.chatMode.name,
-                                chatAppearance = { ChatAppearance(settings, ::saveSettings) },
+                                // Off says that chat starts hidden, which stays so when it is shown once.
+                                onChatBackground = { if (settings.chatMode != ChatMode.Off) saveSettings(settings.copy(chatMode = ChatMode.valueOf(it))) },
+                                chatAppearance = { background, onBackground ->
+                                    val writes = twitchAccount.session?.scopes?.contains(CHAT_WRITE_SCOPE) == true && twitch?.play?.live == true
+                                    ChatAppearance(settings, writes, ChatMode.valueOf(background), { onBackground(it.name) }, ::saveSettings)
+                                },
                                 chatFontScale = settings.chatFontSize.spSize / 13f, chatTimestamps = settings.timestamps,
                                 mini = mini, onMini = { mini = !mini }, tabs = tabs,
                                 playbackMode = playbackMode, onPlaybackMode = if (active) ({ changeMode(it) }) else null,
@@ -1257,7 +1263,7 @@ fun main() {
         // An error in one of the app's own tasks ends all of it.
         e.printStackTrace()
         failed = true
-        errors.save(e)
+        saved = errors.save(e)
     } finally {
         try {
             fixture.close()
@@ -1270,6 +1276,6 @@ fun main() {
             folder.close()
         }
     }
-    if (failed) say("ThystTV closed because of an error. What happened is saved on this PC in ${LocalData.path("errors.txt")}")
+    if (failed) say("ThystTV closed because of an error." + saved?.let { " What happened is saved on this PC in $it" }.orEmpty())
     try { afterClose() } catch (_: java.io.IOException) { say("ThystTV couldn’t start again. Open it yourself.") }
 }

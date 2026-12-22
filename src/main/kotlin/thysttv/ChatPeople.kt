@@ -20,6 +20,7 @@ import androidx.compose.ui.input.key.key
 import androidx.compose.ui.input.key.type
 import androidx.compose.ui.text.font.FontWeight
 import androidx.compose.ui.text.style.TextOverflow
+import androidx.compose.ui.text.input.TextFieldValue
 import androidx.compose.ui.unit.*
 import androidx.compose.ui.window.Popup
 import androidx.compose.ui.window.PopupPositionProvider
@@ -42,9 +43,16 @@ internal class ChatComposing {
     var mention by mutableStateOf<String?>(null)
     /** Set when the message field should get the keyboard. */
     var asked = false
+    /** Shows the message field for one message where it is switched off. */
+    var open by mutableStateOf(false)
+    /** Kept here, so that it is still there after the field was hidden. */
+    var draft by mutableStateOf(TextFieldValue(""))
 
-    fun answer(line: TwitchChatLine) { asked = true; reply = line }
-    fun name(person: String) { asked = true; mention = person }
+    fun answer(line: TwitchChatLine) { asked = true; open = true; reply = line }
+    fun name(person: String) { asked = true; open = true; mention = person }
+
+    /** Nothing is being written any more. */
+    fun rest() { if (draft.text.isBlank() && reply == null) open = false }
 }
 
 /** The colors Twitch gives people who haven't picked one. The same name always gets the same color. */

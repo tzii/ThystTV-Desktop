@@ -835,6 +835,8 @@ internal fun TwitchAccountUi(
     if (shieldDialog) SpoilerShieldDialog(account.shield, settings.spoilerShield, { onSettings?.invoke(settings.copy(spoilerShield = it)) }) { shieldDialog = false }
 
     fun navigateSection(section: TwitchSection) {
+        // Otherwise the sign-in would stay on top of what was asked for.
+        if (user == null && account.signingIn) account.disconnect()
         account.showLogin = false
         onSelectShellView?.invoke(ShellView.Browse)
         if (selection != null) account.stopWatching()
@@ -843,6 +845,7 @@ internal fun TwitchAccountUi(
 
     /** From wherever the search field is, also beside the settings. */
     fun searchTwitch() {
+        if (user == null && account.signingIn) account.disconnect()
         account.showLogin = false
         onSelectShellView?.invoke(ShellView.Browse)
         account.search()
@@ -1049,7 +1052,7 @@ private fun AmethystSidebar(
             horizontalArrangement = if (expanded) Arrangement.spacedBy(4.dp) else Arrangement.Center,
         ) {
             if (expanded) SearchField(account, search, onSearch, onFrame = true, modifier = Modifier.weight(1f))
-            THint(if (expanded) "Collapse sidebar" else "Expand sidebar") {
+            THint(if (expanded) "Collapse sidebar" else "Expand sidebar", below = true) {
                 TIconButton(TIcon.SidebarToggle, if (expanded) "Collapse sidebar" else "Expand sidebar", size = 32.dp, iconSize = 16.dp, tint = Quiet, onClick = onToggleExpand)
             }
         }

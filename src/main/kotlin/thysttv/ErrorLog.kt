@@ -27,7 +27,7 @@ internal class ErrorLog(private val file: Path = LocalData.path("errors.txt")) {
             Files.createDirectories(file.toAbsolutePath().parent)
             if (Files.exists(file) && Files.size(file) > LIMIT) Files.delete(file)
             // Playlist addresses contain the viewer's IP address and access to the stream.
-            val text = error.stackTraceToString().replace(address, "[address]").take(LIMIT)
+            val text = error.stackTraceToString().replace(address, "[address]").replace(home, "~", ignoreCase = true).take(LIMIT)
             Files.writeString(file, "$at  ThystTV ${AppVersion.current}\n$text\n", CREATE, APPEND)
             file
         } catch (_: IOException) { null } catch (_: SecurityException) { null }
@@ -48,6 +48,8 @@ internal class ErrorLog(private val file: Path = LocalData.path("errors.txt")) {
 
     private companion object {
         const val LIMIT = 256 * 1024
-        val address = Regex("""(?i)\b(?:https?|wss?)://\S+""")
+        val address = Regex("""(?i)\b[a-z][a-z0-9+.-]*://\S+""")
+        /** Carries the name of the Windows account. */
+        val home: String = System.getProperty("user.home")
     }
 }
