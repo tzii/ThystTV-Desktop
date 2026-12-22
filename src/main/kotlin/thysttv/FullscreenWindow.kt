@@ -21,10 +21,12 @@ internal class FullscreenWindow {
     @Volatile private var before: Before? = null
     /** The latest wish, so that one that is still waiting for its turn doesn't undo a newer one. */
     @Volatile private var wanted = false
+    /** False once someone left without going back to a maximized window, whichever of several calls gets its turn first. */
+    @Volatile private var maximizeAgain = true
     /** Whether leaving goes back to a maximized window. */
     val wasMaximized: Boolean get() = before?.place?.showCmd == WinUser.SW_SHOWMAXIMIZED
 
-    suspend fun enter(handle: Long) { wanted = true; change {
+    suspend fun enter(handle: Long) { wanted = true; maximizeAgain = true; change {
         if (!wanted || before != null) return@change
         val window = HWND(Pointer(handle))
         val place = WinUser.WINDOWPLACEMENT()
@@ -41,13 +43,13 @@ internal class FullscreenWindow {
     } }
 
     /** Back to where the window was, or to its size before it was maximized if not [maximize]. */
-    suspend fun leave(handle: Long, maximize: Boolean = true) { wanted = false; change {
+    suspend fun leave(handle: Long, maximize: Boolean = true) { wanted = false; if (!maximize) maximizeAgain = false; change {
         val old = before ?: return@change
         val window = HWND(Pointer(handle))
         val shown = User32.INSTANCE.GetWindowLong(window, WinUser.GWL_STYLE)
         // Only the frame: whether the window is minimized or visible can have changed meanwhile.
         User32.INSTANCE.SetWindowLong(window, WinUser.GWL_STYLE, shown or (old.style and FRAME))
-        old.place.showCmd = if (maximize && old.place.showCmd == WinUser.SW_SHOWMAXIMIZED) WinUser.SW_SHOWMAXIMIZED else WinUser.SW_SHOWNORMAL
+        old.place.showCmd = if (maximize && maximizeAgain && old.place.showCmd == WinUser.SW_SHOWMAXIMIZED) WinUser.SW_SHOWMAXIMIZED else WinUser.SW_SHOWNORMAL
         User32.INSTANCE.SetWindowPlacement(window, old.place)
         User32.INSTANCE.SetWindowPos(window, null, 0, 0, 0, 0, FLAGS or WinUser.SWP_NOMOVE or WinUser.SWP_NOSIZE)
         before = null

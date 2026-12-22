@@ -50,6 +50,15 @@ class AutoQualityTest {
         assertEquals(emptyList(), play(120, 0))
     }
 
+    @Test fun aDipOfAFewSecondsKeepsTheQuality() {
+        // Only two seconds are loaded, as right after a change.
+        position = 2_000.0
+        play(20, 20_000_000)
+        assertEquals(emptyList(), play(4, 2_000_000) + play(60, 20_000_000), "A third of the speed for a moment")
+        position = end - 2_000
+        assertEquals(emptyList(), play(2, 0) + play(10, 20_000_000) + play(2, 0) + play(60, 20_000_000), "Two short dropouts")
+    }
+
     @Test fun goesUpStepByStepAndWaitsLongerAfterAFailure() {
         play(40, 2_000_000)
         assertEquals("480p", playing.name)
