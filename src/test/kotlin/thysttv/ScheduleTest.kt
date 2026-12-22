@@ -45,12 +45,22 @@ class ScheduleTest {
 
     @Test fun remindsAFewMinutesBeforeUnlessThePlanChanged() = runBlocking {
         val waiting = listOf(planned("due", now + 4 * 60_000), planned("moved", now + 60_000), planned("cancelled", now), planned("missed", now - hour), planned("later", now + hour))
-        val asked = mutableListOf<HelixItem>()
+        val asked = mutableListOf<List<String>>()
         val look = Reminders.look(waiting, now) { asked += it; listOf(planned("due", now + 4 * 60_000), planned("moved", now + 5 * hour)) }
         assertEquals(listOf("due"), look.tell.map { it.id })
         assertEquals(listOf("moved" to now + 5 * hour, "later" to now + hour), look.left.map { it.id to it.startsAt })
-        assertEquals(3, asked.size, "Only the ones that are due")
+        assertEquals(listOf(listOf("12")), asked, "One question for all that are due")
         assertEquals(listOf("due", "moved", "cancelled"), Reminders.look(waiting, now) { null }.tell.map { it.id }, "Without an answer what was known counts")
+    }
+
+    @Test fun aPartialAnswerIsNoCancellationAndNoSignOut() = runBlocking {
+        val partial = """{"errors":[{"message":"service timeout"}],"data":{"users":[{"id":"12","login":"anna","displayName":"Anna","channel":{"schedule":null}}],"video":{"comments":null}}}"""
+        val gql = TwitchGql { HelixReply(200, partial) }
+        assertEquals(emptyList(), gql.schedule(listOf("12"), now))
+        assertFailsWith<HelixException> { gql.schedule(listOf("12"), now, whole = true) }
+        assertEquals(emptyList(), gql.comments("42", 0).lines)
+        assertFailsWith<HelixException> { gql.comments("42", 0, whole = true) }
+        assertNull(assertFailsWith<HelixException> { TwitchGql { HelixReply(401) }.schedule(listOf("12"), now) }.status)
     }
 
     @Test fun theNoticeKeepsHiddenTitles() {

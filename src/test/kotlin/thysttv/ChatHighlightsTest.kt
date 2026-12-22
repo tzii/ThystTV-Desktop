@@ -25,12 +25,13 @@ class ChatHighlightsTest {
         var id = 0
         return (0 until length).flatMap { second -> List(rate(second)) { line(id++, second) } }
     }
-    private fun highlights(chat: List<TwitchChatLine>) = ChatHighlights(1) { offset ->
+    private fun highlights(chat: List<TwitchChatLine>) = ChatHighlights(1, page = { offset ->
         pages.incrementAndGet()
         if (broken) throw HelixException("gone")
         val from = (chat.indexOfFirst { it.replayPositionMs!! >= offset * 1_000 }.let { if (it < 0) chat.size else it } - 3).coerceAtLeast(0)
         VodCommentPage(chat.drop(from).take(55), (from + 55).takeIf { it < chat.size }?.toString())
-    }
+    })
+    private fun saved(chat: List<TwitchChatLine>) = ChatHighlights(saved = { chat.asSequence().map { it.replayPositionMs!! } })
     private fun ChatHighlights.found(length: Int) = runBlocking { load(length * 1_000L); state.value }
 
     @Test fun findsWhereABigChatWentWildWithoutReadingItAll() {
@@ -72,7 +73,7 @@ class ChatHighlightsTest {
 
     @Test fun withoutChatThereIsNothing() {
         val found = highlights(emptyList()).found(3_600)
-        assertEquals(ChatHighlights.State(done = 1f), found)
+        assertEquals(ChatHighlights.State(done = 1f, lengthMillis = 3_600_000), found)
         assertTrue(pages.get() <= 12, "${pages.get()}")
     }
 
@@ -91,9 +92,30 @@ class ChatHighlightsTest {
     }
 
     @Test fun aSavedChatIsThereAtOnce() {
-        val found = ChatHighlights(chat(3_600) { if (it in 2_000 until 2_040) 6 else 1 }).found(3_600)
+        val found = saved(chat(3_600) { if (it in 2_000 until 2_040) 6 else 1 }).found(3_600)
         assertTrue(found.moments.single().positionMillis in 1_960_000..2_000_000)
         assertEquals(1f, found.done)
+    }
+
+    @Test fun aBurstOfOneSecondIsNotLostBetweenPages() {
+        val found = highlights(chat(3_600) { if (it == 125) 60 else 0 }).found(3_600)
+        assertTrue(found.moments.single().busiestMillis in 123_000L..125_000L, "${found.moments}")
+    }
+
+    @Test fun momentsOfAVeryLongRecordingAreWhereTheyWereSeen() {
+        val length = 172_660
+        val found = saved(chat(length) { if (it >= length - 6) 30 else if (it % 20 == 0) 1 else 0 }).found(length)
+        assertTrue(found.moments.last().busiestMillis in (length - 6) * 1_000L until length * 1_000L, "${found.moments}")
+    }
+
+    @Test fun aRecordingThatGrewIsReadOn() {
+        val chat = chat(7_200) { if (it in 5_000 until 5_060) 20 else 2 }
+        val highlights = highlights(chat)
+        assertEquals(3_600_000L, highlights.found(3_600).lengthMillis)
+        val before = pages.get()
+        val found = highlights.found(7_200)
+        assertEquals(1, found.moments.size, "${found.moments}")
+        assertTrue(pages.get() - before <= 190, "Only the new half: ${pages.get() - before}")
     }
 
     @Test fun theOrderIsCoarseFirstAndLeavesNothingOut() {
@@ -103,7 +125,7 @@ class ChatHighlightsTest {
 
     @OptIn(ExperimentalComposeUiApi::class)
     @Test fun theCurveIsOnTheSeekBarUnlessSpoilersAreHidden() {
-        val highlights = ChatHighlights(chat(7_200) { second -> 2 + second / 1_800 + if (second in 3_000 until 3_060 || second in 5_500 until 5_580) 14 else 0 })
+        val highlights = saved(chat(7_200) { second -> 2 + second / 1_800 + if (second in 3_000 until 3_060 || second in 5_500 until 5_580) 14 else 0 })
         runBlocking { highlights.load(7_200_000) }
         fun draw(shield: Boolean, with: ChatHighlights?) = ImageComposeScene(1100, 700, Density(1f)) {
             SpikeUi("Recording", true, false, false, {}, {}, {}, {}, positionMillis = 2_400_000, durationMillis = 7_200_000, onSeek = {},

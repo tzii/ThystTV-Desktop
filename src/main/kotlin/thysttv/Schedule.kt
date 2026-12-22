@@ -6,13 +6,13 @@ import androidx.compose.foundation.layout.*
 import androidx.compose.foundation.lazy.LazyColumn
 import androidx.compose.foundation.lazy.items
 import androidx.compose.material3.Text
-import androidx.compose.runtime.Composable
-import androidx.compose.runtime.remember
+import androidx.compose.runtime.*
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.draw.clip
 import androidx.compose.ui.text.style.TextOverflow
 import androidx.compose.ui.unit.dp
+import kotlinx.coroutines.delay
 import kotlinx.serialization.json.*
 import java.time.Instant
 import java.time.LocalDate
@@ -22,6 +22,8 @@ import java.time.format.DateTimeFormatter
 /** A stream a channel has announced on Twitch. [channel] carries its title and category like a stream does. */
 internal data class PlannedStream(val id: String, val channel: HelixItem, val startsAt: Long, val endsAt: Long?) {
     fun remindable(now: Long) = startsAt - Reminders.EARLY_MS > now
+    /** Whether it isn't over yet. Without an end it counts as an hour. */
+    fun lasts(now: Long) = (endsAt ?: (startsAt + 3_600_000)) > now
 
     fun json() = buildJsonObject {
         put("id", id)
@@ -57,17 +59,18 @@ internal object Reminders {
     class Look(val left: List<PlannedStream>, val tell: List<PlannedStream>)
 
     /**
-     * Plans change, so a channel is asked again before anything is said: [ask] gives its plan, or null when Twitch
-     * doesn't answer. Then what was known counts.
+     * Plans change, so the channels are asked again before anything is said, all at once: [ask] gives their plans, or
+     * null when Twitch doesn't answer. Then what was known counts.
      */
-    suspend fun look(waiting: List<PlannedStream>, now: Long, ask: suspend (HelixItem) -> List<PlannedStream>?): Look {
+    suspend fun look(waiting: List<PlannedStream>, now: Long, ask: suspend (channelIds: List<String>) -> List<PlannedStream>?): Look {
+        val due = waiting.filter { !it.remindable(now) && now <= it.startsAt + LATE_MS }
+        val plans = if (due.isEmpty()) null else ask(due.map { it.channel.id }.distinct())
         val left = ArrayList<PlannedStream>()
         val tell = ArrayList<PlannedStream>()
         for (known in waiting) {
             if (known.remindable(now)) { left += known; continue }
-            if (now > known.startsAt + LATE_MS) continue
-            val plan = ask(known.channel)
-            val current = if (plan == null) known else plan.find { it.id == known.id } ?: continue
+            if (known !in due) continue
+            val current = if (plans == null) known else plans.find { it.id == known.id } ?: continue
             if (current.remindable(now)) left += current else tell += current
         }
         return Look(left, tell)
@@ -94,9 +97,12 @@ internal fun SchedulePage(
     onRemind: (PlannedStream) -> Unit, onChannel: (HelixItem) -> Unit, modifier: Modifier,
 ) {
     val look = LocalLook.current
-    val now = LocalClockMillis.current()
+    val time = LocalClockMillis.current
+    // An open page moves on with the clock.
+    val now by produceState(time(), time) { while (true) { delay(15_000); value = time() } }
     val today = Instant.ofEpochMilli(now).atZone(ZoneId.systemDefault()).toLocalDate()
-    val days = remember(streams) { byDay(streams) }
+    val coming = streams.filter { it.lasts(now) }
+    val days = remember(coming) { byDay(coming) }
     LazyColumn(modifier.fillMaxWidth(), contentPadding = PaddingValues(bottom = 24.dp), verticalArrangement = Arrangement.spacedBy(4.dp)) {
         for ((day, planned) in days) {
             item(day.toString()) {
@@ -127,7 +133,7 @@ internal fun SchedulePage(
                         val on = reminders.any { it.id == stream.id }
                         val says = if (on) tr("Don’t remind me") else tr("Remind me 5 minutes before, if ThystTV is running")
                         THint(says) { TIconButton(if (on) TIcon.Bell else TIcon.BellOff, says, active = on, size = 32.dp, iconSize = 16.dp) { onRemind(stream) } }
-                    } else Text(tr("Now"), color = look.quiet, style = ThystType.caption)
+                    } else if (stream.startsAt <= now) Text(tr("Now"), color = look.quiet, style = ThystType.caption)
                 }
             }
         }

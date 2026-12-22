@@ -22,9 +22,10 @@ import kotlin.math.sqrt
  */
 @Stable
 internal class ChatHighlights private constructor(
-    private val saved: List<TwitchChatLine>?, private val retryMillis: Long, private val page: suspend (Long) -> VodCommentPage,
+    private val saved: (() -> Sequence<Long>)?, private val retryMillis: Long, private val page: suspend (Long) -> VodCommentPage,
 ) {
-    constructor(saved: List<TwitchChatLine>) : this(saved, 0, { VodCommentPage(emptyList(), null) })
+    /** A chat that is on this PC: when its messages were written. */
+    constructor(saved: () -> Sequence<Long>) : this(saved, 0, { VodCommentPage(emptyList(), null) })
     constructor(retryMillis: Long = 1_000, page: suspend (offsetSeconds: Long) -> VodCommentPage) : this(null, retryMillis, page)
 
     /** [positionMillis] is a little before people reacted at [busiestMillis]. They wrote [times] as much as around then. */
@@ -35,6 +36,8 @@ internal class ChatHighlights private constructor(
         val moments: List<Moment> = emptyList(),
         val done: Float = 0f,
         val failed: Boolean = false,
+        /** How much of the recording this is about. */
+        val lengthMillis: Long = 0,
     )
     val state = MutableStateFlow(State())
 
@@ -56,7 +59,7 @@ internal class ChatHighlights private constructor(
             if (known < length) seconds = seconds.copyOf(length).also { it.fill(-1, known) }
             if (saved != null) {
                 seconds.fill(0)
-                for (line in saved) line.replayPositionMs?.let { (it / 1_000).toInt() }?.takeIf { it in seconds.indices }?.let { seconds[it]++ }
+                for (at in saved()) (at / 1_000).toInt().takeIf { it in seconds.indices }?.let { seconds[it]++ }
             }
         }
         state.value = look(length, step)
@@ -100,6 +103,11 @@ internal class ChatHighlights private constructor(
             fill(from, until)
             for (second in at) if (second in from until minOf(until, seconds.size)) seconds[second]++
         }
+        // More may have come in the first and last second, but a burst in one of them must not get lost.
+        for (second in setOf(first, last)) if (second in seconds.indices) {
+            val seen = at.count { it == second }
+            if (seen >= at.size.toFloat() / (last - first + 1)) seconds[second] = maxOf(seconds[second], seen)
+        }
         // So busy that the page was over at once. How fast it filled still tells how busy it was there.
         val pace = at.filter { it >= asked }.ifEmpty { at }.groupingBy { it }.eachCount().values.max()
         for (second in asked until minOf(asked + LEAST_KNOWN, seconds.size)) if (seconds[second] < 0) seconds[second] = pace
@@ -119,7 +127,7 @@ internal class ChatHighlights private constructor(
         val parts = List((length + step - 1) / step) { rate(it * step, minOf((it + 1) * step, length)) }
         val known = parts.indices.filter { parts[it] != null }
         val done = known.size.toFloat() / parts.size
-        if (known.all { parts[it]!!.first == 0f }) return@synchronized State(done = done)
+        if (known.all { parts[it]!!.first == 0f }) return@synchronized State(done = done, lengthMillis = length * 1_000L)
         val rates = FloatArray(parts.size)
         var after = 0
         for (i in parts.indices) {
@@ -154,8 +162,15 @@ internal class ChatHighlights private constructor(
         val rough = List(points) { p -> (p * rates.size / points until maxOf((p + 1) * rates.size / points, p * rates.size / points + 1)).maxOf { rates[it] } }
         // One raid or giveaway must not flatten everything else.
         val top = rough.sorted().let { minOf(it.last(), maxOf(it[it.size / 2] * 6, it[it.size * 9 / 10])) }.coerceAtLeast(.0001f)
-        State(rough.map { (it / top).coerceAtMost(1f) }, chosen.sortedBy { it.part }.map { Moment((it.part * step - LEAD).coerceAtLeast(0) * 1_000L, it.times, it.part * step * 1_000L + step * 500L) }, done)
+        State(rough.map { (it / top).coerceAtMost(1f) }, chosen.sortedBy { it.part }.map {
+            val at = busiest(it.part * step, minOf((it.part + 1) * step, length))
+            Moment((at - LEAD).coerceAtLeast(0) * 1_000L, it.times, at * 1_000L)
+        }, done, lengthMillis = length * 1_000L)
     }
+
+    /** Where the busiest few seconds begin. A part of a long recording can be minutes, of which only some were seen. */
+    private fun busiest(from: Int, until: Int): Int =
+        (from..maxOf(from, until - LEAST_KNOWN)).maxBy { start -> (start until minOf(start + LEAST_KNOWN, until)).sumOf { seconds[it].coerceAtLeast(0) } }
 
     companion object {
         /** Twitch answers this many without a pause. */

@@ -174,13 +174,16 @@ internal class TwitchGql(private val post: suspend (String) -> HelixReply = { gq
         }.mapNotNull { user -> user.obj("lastBroadcast")?.time("startedAt")?.let { (user.text("id") ?: return@mapNotNull null) to it.toEpochMilli() } }.toMap()
 
     /** Small profile pictures by login. Channels that don't exist are left out. */
-    /** Streams these channels have announced for this week and the next. Twitch gives a plan out by the week. */
-    suspend fun schedule(channelIds: List<String>, now: Long = System.currentTimeMillis()): List<PlannedStream> =
+    /**
+     * Streams these channels have announced for this week and the next. Twitch gives a plan out by the week. With [whole],
+     * an answer that lacks something fails, because a missing plan would look like a cancelled one.
+     */
+    suspend fun schedule(channelIds: List<String>, now: Long = System.currentTimeMillis(), whole: Boolean = false): List<PlannedStream> =
         channelIds.filter(digits::matches).distinct().chunked(50).flatMap { ids ->
             val segments = "{id startAt endAt title isCancelled categories{id name}}"
             query("query(\$ids:[ID!],\$a:Time!,\$b:Time!){users(ids:\$ids){id login displayName channel{schedule{interruption{startAt endAt} " +
                 "a:segments(relativeDate:\$a)$segments b:segments(relativeDate:\$b)$segments}}}}", "ids" to JsonArray(ids.map(::JsonPrimitive)),
-                "a" to JsonPrimitive(Instant.ofEpochMilli(now).toString()), "b" to JsonPrimitive(Instant.ofEpochMilli(now + 7 * 86_400_000L).toString()))
+                "a" to JsonPrimitive(Instant.ofEpochMilli(now).toString()), "b" to JsonPrimitive(Instant.ofEpochMilli(now + 7 * 86_400_000L).toString()), whole = whole)
                 .users().flatMap { planned(it, now) }
         }.sortedBy { it.startsAt }
 
@@ -194,11 +197,10 @@ internal class TwitchGql(private val post: suspend (String) -> HelixReply = { gq
             val start = row.time("startAt")?.toEpochMilli() ?: return@mapNotNull null
             val end = row.time("endAt")?.toEpochMilli()
             if ((row["isCancelled"] as? JsonPrimitive)?.booleanOrNull == true || away != null && start in away) return@mapNotNull null
-            if ((end ?: (start + 3_600_000)) <= now) return@mapNotNull null
             val game = (row["categories"] as? JsonArray)?.firstOrNull() as? JsonObject
             PlannedStream(row.text("id")?.takeIf { it.length in 1..PlannedStream.MOST_ID } ?: return@mapNotNull null,
                 HelixItem(HelixKind.CHANNEL, id, user.label("displayName").ifBlank { login }, row.label("title"), id, login,
-                    url = "https://www.twitch.tv/$login", gameId = game?.text("id").orEmpty(), gameName = game?.label("name").orEmpty()), start, end)
+                    url = "https://www.twitch.tv/$login", gameId = game?.text("id").orEmpty(), gameName = game?.label("name").orEmpty()), start, end).takeIf { it.lasts(now) }
         }.distinctBy { it.id }
     }
 
@@ -333,9 +335,12 @@ internal class TwitchGql(private val post: suspend (String) -> HelixReply = { gq
             .ifEmpty { throw PlaybackUnavailable(tr("This clip isn’t available.")) }
     }
 
-    /** One page of recorded chat, from a position in the video or a previous page's cursor. */
-    suspend fun comments(videoId: String, offsetSeconds: Long? = null, cursor: String? = null): VodCommentPage {
-        val data = persisted("VideoCommentsByOffsetOrCursor", "b70a3591ff0f4e0313d126c6a1502d79a1c02baebb288227c582044aa76adf6a") {
+    /**
+     * One page of recorded chat, from a position in the video or a previous page's cursor. With [whole], an answer that
+     * lacks something fails instead of looking like a video without chat.
+     */
+    suspend fun comments(videoId: String, offsetSeconds: Long? = null, cursor: String? = null, whole: Boolean = false): VodCommentPage {
+        val data = persisted("VideoCommentsByOffsetOrCursor", "b70a3591ff0f4e0313d126c6a1502d79a1c02baebb288227c582044aa76adf6a", whole) {
             put("videoID", id(videoId))
             if (cursor != null) put("cursor", cursor) else put("contentOffsetSeconds", offsetSeconds ?: 0)
         }
@@ -416,17 +421,21 @@ internal class TwitchGql(private val post: suspend (String) -> HelixReply = { gq
     private fun question(text: String, vararg variables: Pair<String, JsonElement>) =
         buildJsonObject { put("query", text); put("variables", JsonObject(variables.toMap())) }
 
-    private suspend fun query(text: String, vararg variables: Pair<String, JsonElement>): JsonObject = send(question(text, *variables))
+    private suspend fun query(text: String, vararg variables: Pair<String, JsonElement>, whole: Boolean = false): JsonObject = send(question(text, *variables), whole)
 
-    private suspend fun persisted(name: String, hash: String, variables: JsonObjectBuilder.() -> Unit): JsonObject =
+    private suspend fun persisted(name: String, hash: String, whole: Boolean = false, variables: JsonObjectBuilder.() -> Unit): JsonObject =
         send(buildJsonObject {
             put("operationName", name)
             putJsonObject("extensions") { putJsonObject("persistedQuery") { put("version", 1); put("sha256Hash", hash) } }
             putJsonObject("variables", variables)
-        })
+        }, whole)
 
     // Twitch can return usable data next to an error about one field.
-    private suspend fun send(body: JsonObject): JsonObject = answer(body).obj("data") ?: unreadable()
+    private suspend fun send(body: JsonObject, whole: Boolean = false): JsonObject {
+        val answer = answer(body)
+        if (whole && !(answer["errors"] as? JsonArray).isNullOrEmpty()) unreadable()
+        return answer.obj("data") ?: unreadable()
+    }
 
     private suspend fun answer(body: JsonObject): JsonObject {
         val reply = try {
@@ -440,7 +449,9 @@ internal class TwitchGql(private val post: suspend (String) -> HelixReply = { gq
             throw HelixException(tr("Couldn’t reach Twitch. Check your connection and retry."))
         }
         if (reply.status == 429) throw HelixException(tr("Twitch’s request limit was reached. Wait a minute before retrying."), 429)
-        if (reply.status !in 200..299) throw HelixException(tr("Twitch is temporarily unavailable. Try again shortly."), reply.status)
+        if (reply.status !in 200..299) throw HelixException(tr("Twitch is temporarily unavailable. Try again shortly."),
+            // These requests are signed out, so a refusal says nothing about the viewer's sign-in.
+            reply.status.takeIf { it != 401 })
         return try { Json.parseToJsonElement(reply.body) as? JsonObject } catch (_: IllegalArgumentException) { null } ?: unreadable()
     }
 

@@ -96,7 +96,7 @@ internal interface TwitchGateway {
     /** When each of these channels was last live. */
     suspend fun lastLive(channelIds: List<String>): Map<String, Long> = emptyMap()
     /** Streams these channels have announced. */
-    suspend fun schedule(channelIds: List<String>): List<PlannedStream> = emptyList()
+    suspend fun schedule(channelIds: List<String>, whole: Boolean = false): List<PlannedStream> = emptyList()
     suspend fun resolve(link: TwitchLink): HelixItem? = null
     suspend fun recording(item: HelixItem): TwitchRecording? = null
 }
@@ -138,7 +138,7 @@ private class RealTwitchGateway : TwitchGateway {
     }
     override suspend fun about(channelId: String) = public.about(channelId)
     override suspend fun lastLive(channelIds: List<String>) = public.lastLive(channelIds)
-    override suspend fun schedule(channelIds: List<String>) = public.schedule(channelIds)
+    override suspend fun schedule(channelIds: List<String>, whole: Boolean) = public.schedule(channelIds, whole = whole)
 
     override suspend fun resolve(link: TwitchLink): HelixItem? {
         val path = URI(link.url).path.trim('/')
@@ -209,13 +209,15 @@ internal class TwitchAccountState(
     suspend fun dueReminders(now: Long = System.currentTimeMillis()): List<PlannedStream> {
         val waiting = shelf.reminders
         if (waiting.all { it.remindable(now) }) return emptyList()
-        val found = Reminders.look(waiting, now) { channel ->
-            try { gateway.schedule(listOf(channel.id)) } catch (e: CancellationException) { throw e } catch (_: Exception) { null }
+        val found = Reminders.look(waiting, now) { channels ->
+            try { gateway.schedule(channels, whole = true) } catch (e: CancellationException) { throw e } catch (_: Exception) { null }
         }
         // Some may have been added or taken away while Twitch was asked.
         val tell = found.tell.filter { told -> shelf.reminders.any { it.id == told.id } }
-        val asked = waiting.mapTo(HashSet()) { it.id }
-        updateShelf(shelf.copy(reminders = shelf.reminders.mapNotNull { mine -> if (mine.id in asked) found.left.find { it.id == mine.id } else mine }))
+        // The Schedule page can have loaded meanwhile and know better about one that wasn't due.
+        updateShelf(shelf.copy(reminders = shelf.reminders.mapNotNull { mine ->
+            if (mine in waiting && !mine.remindable(now) || tell.any { it.id == mine.id }) found.left.find { it.id == mine.id } else mine
+        }))
         return tell
     }
     /** Whether a channel is announced when it goes live, or null for one that isn't followed. */

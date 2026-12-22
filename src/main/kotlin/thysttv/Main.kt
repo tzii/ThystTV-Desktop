@@ -1275,13 +1275,15 @@ fun main(args: Array<String>) {
                             }
                             // Kept by video, because the player starts over for another quality.
                             val highlights = when {
-                                twitch != null -> if (twitch.play.live || twitch.play.clip) null else highlighted.getOrPut(twitch.play.item.id) {
+                                twitch != null -> if (twitch.play.live || twitch.play.clip) null else twitch.play.item.id.let { id -> highlighted.getOrPut(id) {
                                     val gql = TwitchGql()
-                                    ChatHighlights { offset -> gql.comments(twitch.play.item.id, offset) }
-                                }
+                                    // Only the id, or the closed player with all its pictures would be kept as well.
+                                    ChatHighlights(page = { offset -> gql.comments(id, offset, whole = true) })
+                                } }
                                 else -> remember(replay) { replay?.highlights }
                             }
-                            if (highlights != null && active && duration > 0 && !shielded) LaunchedEffect(highlights, highlights.asked) {
+                            if (highlights != null && active && duration > 0 && !shielded) LaunchedEffect(highlights, highlights.asked, duration / 600_000) {
+                                // The recording of a stream that goes on gets longer.
                                 if (highlights.asked > 0) highlights.load(duration)
                             }
                             var searching by remember(search) { mutableStateOf(false) }

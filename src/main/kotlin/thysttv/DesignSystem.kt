@@ -260,6 +260,8 @@ internal fun TSlider(
     markers: List<Float> = emptyList(),
     /** Heights from 0 to 1, drawn above the bar from its start to its end. The bar is then at the bottom. */
     curve: List<Float> = emptyList(),
+    /** Where on the bar the curve ends, when there is more now than it knows about. */
+    curveEnd: Float = 1f,
     /** Points of the curve to look at, as parts of the bar's length. */
     peaks: List<Float> = emptyList(),
     /** Where the pointer is on the bar, as a part of its length, or null once it has left. */
@@ -335,17 +337,18 @@ internal fun TSlider(
         if (curve.size > 1) {
             val floor = cy - trackHeight / 2f - 2.dp.toPx()
             val room = floor - 4.dp.toPx()
-            fun at(i: Int) = Offset(startX + width * i / (curve.size - 1), floor - room * curve[i].coerceIn(0f, 1f))
+            val reach = width * curveEnd.coerceIn(0.01f, 1f)
+            fun at(i: Int) = Offset(startX + reach * i / (curve.size - 1), floor - room * curve[i].coerceIn(0f, 1f))
             val shape = Path().apply {
                 moveTo(startX, floor)
                 for (i in curve.indices) at(i).let { lineTo(it.x, it.y) }
-                lineTo(endX, floor)
+                lineTo(startX + reach, floor)
                 close()
             }
             drawPath(shape, trackColor)
             clipRect(right = activeX) { drawPath(shape, activeColor.copy(alpha = .55f)) }
             for (peak in peaks) {
-                val i = (peak * (curve.size - 1)).roundToInt().coerceIn(curve.indices)
+                val i = (width * peak / reach * (curve.size - 1)).roundToInt().coerceIn(curve.indices)
                 drawCircle(thumbColor, 2.dp.toPx(), Offset(startX + width * peak.coerceIn(0f, 1f), (at(i).y - 1.dp.toPx()).coerceAtLeast(2.dp.toPx())))
             }
         }

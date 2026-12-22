@@ -35,7 +35,7 @@ private class SampleTwitchGateway : TwitchGateway {
     override suspend fun list(session: TwitchSession, page: CatalogPage) = fetch(session, page)
     var last = emptyMap<String, Long>()
     var plans: suspend (List<String>) -> List<PlannedStream> = { emptyList() }
-    override suspend fun schedule(channelIds: List<String>) = plans(channelIds)
+    override suspend fun schedule(channelIds: List<String>, whole: Boolean) = plans(channelIds)
     override suspend fun lastLive(channelIds: List<String>) = last
     var public: suspend (CatalogPage, String?) -> CatalogRows = { _, _ -> CatalogRows(emptyList()) }
     override suspend fun browse(page: CatalogPage, follows: List<HelixItem>, after: String?) = public(page, after)
@@ -80,6 +80,19 @@ class TwitchAccountUiTest {
         assertEquals(listOf("soon"), state.dueReminders(now).map { it.id })
         assertEquals(emptyList(), state.shelf.reminders)
         assertEquals(emptyList(), state.dueReminders(now))
+    }
+
+    @Test fun aReminderChangedWhileTwitchIsAskedKeepsItsNewTime() = runBlocking {
+        val now = System.currentTimeMillis()
+        state.toggleReminder(plan("soon", now + 120_000))
+        state.toggleReminder(plan("b", now + 7_200_000))
+        backend.plans = {
+            state.toggleReminder(plan("b", 0))
+            state.toggleReminder(plan("b", now + 3_600_000))
+            throw HelixException("gone")
+        }
+        assertEquals(listOf("soon"), state.dueReminders(now).map { it.id })
+        assertEquals(listOf(now + 3_600_000), state.shelf.reminders.map { it.startsAt })
     }
 
     @Test fun chatSendingIsOptInAndRequiresChatReading() {

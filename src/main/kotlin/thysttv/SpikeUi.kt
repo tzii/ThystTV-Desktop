@@ -821,6 +821,7 @@ private fun SeekOrRewindRow(
                     markers = chapterMarkers,
                     height = 24.dp + extra,
                     curve = busy?.curve.orEmpty(),
+                    curveEnd = busy?.let { (it.lengthMillis.toDouble() / durationMillis).toFloat() } ?: 1f,
                     peaks = busy?.moments.orEmpty().map { (it.busiestMillis.toDouble() / durationMillis).toFloat() },
                     onHover = if (previews != null) ({ pointed = it }) else null,
                 )
