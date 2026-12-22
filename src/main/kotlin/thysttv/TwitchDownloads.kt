@@ -130,13 +130,19 @@ internal class TwitchDownloads(
     private val slots = Semaphore(2)
     private var savedAt = 0L
 
-    init { store?.load()?.let { all = it.onEach(::recover) } }
+    init {
+        val saved = store?.load().orEmpty()
+        val cutOff = saved.filter { it.active }
+        cutOff.forEach(::recover)
+        all = saved
+        // At once: a finished recording has moved, so another start couldn't tell what happened to it.
+        if (cutOff.isNotEmpty()) persist()
+    }
 
     /** The app closed while this was running. */
     private fun recover(download: TwitchDownload) {
-        if (!download.active) return
         if (!download.live) download.status = DownloadStatus.Paused
-        else if (download.bytes > 0 && finish(download)) { endChat(download); download.message = tr("The recording stopped when the app closed.") }
+        else if (download.bytes > 0 && (finish(download) || finished(download))) { endChat(download); download.message = tr("The recording stopped when the app closed.") }
         else {
             download.status = DownloadStatus.Failed
             download.message = if (download.request.wait) tr("The app closed before the channel went live.") else tr("The app closed before anything was recorded.")
@@ -262,6 +268,16 @@ internal class TwitchDownloads(
         download.status = DownloadStatus.Done
         true
     } catch (_: IOException) { false }
+
+    /** Whether an earlier start already gave the file its name, but could not write that down. */
+    private fun finished(download: TwitchDownload): Boolean {
+        val file = download.target.resolveSibling("${download.target.fileName}.${download.extension}")
+        if (Files.exists(download.part) || sizeOf(file) < download.bytes) return false
+        download.file = file
+        download.chatFile = download.target.resolveSibling("${download.target.fileName}.chat.json").takeIf { Files.exists(it) }
+        download.status = DownloadStatus.Done
+        return true
+    }
 
     /** After a power cut the file can be shorter than the list says, or gone. */
     private fun sizeOf(file: Path): Long = try { Files.size(file) } catch (_: IOException) { -1 }

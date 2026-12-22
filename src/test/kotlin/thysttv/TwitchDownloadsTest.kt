@@ -342,6 +342,10 @@ class TwitchDownloadsTest {
         assertEquals(listOf("say \",{\"id\":\" 0", "say \",{\"id\":\" 1"), replay.visible(replay.window(5_000)).map { it.text })
         assertFalse(Files.exists(kept.chatPart))
         assertEquals(DownloadStatus.Failed, failed.status)
+        // Every later start knows it too, even when the first one couldn't write it down.
+        assertEquals(kept.file, create(store).all.first().file)
+        assertTrue(store.save(listOf(running, empty)))
+        assertEquals(Triple(DownloadStatus.Done, kept.file, kept.chatFile), create(store).all.first().let { Triple(it.status, it.file, it.chatFile) })
         Files.writeString(folder.resolve("list.json"), """{"format":"thysttv-twitch-downloads/1","items":[7,{"id":"z"},{"id":"z","status":"Done","target":"relative","item":{}}]}""")
         assertEquals(emptyList(), store.load())
     }
