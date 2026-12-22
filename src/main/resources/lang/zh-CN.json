@@ -17,6 +17,7 @@
 "Couldn’t reach Twitch to test with a live stream.": "无法连接 Twitch，不能用直播进行测试。",
 "Advanced…": "高级…",
 "The server sees your IP address and which channels you open, but not your account. The video itself still comes from Twitch. Twitch doesn’t want its ads blocked.": "服务器能看到你的 IP 地址和你打开的频道，但看不到你的账号。视频本身仍来自 Twitch。Twitch 不希望自己的广告被屏蔽。",
+"The disk is almost full, so the recording ended there.": "磁盘空间即将用尽，因此录制到此结束。",
 "Save a backup": "保存备份",
 "Restore a backup": "恢复备份",
 "Backup": "备份",

@@ -17,6 +17,7 @@
 "Couldn’t reach Twitch to test with a live stream.": "Twitch war für den Test mit einem Livestream nicht erreichbar.",
 "Advanced…": "Erweitert…",
 "The server sees your IP address and which channels you open, but not your account. The video itself still comes from Twitch. Twitch doesn’t want its ads blocked.": "Der Server sieht deine IP-Adresse und welche Kanäle du öffnest, aber nicht dein Konto. Das Video selbst kommt weiterhin von Twitch. Twitch möchte nicht, dass seine Werbung blockiert wird.",
+"The disk is almost full, so the recording ended there.": "Der Datenträger ist fast voll, daher endete die Aufnahme hier.",
 "Save a backup": "Sicherung speichern",
 "Restore a backup": "Sicherung wiederherstellen",
 "Backup": "Sicherung",

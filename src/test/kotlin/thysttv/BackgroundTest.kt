@@ -136,6 +136,32 @@ class AlwaysRecordTest {
         assertEquals(0, look())
     }
 
+    @Test fun oneTakenOffTheListDoesNotComeBack() {
+        live = listOf(stream("1"))
+        assertEquals(1, look())
+        downloads.all[0].status = DownloadStatus.Failed
+        downloads.remove(downloads.all[0])
+        now += AlwaysRecord.AGAIN_MS * 9
+        assertEquals(0, look())
+        now += AlwaysRecord.AGAIN_MS * 9
+        assertEquals(0, look())
+    }
+
+    @Test fun anAlmostFullDiskEndsItsOwnRecordings() {
+        live = listOf(stream("1"), stream("9").copy(broadcasterId = "8", login = "beta"))
+        val byHand = downloads.start(DownloadRequest(live[1]), folder)
+        val both = listOf(alpha, alpha.copy(id = "8", broadcasterId = "8", login = "beta"))
+        assertEquals("alpha", runBlocking { always.look(both, "best", folder) }.single().item.login)
+        val own = downloads.all.first { it !== byHand }
+        space = AlwaysRecord.LEFT
+        look()
+        assertFalse(own.stop.isCompleted)
+        space--
+        look()
+        assertTrue(own.stop.isCompleted && own.message != null)
+        assertFalse(byHand.stop.isCompleted)
+    }
+
     @Test fun startsOnlyWhatCanBeSaved() {
         live = listOf(stream("1"))
         offline = true

@@ -17,6 +17,7 @@
 "Couldn’t reach Twitch to test with a live stream.": "Canlı bir yayınla denemek için Twitch’e ulaşılamadı.",
 "Advanced…": "Gelişmiş…",
 "The server sees your IP address and which channels you open, but not your account. The video itself still comes from Twitch. Twitch doesn’t want its ads blocked.": "Sunucu, IP adresini ve hangi kanalları açtığını görür, ama hesabını görmez. Video yine Twitch’ten gelir. Twitch, reklamlarının engellenmesini istemiyor.",
+"The disk is almost full, so the recording ended there.": "Disk neredeyse dolu, bu yüzden kayıt orada sona erdi.",
 "Save a backup": "Yedek al",
 "Restore a backup": "Yedeği geri yükle",
 "Backup": "Yedek",

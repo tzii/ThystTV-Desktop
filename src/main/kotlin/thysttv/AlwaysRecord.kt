@@ -15,32 +15,49 @@ internal class AlwaysRecord(
     private val clock: () -> Long = { System.nanoTime() / 1_000_000L },
     private val space: (Path) -> Long = ::freeSpace,
 ) {
-    private class Recorded(var download: TwitchDownload, var times: Int = 1, var endedAt: Long? = null)
+    /** [ours] is false for one that the viewer started. */
+    private class Recorded(var download: TwitchDownload, var ours: Boolean, var times: Int = 1, var endedAt: Long? = null)
     /** By the stream's own id, so that one the viewer stopped isn't started again but the next one is. */
     private val recorded = LinkedHashMap<String, Recorded>()
 
     /** Looks once. Returns what it started. */
     suspend fun look(channels: List<HelixItem>, quality: String, folder: Path): List<TwitchDownload> {
+        leaveSpace()
         if (channels.isEmpty()) return emptyList()
         val streams = try { live(channels.map { it.broadcasterId }) } catch (_: HelixException) { return emptyList() }
         return streams.mapNotNull { stream ->
             val last = recorded[stream.id]
-            val running = downloads.all.firstOrNull { it.live && it.active && it.item.broadcasterId == stream.broadcasterId }
+            val running = running(stream)
             if (running != null) {
-                if (last == null) recorded[stream.id] = Recorded(running) else last.download = running
+                if (last == null) recorded[stream.id] = Recorded(running, false) else if (last.download !== running) { last.download = running; last.ours = false }
                 return@mapNotNull null
             }
             if (last != null) {
-                if (last.download.stop.isCompleted || last.times >= TIMES) return@mapNotNull null
+                // Someone who takes it off the list doesn't want it either.
+                if (last.download.stop.isCompleted || last.download !in downloads.all || last.times >= TIMES) return@mapNotNull null
                 val ended = last.endedAt ?: clock().also { last.endedAt = it }
                 if (clock() - ended < AGAIN_MS) return@mapNotNull null
             }
             if (withContext(Dispatchers.IO) { space(folder) } < SPACE) return@mapNotNull null
             try { playable(stream.login) } catch (_: HelixException) { return@mapNotNull null } catch (_: PlaybackUnavailable) { return@mapNotNull null }
+            // It can have been started by hand meanwhile. The next look sees that.
+            if (running(stream) != null) return@mapNotNull null
             val download = downloads.start(DownloadRequest(stream, quality), folder)
-            if (last == null) recorded[stream.id] = Recorded(download) else { last.download = download; last.times++; last.endedAt = null }
+            if (last == null) recorded[stream.id] = Recorded(download, true) else { last.download = download; last.ours = true; last.times++; last.endedAt = null }
             while (recorded.size > KEPT) recorded.remove(recorded.keys.first())
             download
+        }
+    }
+
+    private fun running(stream: HelixItem) = downloads.all.firstOrNull { it.live && it.active && it.item.broadcasterId == stream.broadcasterId }
+
+    /** Nobody may be there to notice that the disk fills up. */
+    private suspend fun leaveSpace() {
+        for (one in recorded.values.filter { it.ours && it.download.active && !it.download.stop.isCompleted }) {
+            val folder = one.download.target.parent ?: continue
+            if (withContext(Dispatchers.IO) { space(folder) } >= LEFT) continue
+            one.download.message = tr("The disk is almost full, so the recording ended there.")
+            downloads.stop(one.download)
         }
     }
 
@@ -51,6 +68,7 @@ internal class AlwaysRecord(
         const val TIMES = 5
         /** A full disk would take more with it than the recording. */
         const val SPACE = 3_000_000_000L
+        const val LEFT = 1_000_000_000L
         private const val KEPT = 500
 
         fun freeSpace(folder: Path): Long = try {

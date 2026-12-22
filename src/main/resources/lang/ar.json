@@ -17,6 +17,7 @@
 "Couldn’t reach Twitch to test with a live stream.": "تعذّر الوصول إلى Twitch للاختبار ببث مباشر.",
 "Advanced…": "متقدم…",
 "The server sees your IP address and which channels you open, but not your account. The video itself still comes from Twitch. Twitch doesn’t want its ads blocked.": "يرى الخادم عنوان IP الخاص بك والقنوات التي تفتحها، لكنه لا يرى حسابك. أما الفيديو نفسه فيأتي من Twitch. لا يريد Twitch حظر إعلاناته.",
+"The disk is almost full, so the recording ended there.": "القرص شبه ممتلئ، لذلك انتهى التسجيل عند هذا الحد.",
 "Save a backup": "حفظ نسخة احتياطية",
 "Restore a backup": "استعادة نسخة احتياطية",
 "Backup": "النسخ الاحتياطي",

@@ -55,6 +55,9 @@ internal class FullscreenWindow {
         before = null
     } }
 
+    /** Its window is gone. */
+    suspend fun forget() { wanted = false; change { before = null } }
+
     /** Away from the UI thread, which the window's own thread may be waiting for. Never left half done. */
     private suspend fun change(work: () -> Unit) = withContext(NonCancellable + Dispatchers.IO) {
         changing.withLock { runCatching(work).onFailure { System.err.println("[thysttv] Could not change fullscreen: ${it.javaClass.simpleName}") } }

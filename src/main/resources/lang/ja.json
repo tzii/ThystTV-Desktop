@@ -17,6 +17,7 @@
 "Couldn’t reach Twitch to test with a live stream.": "ライブ配信でテストするために Twitch に接続できませんでした。",
 "Advanced…": "詳細…",
 "The server sees your IP address and which channels you open, but not your account. The video itself still comes from Twitch. Twitch doesn’t want its ads blocked.": "サーバーには IP アドレスと開いたチャンネルが見えますが、アカウントは見えません。映像そのものは Twitch から届きます。Twitch は広告のブロックを望んでいません。",
+"The disk is almost full, so the recording ended there.": "ディスクの空きがほとんどないため、録画はそこで終了しました。",
 "Save a backup": "バックアップを保存",
 "Restore a backup": "バックアップを復元",
 "Backup": "バックアップ",

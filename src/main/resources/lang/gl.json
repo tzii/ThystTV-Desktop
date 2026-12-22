@@ -17,6 +17,7 @@
 "Couldn’t reach Twitch to test with a live stream.": "Non se puido contactar con Twitch para probar cun directo.",
 "Advanced…": "Avanzado…",
 "The server sees your IP address and which channels you open, but not your account. The video itself still comes from Twitch. Twitch doesn’t want its ads blocked.": "O servidor ve o teu enderezo IP e que canles abres, pero non a túa conta. O vídeo en si segue vindo de Twitch. Twitch non quere que se bloqueen os seus anuncios.",
+"The disk is almost full, so the recording ended there.": "O disco está case cheo, así que a gravación rematou aí.",
 "Save a backup": "Gardar unha copia de seguranza",
 "Restore a backup": "Restaurar unha copia de seguranza",
 "Backup": "Copia de seguranza",

@@ -17,6 +17,7 @@
 "Couldn’t reach Twitch to test with a live stream.": "Tidak bisa menghubungi Twitch untuk menguji dengan siaran langsung.",
 "Advanced…": "Lanjutan…",
 "The server sees your IP address and which channels you open, but not your account. The video itself still comes from Twitch. Twitch doesn’t want its ads blocked.": "Server melihat alamat IP-mu dan channel yang kamu buka, tetapi tidak akunmu. Videonya sendiri tetap datang dari Twitch. Twitch tidak ingin iklannya diblokir.",
+"The disk is almost full, so the recording ended there.": "Disk hampir penuh, jadi rekaman berakhir di situ.",
 "Save a backup": "Simpan cadangan",
 "Restore a backup": "Pulihkan cadangan",
 "Backup": "Cadangan",

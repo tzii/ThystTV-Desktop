@@ -17,6 +17,7 @@
 "Couldn’t reach Twitch to test with a live stream.": "Не удалось связаться с Twitch для проверки на живом эфире.",
 "Advanced…": "Дополнительно…",
 "The server sees your IP address and which channels you open, but not your account. The video itself still comes from Twitch. Twitch doesn’t want its ads blocked.": "Сервер видит ваш IP-адрес и какие каналы вы открываете, но не ваш аккаунт. Само видео по-прежнему идёт с Twitch. Twitch не хочет, чтобы его рекламу блокировали.",
+"The disk is almost full, so the recording ended there.": "Диск почти заполнен, поэтому запись на этом закончилась.",
 "Save a backup": "Сохранить копию",
 "Restore a backup": "Восстановить копию",
 "Backup": "Резервная копия",

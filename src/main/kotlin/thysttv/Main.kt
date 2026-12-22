@@ -24,6 +24,7 @@ import kotlinx.coroutines.withContext
 import kotlinx.coroutines.withTimeoutOrNull
 import kotlinx.coroutines.awaitCancellation
 import kotlinx.coroutines.delay
+import kotlinx.coroutines.flow.collectLatest
 import kotlinx.coroutines.launch
 import kotlinx.coroutines.runBlocking
 import kotlinx.coroutines.runInterruptible
@@ -104,6 +105,9 @@ fun main(args: Array<String>) {
         if (background || otherCopy.call()) kotlin.system.exitProcess(0)
         claimDataFolder() ?: return sayAlreadyOpen()
     }
+    // From the first moment, because at the start of Windows this takes a while and someone may not want to wait.
+    val called = kotlinx.coroutines.channels.Channel<Unit>(kotlinx.coroutines.channels.Channel.CONFLATED)
+    otherCopy.listen { called.trySend(Unit) }
     val errors = ErrorLog()
     errors.watchThreads()
     var failed = false
@@ -144,12 +148,14 @@ fun main(args: Array<String>) {
             var frame by remember { mutableStateOf<java.awt.Window?>(null) }
             /** Next to the clock: there is no window, so nothing is drawn or played. */
             var hidden by remember { mutableStateOf(background && java.awt.SystemTray.isSupported()) }
+            /** The next window comes in front of the others. */
+            var raise by remember { mutableStateOf(false) }
             var mini by remember { mutableStateOf(false) }
             var tabs by remember { mutableIntStateOf(0) }
             /** Where the window was before the mini player, and whether it was maximized. */
             var beforeMini by remember { mutableStateOf<Pair<java.awt.Rectangle?, Boolean>?>(null) }
-            /** The window's size and place before full screen, and whether it was maximised. */
-            var beforeFull by remember { mutableStateOf<Triple<DpSize, WindowPosition, Boolean>?>(null) }
+            /** The window's size and place when it is neither maximized, full screen nor the mini player. */
+            var usual by remember { mutableStateOf<Pair<DpSize, WindowPosition>?>(null) }
             // Twitch browsing/video uses a separate backend. Instantiate just one native player
             // only after the user requests valid local/sample playback; retain it across visits.
             var wantLocalPlayer by remember { mutableStateOf(false) }
@@ -293,7 +299,6 @@ fun main(args: Array<String>) {
 
             fun toggleFullscreen() {
                 if (mini) { mini = false; return }
-                if (!isFull) beforeFull = Triple(windowState.size, windowState.position, windowState.placement == WindowPlacement.Maximized)
                 if (FullscreenWindow.supported) wantFull = !wantFull
                 else windowState.placement = if (isFull) WindowPlacement.Floating else WindowPlacement.Fullscreen
             }
@@ -371,30 +376,27 @@ fun main(args: Array<String>) {
             fun showWindow() {
                 hidden = false
                 windowState.isMinimized = false
-                frame?.toFront()
+                frame?.toFront() ?: run { raise = true }
             }
 
+            /** All at once: a window that first left full screen would show up again for a moment, and a click in between would be lost. */
             fun hideWindow() {
-                // The window goes back to its usual size and place first, for when it opens again.
-                val shaped = isFull || mini
-                val usual = if (mini) beforeMini?.let { (at, maximized) -> at?.let { Triple(DpSize(it.width.dp, it.height.dp), WindowPosition(it.x.dp, it.y.dp), maximized) } }
-                    else beforeFull.takeIf { isFull }
+                val maximized = if (mini) beforeMini?.second == true else windowState.placement == WindowPlacement.Maximized || isFull && fullscreenWindow.wasMaximized
                 goBack()
                 twitchAccount.stopWatching()
                 wantLocalPlayer = false
                 confirmClose = false
-                playerScope.launch {
-                    if (shaped) { frame?.isVisible = false; delay(600) }
-                    // A window that isn't shown doesn't tell where it was moved to.
-                    usual?.let { (size, at, maximized) ->
-                        windowState.placement = if (maximized) WindowPlacement.Maximized else WindowPlacement.Floating
-                        windowState.size = size
-                        windowState.position = at
-                    }
-                    MediaControls.show(0, null) {}
-                    frame = null
-                    hidden = true
+                playerScope.launch { fullscreenWindow.forget() }
+                beforeMini = null
+                // The next window has the usual size and place again, also under a maximized one.
+                windowState.placement = if (maximized) WindowPlacement.Maximized else WindowPlacement.Floating
+                usual?.let { (size, at) ->
+                    windowState.size = size
+                    windowState.position = at
                 }
+                MediaControls.show(0, null) {}
+                frame = null
+                hidden = true
             }
 
             fun restart() {
@@ -571,8 +573,8 @@ fun main(args: Array<String>) {
             val tray = rememberTrayState()
             var noticed by remember { mutableStateOf<HelixItem?>(null) }
             LaunchedEffect(Unit) {
-                otherCopy.listen { playerScope.launch { showWindow() } }
-                withContext(Dispatchers.IO) { WindowsStart().refresh() }
+                launch(Dispatchers.IO) { WindowsStart().refresh() }
+                for (call in called) showWindow()
             }
             LaunchedEffect(hidden) {
                 if (!hidden) return@LaunchedEffect
@@ -585,7 +587,7 @@ fun main(args: Array<String>) {
                 val always = AlwaysRecord(twitchAccount.downloads)
                 while (true) {
                     val (channels, quality, target) = record
-                    always.look(channels, quality, target)
+                    try { always.look(channels, quality, target) } catch (e: CancellationException) { throw e } catch (_: Exception) {}
                     delay(AlwaysRecord.EVERY_MS)
                 }
             }
@@ -969,6 +971,12 @@ fun main(args: Array<String>) {
                     frame = window
                 }
                 DisposableEffect(window) { onDispose { if (frame === window) frame = null } }
+                // Windows changes size, place and kind one after the other, so only what stays for a moment counts.
+                LaunchedEffect(window) {
+                    snapshotFlow { Triple(windowState.size, windowState.position, windowState.placement == WindowPlacement.Floating && !windowState.isMinimized && !wantFull && !mini) }
+                        .collectLatest { (size, at, normal) -> if (normal) { delay(400); usual = size to at } }
+                }
+                LaunchedEffect(window) { if (raise) { raise = false; window.toFront() } }
                 LaunchedEffect(wantFull) {
                     if (wantFull) fullscreenWindow.enter(window.windowHandle) else fullscreenWindow.leave(window.windowHandle)
                 }
