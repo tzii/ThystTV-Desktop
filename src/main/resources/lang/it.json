@@ -998,5 +998,21 @@
 "selected folder": "cartella scelta",
 "Couldn’t open this folder. Choose a readable, writable local folder.": "Impossibile aprire questa cartella. Scegli una cartella locale leggibile e scrivibile.",
 "Turn off on this device": "Disattiva su questo dispositivo",
-"Choose folder": "Scegli cartella"
+"Choose folder": "Scegli cartella",
+"The chat couldn’t be read.": "Impossibile leggere la chat.",
+"Reading the chat… {0}%": "Lettura della chat… {0}%",
+"This recording has no chat.": "Questa registrazione non ha chat.",
+"The chat was about the same all the time.": "La chat è stata più o meno uguale per tutto il tempo.",
+"When people wrote the most": "Quando si è scritto di più",
+"{0}× the usual chat": "{0}× la chat abituale",
+"{0} streams start soon": "{0} dirette iniziano tra poco",
+"{0} starts at {1}": "{0} inizia alle {1}",
+"Today": "Oggi",
+"Tomorrow": "Domani",
+"Open the channel": "Apri il canale",
+"Don’t remind me": "Non ricordarmelo",
+"Remind me 5 minutes before, if ThystTV is running": "Ricordamelo 5 minuti prima, se ThystTV è aperto",
+"Now": "Adesso",
+"Schedule": "Programma",
+"None of the channels you follow has announced a stream.": "Nessuno dei canali che segui ha annunciato una diretta."
 }

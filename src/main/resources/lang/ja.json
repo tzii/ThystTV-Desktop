@@ -998,5 +998,21 @@
 "selected folder": "選択したフォルダー",
 "Couldn’t open this folder. Choose a readable, writable local folder.": "このフォルダーを開けませんでした。読み書きできるローカルフォルダーを選んでください。",
 "Turn off on this device": "この端末でオフにする",
-"Choose folder": "フォルダーを選択"
+"Choose folder": "フォルダーを選択",
+"The chat couldn’t be read.": "チャットを読み込めませんでした。",
+"Reading the chat… {0}%": "チャットを読み込み中… {0}%",
+"This recording has no chat.": "この録画にはチャットがありません。",
+"The chat was about the same all the time.": "チャットの勢いは終始ほぼ同じでした。",
+"When people wrote the most": "書き込みが最も多かった場面",
+"{0}× the usual chat": "普段の{0}倍のチャット",
+"{0} streams start soon": "まもなく{0}件の配信が始まります",
+"{0} starts at {1}": "{0}の配信は{1}開始です",
+"Today": "今日",
+"Tomorrow": "明日",
+"Open the channel": "チャンネルを開く",
+"Don’t remind me": "通知しない",
+"Remind me 5 minutes before, if ThystTV is running": "5分前に通知（ThystTVの起動中のみ）",
+"Now": "今",
+"Schedule": "スケジュール",
+"None of the channels you follow has announced a stream.": "フォロー中のチャンネルに配信予定はありません。"
 }

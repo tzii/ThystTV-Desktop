@@ -998,5 +998,21 @@
 "selected folder": "المجلد المختار",
 "Couldn’t open this folder. Choose a readable, writable local folder.": "تعذّر فتح هذا المجلد. اختر مجلدًا محليًا قابلًا للقراءة والكتابة.",
 "Turn off on this device": "إيقاف على هذا الجهاز",
-"Choose folder": "اختيار المجلد"
+"Choose folder": "اختيار المجلد",
+"The chat couldn’t be read.": "تعذّرت قراءة الدردشة.",
+"Reading the chat… {0}%": "جارٍ قراءة الدردشة… {0}%",
+"This recording has no chat.": "لا توجد دردشة لهذا التسجيل.",
+"The chat was about the same all the time.": "كانت الدردشة متقاربة طوال الوقت.",
+"When people wrote the most": "متى كتب الناس أكثر",
+"{0}× the usual chat": "{0}× الدردشة المعتادة",
+"{0} streams start soon": "بثوث تبدأ قريبًا: {0}",
+"{0} starts at {1}": "{0} يبدأ في {1}",
+"Today": "اليوم",
+"Tomorrow": "غدًا",
+"Open the channel": "فتح القناة",
+"Don’t remind me": "لا تذكّرني",
+"Remind me 5 minutes before, if ThystTV is running": "ذكّرني قبل 5 دقائق إذا كان ThystTV يعمل",
+"Now": "الآن",
+"Schedule": "الجدول",
+"None of the channels you follow has announced a stream.": "لم تعلن أي قناة تتابعها عن بث."
 }

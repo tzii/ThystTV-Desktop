@@ -998,5 +998,21 @@
 "selected folder": "выбранная папка",
 "Couldn’t open this folder. Choose a readable, writable local folder.": "Не удалось открыть эту папку. Выберите папку на компьютере, доступную для чтения и записи.",
 "Turn off on this device": "Выключить на этом устройстве",
-"Choose folder": "Выбрать папку"
+"Choose folder": "Выбрать папку",
+"The chat couldn’t be read.": "Не удалось прочитать чат.",
+"Reading the chat… {0}%": "Чтение чата… {0}%",
+"This recording has no chat.": "У этой записи нет чата.",
+"The chat was about the same all the time.": "Активность чата почти не менялась.",
+"When people wrote the most": "Когда писали больше всего",
+"{0}× the usual chat": "{0}× от обычного чата",
+"{0} streams start soon": "Скоро начнутся трансляции: {0}",
+"{0} starts at {1}": "{0}: начало в {1}",
+"Today": "Сегодня",
+"Tomorrow": "Завтра",
+"Open the channel": "Открыть канал",
+"Don’t remind me": "Не напоминать",
+"Remind me 5 minutes before, if ThystTV is running": "Напомнить за 5 минут, если ThystTV запущен",
+"Now": "Сейчас",
+"Schedule": "Расписание",
+"None of the channels you follow has announced a stream.": "Ни один из отслеживаемых каналов не объявил трансляцию."
 }

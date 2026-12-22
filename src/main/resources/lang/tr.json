@@ -998,5 +998,21 @@
 "selected folder": "seçilen klasör",
 "Couldn’t open this folder. Choose a readable, writable local folder.": "Bu klasör açılamadı. Okunabilen ve yazılabilen yerel bir klasör seç.",
 "Turn off on this device": "Bu cihazda kapat",
-"Choose folder": "Klasör seç"
+"Choose folder": "Klasör seç",
+"The chat couldn’t be read.": "Sohbet okunamadı.",
+"Reading the chat… {0}%": "Sohbet okunuyor… %{0}",
+"This recording has no chat.": "Bu kaydın sohbeti yok.",
+"The chat was about the same all the time.": "Sohbet baştan sona aşağı yukarı aynıydı.",
+"When people wrote the most": "En çok yazılan anlar",
+"{0}× the usual chat": "Normalin {0} katı sohbet",
+"{0} streams start soon": "{0} yayın birazdan başlıyor",
+"{0} starts at {1}": "{0} saat {1} yayında",
+"Today": "Bugün",
+"Tomorrow": "Yarın",
+"Open the channel": "Kanalı aç",
+"Don’t remind me": "Hatırlatma",
+"Remind me 5 minutes before, if ThystTV is running": "ThystTV çalışıyorsa 5 dakika önce hatırlat",
+"Now": "Şimdi",
+"Schedule": "Yayın takvimi",
+"None of the channels you follow has announced a stream.": "Takip ettiğin kanalların hiçbiri yayın duyurmadı."
 }

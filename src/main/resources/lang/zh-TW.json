@@ -998,5 +998,21 @@
 "selected folder": "所選資料夾",
 "Couldn’t open this folder. Choose a readable, writable local folder.": "無法開啟此資料夾。請選擇可讀寫的本機資料夾。",
 "Turn off on this device": "在這台裝置上關閉",
-"Choose folder": "選擇資料夾"
+"Choose folder": "選擇資料夾",
+"The chat couldn’t be read.": "無法讀取聊天。",
+"Reading the chat… {0}%": "正在讀取聊天… {0}%",
+"This recording has no chat.": "此錄影沒有聊天。",
+"The chat was about the same all the time.": "聊天熱度始終差不多。",
+"When people wrote the most": "發言最多的時刻",
+"{0}× the usual chat": "平時聊天的 {0} 倍",
+"{0} streams start soon": "{0} 場直播即將開始",
+"{0} starts at {1}": "{0} 將於 {1} 開播",
+"Today": "今天",
+"Tomorrow": "明天",
+"Open the channel": "開啟頻道",
+"Don’t remind me": "不提醒我",
+"Remind me 5 minutes before, if ThystTV is running": "提前 5 分鐘提醒（需 ThystTV 正在執行）",
+"Now": "現在",
+"Schedule": "時間表",
+"None of the channels you follow has announced a stream.": "你追隨的頻道都沒有預告直播。"
 }

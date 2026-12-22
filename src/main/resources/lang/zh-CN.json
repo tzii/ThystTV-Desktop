@@ -998,5 +998,21 @@
 "selected folder": "所选文件夹",
 "Couldn’t open this folder. Choose a readable, writable local folder.": "无法打开此文件夹。请选择可读写的本地文件夹。",
 "Turn off on this device": "在本设备上关闭",
-"Choose folder": "选择文件夹"
+"Choose folder": "选择文件夹",
+"The chat couldn’t be read.": "无法读取聊天。",
+"Reading the chat… {0}%": "正在读取聊天… {0}%",
+"This recording has no chat.": "此录像没有聊天。",
+"The chat was about the same all the time.": "聊天热度始终差不多。",
+"When people wrote the most": "发言最多的时刻",
+"{0}× the usual chat": "平时聊天的 {0} 倍",
+"{0} streams start soon": "{0} 场直播即将开始",
+"{0} starts at {1}": "{0} 将于 {1} 开播",
+"Today": "今天",
+"Tomorrow": "明天",
+"Open the channel": "打开频道",
+"Don’t remind me": "不提醒我",
+"Remind me 5 minutes before, if ThystTV is running": "提前 5 分钟提醒（需 ThystTV 正在运行）",
+"Now": "现在",
+"Schedule": "日程",
+"None of the channels you follow has announced a stream.": "你关注的频道都没有预告直播。"
 }

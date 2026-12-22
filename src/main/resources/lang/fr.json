@@ -998,5 +998,21 @@
 "selected folder": "dossier choisi",
 "Couldn’t open this folder. Choose a readable, writable local folder.": "Impossible d’ouvrir ce dossier. Choisis un dossier local accessible en lecture et en écriture.",
 "Turn off on this device": "Désactiver sur cet appareil",
-"Choose folder": "Choisir un dossier"
+"Choose folder": "Choisir un dossier",
+"The chat couldn’t be read.": "Impossible de lire le chat.",
+"Reading the chat… {0}%": "Lecture du chat… {0} %",
+"This recording has no chat.": "Cet enregistrement n’a pas de chat.",
+"The chat was about the same all the time.": "Le chat est resté à peu près stable tout du long.",
+"When people wrote the most": "Quand on a le plus écrit",
+"{0}× the usual chat": "{0}× le chat habituel",
+"{0} streams start soon": "{0} streams commencent bientôt",
+"{0} starts at {1}": "{0} commence à {1}",
+"Today": "Aujourd’hui",
+"Tomorrow": "Demain",
+"Open the channel": "Ouvrir la chaîne",
+"Don’t remind me": "Ne pas me le rappeler",
+"Remind me 5 minutes before, if ThystTV is running": "Me le rappeler 5 minutes avant, si ThystTV est ouvert",
+"Now": "Maintenant",
+"Schedule": "Programme",
+"None of the channels you follow has announced a stream.": "Aucune des chaînes que vous suivez n’a annoncé de stream."
 }

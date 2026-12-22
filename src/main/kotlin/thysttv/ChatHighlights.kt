@@ -210,7 +210,7 @@ internal fun HighlightsList(state: ChatHighlights.State, retry: () -> Unit, onJu
         state.moments.isEmpty() -> tr("The chat was about the same all the time.")
         else -> tr("When people wrote the most")
     }, note, color = look.quiet, style = ThystType.caption)
-    if (state.failed) DropdownMenuItem({ Text(tr("Try again")) }, retry, MenuRow)
+    if (state.failed) DropdownMenuItem({ Text(tr("Retry")) }, retry, MenuRow)
     for (moment in state.moments) DropdownMenuItem(
         { Text(clockText(moment.positionMillis) + "   " + tr("{0}× the usual chat", "%.1f".format(textLocale, moment.times)), style = ThystType.bodySmall) },
         { onJump(moment.positionMillis) }, MenuRow,

@@ -998,5 +998,21 @@
 "selected folder": "cartafol escollido",
 "Couldn’t open this folder. Choose a readable, writable local folder.": "Non se puido abrir este cartafol. Escolle un cartafol local con permisos de lectura e escritura.",
 "Turn off on this device": "Desactivar neste dispositivo",
-"Choose folder": "Escoller cartafol"
+"Choose folder": "Escoller cartafol",
+"The chat couldn’t be read.": "Non se puido ler o chat.",
+"Reading the chat… {0}%": "Lendo o chat… {0} %",
+"This recording has no chat.": "Esta gravación non ten chat.",
+"The chat was about the same all the time.": "O chat estivo máis ou menos igual todo o tempo.",
+"When people wrote the most": "Cando se escribiu máis",
+"{0}× the usual chat": "{0}× o chat habitual",
+"{0} streams start soon": "{0} directos comezan axiña",
+"{0} starts at {1}": "{0} comeza ás {1}",
+"Today": "Hoxe",
+"Tomorrow": "Mañá",
+"Open the channel": "Abrir a canle",
+"Don’t remind me": "Non mo lembrar",
+"Remind me 5 minutes before, if ThystTV is running": "Lembrarmo 5 minutos antes, se ThystTV está aberto",
+"Now": "Agora",
+"Schedule": "Calendario",
+"None of the channels you follow has announced a stream.": "Ningunha das canles que segues anunciou un directo."
 }

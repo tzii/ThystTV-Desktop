@@ -998,5 +998,21 @@
 "selected folder": "folder terpilih",
 "Couldn’t open this folder. Choose a readable, writable local folder.": "Folder ini tidak bisa dibuka. Pilih folder lokal yang bisa dibaca dan ditulis.",
 "Turn off on this device": "Matikan di perangkat ini",
-"Choose folder": "Pilih folder"
+"Choose folder": "Pilih folder",
+"The chat couldn’t be read.": "Chat tidak dapat dibaca.",
+"Reading the chat… {0}%": "Membaca chat… {0}%",
+"This recording has no chat.": "Rekaman ini tidak punya chat.",
+"The chat was about the same all the time.": "Chat kurang lebih sama sepanjang waktu.",
+"When people wrote the most": "Saat orang paling banyak menulis",
+"{0}× the usual chat": "{0}× chat biasanya",
+"{0} streams start soon": "{0} stream segera dimulai",
+"{0} starts at {1}": "{0} mulai pukul {1}",
+"Today": "Hari ini",
+"Tomorrow": "Besok",
+"Open the channel": "Buka channel",
+"Don’t remind me": "Jangan ingatkan saya",
+"Remind me 5 minutes before, if ThystTV is running": "Ingatkan 5 menit sebelumnya, jika ThystTV berjalan",
+"Now": "Sekarang",
+"Schedule": "Jadwal",
+"None of the channels you follow has announced a stream.": "Tidak ada channel yang kamu ikuti yang mengumumkan stream."
 }
