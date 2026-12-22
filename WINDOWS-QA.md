@@ -12,11 +12,21 @@ Use the exact ZIP that will be shared. Note its SHA-256, the Windows version, GP
 8. **Twitch's own chat:** open a live stream and choose **Twitch chat** next to the player. The window opens at the side and asks to sign in to Twitch. After signing in, Channel Points show and a poll or prediction takes a vote. A link opens in the browser. Close and reopen it: still signed in. Closing the app closes it. **Forget it** in Settings signs it out.
 9. **Looks and backup:** try each theme, with a stream open too. Save a backup, change a setting and a follow, restore the backup: after the restart both are as before.
 10. **Update:** with an older ZIP, choose **Check for updates** and install the newer version. The app restarts as that version with follows and settings kept.
-11. **Trouble:** cancel a sign-in, close the player while it loads, disconnect the network during playback, and open a channel that is offline. Each leaves a clear message and a way back.
+11. **Rewind on disk:** set **Rewind live streams** to 30 minutes, open a stream, wait a few minutes and go back to the start of the bar. It plays, and **Go live** returns. After leaving the stream, its file is gone.
+12. **Language:** choose another language in Settings. Every page follows at once, without cut-off buttons. Try Arabic too: sentences with names and numbers keep their order.
+13. **Moderating, with a test account that is a moderator in a test room:** sign in with **Allow moderating**. Time out another test account from its message's card and with `/timeout`, undo it, and turn slow mode on and off.
+14. **Trouble:** cancel a sign-in, close the player while it loads, disconnect the network during playback, and open a channel that is offline. Each leaves a clear message and a way back.
 
 ## Results
 
 These name the steps by the numbers above.
+
+**22 December 2026, runs from source of the changes after 0.6.0**, Windows 11 (26300), 150% scale, one monitor. No ZIP was made:
+
+- Step 11 passes in the test suite with a real stream: it played on 54 seconds behind, and the file was gone after closing.
+- Step 12: German on most pages; Russian, Arabic and Japanese on the settings, stats and stream pages. The other languages were not looked at.
+- Step 13 is open: it needs test accounts. The commands were only tested with sample answers.
+- On a live stream, Windows's media controls show title and channel. Messages over the video disappear after 10 seconds.
 
 **20 December 2026, the ZIP of the 0.6.0 draft release** (SHA-256 `746ab40c57cf45259f36014e3d4e081ec59b751a9d6fa8532b1bb541b67777f1`), Windows 11 (26300), 150% scale, one monitor:
 

@@ -12,16 +12,19 @@ ThystTV for Windows x64. Watch Twitch streams, recordings and clips in a native 
 
 ## What it does
 
-- **Live streams:** quality that adapts to your connection (**Auto**) or one you pick, rewind into what has been loaded, or from the start of the stream's recording if the channel publishes one, and **Go live** to return. Viewer count, title and category stay current. Raids can be followed automatically.
+- **Live streams:** quality that adapts to your connection (**Auto**) or one you pick, and rewinding: a few minutes, or up to four hours if you let it use the disk while you watch (**Settings**, **Playback**), or from the start of the stream's recording if the channel publishes one. **Watch the last…** goes back 30 seconds to 5 minutes, and **Go live** returns. Viewer count, title and category stay current. Raids can be followed automatically.
 - **Ad blocking:** switch on **Block ads** in **Settings** or in the player’s settings menu, and live streams open through a public server in a country where Twitch shows no ads. If one doesn’t work or an ad gets through, the next is asked; if none works, Twitch’s own stream plays. Off by default, see [What leaves your PC](#what-leaves-your-pc).
 - **Channel information:** click the channel’s name in the player for its description, links and panels.
-- **Finding something:** sort and filter streams by language and tag, and keep filters you use often. Search channels, live streams, videos or games. Channel pages have videos, clips, the channel's panels and its team; categories have live streams, videos and clips. **New videos** lists the latest from everyone you follow.
-- **Recordings and clips:** resume where you stopped, chapters, speed, and the recorded chat in time with the video.
-- **Floating chat:** drag it anywhere on the video and pull its corner to resize it. Its bar only shows while the pointer is on it. Clear, Shade or Solid background. The **Aa** button on the bar changes the background, the text size and what is shown while you watch. The message box can be switched off there too; **Reply** and **Mention** still open it for one message. Badges, animated emotes, 7TV, BTTV and FFZ, and 7TV name colors. Click a message to see who wrote it. Signed in, you can write, reply and pick emotes from a list. Polls and predictions show above it. To vote or use Channel Points, open **Twitch chat** next to the player.
+- **Finding something:** sort and filter streams by language and tag, and keep filters you use often. Search channels, live streams, videos or games. Channel pages have videos, clips, the channel's panels and its team; categories have live streams, videos and clips. **Similar** lists channels like this one. **New videos** lists the latest from everyone you follow.
+- **Recordings and clips:** resume where you stopped, preview pictures on the seek bar, chapters, speed, and the recorded chat in time with the video.
+- **Picture:** fit, fill or stretch it. Ctrl and the mouse wheel zoom in. Media keys and Windows's media controls work.
+- **Floating chat:** drag it anywhere on the video and pull its corner to resize it. Its bar only shows while the pointer is on it. Clear, Shade or Solid background. The **Aa** button on the bar changes the background, the text and emote size and what is shown while you watch; messages can also fade after 10 seconds. The message box can be switched off there too; **Reply** and **Mention** still open it for one message. Badges, animated emotes, 7TV, BTTV and FFZ, and 7TV name colors. Click a message to see who wrote it, an emote to see where it comes from, or a reply to see the whole conversation. Signed in, you can write, reply and pick emotes from a list. Polls and predictions show above it. To vote or use Channel Points, open **Twitch chat** next to the player.
+- **Moderating:** in channels where you're a moderator, commands such as `/timeout`, `/ban` and `/slow` work, and a message's card can delete it or time out its writer. Allow it when you sign in.
 - **Sound and captions:** **Even sound** makes quiet parts louder and loud parts quieter. **CC** appears when a channel sends captions.
 - **Spoiler Shield:** hides titles, previews, chapters and video length, everywhere or per channel and category, with a time limit if you like.
 - **Downloads:** save a recording, part of one, or a clip, or record a live stream, also by waiting until a channel goes live. Chat is saved next to it and plays back in the app.
-- **The rest:** audio-only and chat-only modes, mini player, channel switcher, sleep timer, saved items, history, watch stats, and notices when followed channels go live (off by default, only while the app is open).
+- **The rest:** audio-only and chat-only modes, mini player with or without chat, channel switcher, sleep timer, saved items, history, watch stats, and notices when followed channels go live (off by default, only while the app is open, and single channels can be left out).
+- **Languages:** English, Arabic, Chinese (simplified and traditional), French, Galician, German, Indonesian, Italian, Japanese, Portuguese, Russian, Spanish and Turkish. It starts in the language of Windows; **Settings** changes it. Native speakers haven't checked the translations yet, so corrections are welcome.
 - **Looks, backups, updates:** dark, black, light or like Windows. A backup file holds follows, history, progress and settings, but not the sign-in. Updates come from this project's GitHub releases.
 - **Local files:** **Open file** plays videos from your PC with the same player, resume and optional chat replay.
 
@@ -43,7 +46,7 @@ ThystTV for Windows x64. Watch Twitch streams, recordings and clips in a native 
 
 Signing in adds your Twitch follows, sending chat messages and creating clips. Choose **Sign in**, then **Sign in with a code**, and confirm the code on twitch.tv. The sign-in is renewed by itself; Twitch ends it when ThystTV hasn't been used for 30 days.
 
-The app never sees your password. What it may do is limited to what you tick: reading chat and sending chat are separate choices. The sign-in is stored encrypted for your Windows user; **Sign out** removes it and tells Twitch to cancel it.
+The app never sees your password. What it may do is limited to what you tick: reading chat, sending chat and moderating are separate choices. The sign-in is stored encrypted for your Windows user; **Sign out** removes it and tells Twitch to cancel it.
 
 Your own Client ID works too: register a **Public** application in the [Twitch developer console](https://dev.twitch.tv/console/apps) with the redirect `http://localhost:37417/callback`, or set `THYSTTV_TWITCH_CLIENT_ID`.
 
@@ -60,7 +63,7 @@ There is no ThystTV server, tracking or telemetry. The app talks to Twitch and, 
 
 Each can be turned off in **Settings**, the 7TV name colors also on their own. With **Block ads** on, the server that is asked sees your IP address and which channels you open, but not your account; the video still comes from Twitch. These servers (`luminous.dev`, `nadeko.net` and `cdn-perfprod.com`) are run by others, not by this project. The same goes for a playlist proxy of your own. GitHub is asked for a newer version only when you choose **Check for updates** or turn on the weekly check.
 
-Follows, searches, history, watch stats, progress and settings stay on this PC, in `%LOCALAPPDATA%\ThystTV-Preview`. If you use the window with Twitch's own chat, its browser data is there too. Links you click in it open in your browser.
+Follows, searches, history, watch stats, progress and settings stay on this PC, in `%LOCALAPPDATA%\ThystTV-Preview`. What is kept on the disk for rewinding a live stream is deleted when you leave the stream. If you use the window with Twitch's own chat, its browser data is there too. Links you click in it open in your browser.
 
 Browsing and playback use the same undocumented Twitch interface as Twitch's website, without your account even while you are signed in. A change at Twitch can break them. Signing in uses Twitch's official interface for your follows, chat, emotes and clips. Ads play as Twitch sends them unless you turn on **Block ads**, which Twitch doesn’t want.
 
