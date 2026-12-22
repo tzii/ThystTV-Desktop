@@ -14,16 +14,19 @@ ThystTV for Windows x64. Watch Twitch streams, recordings and clips in a native 
 
 - **Live streams:** quality that adapts to your connection (**Auto**) or one you pick, and rewinding: a few minutes, or up to four hours if you let it use the disk while you watch (**Settings**, **Playback**), or from the start of the stream's recording if the channel publishes one. **Watch the last…** goes back 30 seconds to 5 minutes, and **Go live** returns. Viewer count, title and category stay current. Raids can be followed automatically.
 - **Ad blocking:** switch on **Block ads** in **Settings** or in the player’s settings menu, and live streams open through a public server in a country where Twitch shows no ads. If one doesn’t work or an ad gets through, the next is asked; if none works, Twitch’s own stream plays. Off by default, see [What leaves your PC](#what-leaves-your-pc).
+- **Several streams at once:** up to four, all the same size or one large, with the sound and chat of the one you click. Each loads only the quality its size needs. Choose **Watch with other streams…** in the menu of a stream or **Watch several streams at once** in the player.
 - **Channel information:** click the channel’s name in the player for its description, links and panels.
 - **Finding something:** sort and filter streams by language and tag, and keep filters you use often. Search channels, live streams, videos or games. Channel pages have videos, clips, the channel's panels and its team; categories have live streams, videos and clips. **Similar** lists channels like this one. **New videos** lists the latest from everyone you follow.
-- **Recordings and clips:** resume where you stopped, preview pictures on the seek bar, chapters, speed, and the recorded chat in time with the video.
+- **Recordings and clips:** resume where you stopped, preview pictures on the seek bar, chapters, speed, and the recorded chat in time with the video. The magnifier searches that chat for a word or a name and jumps to the moment.
 - **Picture:** fit, fill or stretch it. Ctrl and the mouse wheel zoom in. Media keys and Windows's media controls work.
 - **Floating chat:** drag it anywhere on the video and pull its corner to resize it. Its bar only shows while the pointer is on it. Clear, Shade or Solid background. The **Aa** button on the bar changes the background, the text and emote size and what is shown while you watch; messages can also fade after 10 seconds. The message box can be switched off there too; **Reply** and **Mention** still open it for one message. Badges, animated emotes, 7TV, BTTV and FFZ, and 7TV name colors. Click a message to see who wrote it, an emote to see where it comes from, or a reply to see the whole conversation. Signed in, you can write, reply and pick emotes from a list. Polls and predictions show above it. To vote or use Channel Points, open **Twitch chat** next to the player.
+- **Your chat:** messages with your name or words you choose stand out, and words or people can be hidden. That works in every channel and signed out too, and nobody else notices.
 - **Moderating:** in channels where you're a moderator, commands such as `/timeout`, `/ban` and `/slow` work, and a message's card can delete it or time out its writer. Allow it when you sign in.
 - **Sound and captions:** **Even sound** makes quiet parts louder and loud parts quieter. **CC** appears when a channel sends captions.
 - **Spoiler Shield:** hides titles, previews, chapters and video length, everywhere or per channel and category, with a time limit if you like.
-- **Downloads:** save a recording, part of one, or a clip, or record a live stream, also by waiting until a channel goes live. Chat is saved next to it and plays back in the app.
-- **The rest:** audio-only and chat-only modes, mini player with or without chat, channel switcher, sleep timer, saved items, history, watch stats, and notices when followed channels go live (off by default, only while the app is open, and single channels can be left out).
+- **Downloads:** save a recording, part of one, or a clip, or record a live stream, also by waiting until a channel goes live, or every stream of a channel. Chat is saved next to it and plays back in the app.
+- **Next to the clock:** ThystTV can keep running when you close its window, for notices and recordings, and start with Windows. Both are off by default. Without its window it does nothing but look for streams once in a while.
+- **The rest:** audio-only and chat-only modes, mini player with or without chat, channel switcher, sleep timer, saved items, history, watch stats, and notices when followed channels go live (off by default, only while the app is running, and single channels can be left out).
 - **Languages:** English, Arabic, Chinese (simplified and traditional), French, Galician, German, Indonesian, Italian, Japanese, Portuguese, Russian, Spanish and Turkish. It starts in the language of Windows; **Settings** changes it. Native speakers haven't checked the translations yet, so corrections are welcome.
 - **Looks, backups, updates:** dark, black, light or like Windows. A backup file holds follows, history, progress and settings, but not the sign-in. Updates come from this project's GitHub releases.
 - **Local files:** **Open file** plays videos from your PC with the same player, resume and optional chat replay.
@@ -38,9 +41,13 @@ ThystTV for Windows x64. Watch Twitch streams, recordings and clips in a native 
 | M | Mute |
 | F, F11 | Fullscreen |
 | I | Mini player |
+| S | Save a picture of the video, without chat, to `Pictures\ThystTV` |
+| 1 to 4 | Hear that stream, when watching several |
 | Esc | Leave fullscreen |
 | Ctrl+F | Search |
 | Ctrl+O | Open a file |
+
+The letters can be changed under **Settings**, **Keys**.
 
 ## Signing in
 

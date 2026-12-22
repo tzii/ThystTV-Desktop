@@ -15,7 +15,11 @@ Use the exact ZIP that will be shared. Note its SHA-256, the Windows version, GP
 11. **Rewind on disk:** set **Rewind live streams** to 30 minutes, open a stream, wait a few minutes and go back to the start of the bar. It plays, and **Go live** returns. After leaving the stream, its file is gone.
 12. **Language:** choose another language in Settings. Every page follows at once, without cut-off buttons. Try Arabic too: sentences with names and numbers keep their order.
 13. **Moderating, with a test account that is a moderator in a test room:** sign in with **Allow moderating**. Time out another test account from its message's card and with `/timeout`, undo it, and turn slow mode on and off.
-14. **Trouble:** cancel a sign-in, close the player while it loads, disconnect the network during playback, and open a channel that is offline. Each leaves a clear message and a way back.
+14. **Several streams:** open a stream, choose **Watch several streams at once** and add three more. Click each: sound and chat follow. Try one large, fullscreen, the mini player, pause, and minimizing. Every picture stays sharp for its size, and leaving goes back to the library.
+15. **Next to the clock:** turn on **Keep running when I close the window** and **Start with Windows**. Close the window during fullscreen and from the mini player: a click on the icon next to the clock opens it in its usual size, and so does opening ThystTV again. Sign out of Windows and in: ThystTV is next to the clock, without a window. **Close ThystTV** in the icon's menu ends it. Turn both off: Windows no longer lists it under startup apps.
+16. **Recording every stream:** choose it in the **Record** dialog of a channel that is offline, close the window and wait until it goes live. The recording starts within two minutes, and the channel's next stream is recorded too. End ThystTV in the Task Manager while it records: at the next two starts the recording is in the list and plays.
+17. **Chat and keys:** hide a word and a person, and add a word that stands out. Search the chat of a long recording and jump to a message. Change a key, and save a picture with **S**: the picture has no chat on it.
+18. **Trouble:** cancel a sign-in, close the player while it loads, disconnect the network during playback, and open a channel that is offline. Each leaves a clear message and a way back.
 
 ## Results
 
@@ -26,6 +30,10 @@ These name the steps by the numbers above.
 - Step 11 passes in the test suite with a real stream: it played on 54 seconds behind, and the file was gone after closing.
 - Step 12: German on most pages; Russian, Arabic and Japanese on the settings, stats and stream pages. The other languages were not looked at.
 - Step 13 is open: it needs test accounts. The commands were only tested with sample answers.
+- Step 14 passes with four real streams.
+- Step 15: closing to the clock and coming back by the icon and by a second start pass, also from the mini player, fullscreen and a maximized window. The icon was clicked by the test driver, not by hand. PACKAGE
+- Step 16: a recording started by itself with the window closed. Ending the app during it lost the recording from the list at the second start after that; that is fixed, and the lost one came back.
+- Step 17 passes, with a recording of seven hours and with a saved one.
 - On a live stream, Windows's media controls show title and channel. Messages over the video disappear after 10 seconds.
 
 **20 December 2026, the ZIP of the 0.6.0 draft release** (SHA-256 `746ab40c57cf45259f36014e3d4e081ec59b751a9d6fa8532b1bb541b67777f1`), Windows 11 (26300), 150% scale, one monitor:
