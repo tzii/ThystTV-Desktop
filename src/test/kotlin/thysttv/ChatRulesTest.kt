@@ -12,6 +12,15 @@ class ChatRulesTest {
         for (text in listOf("a cat!", "CAT", "that was a Good Game", "winners", "wins", "running", "learn c++ now", "в ЛЕС", "大草原", "a.b")) assertTrue(finder.finds(text), text)
         for (text in listOf("concat", "cats", "goodgame", "unwind", "ingot", "лесом", "axb", "")) assertFalse(finder.finds(text), text)
         assertFalse(WordFinder(emptyList()).finds("cat"))
+        val pieces = WordFinder(listOf("a**b*c", "x*yy*yz"))
+        for (text in listOf("abc", "a_b_c", "aabbcc", "xyyyz", "x yy abbc")) assertTrue(pieces.finds(text), text)
+        for (text in listOf("ab c", "acb", "abcd", "xyyz")) assertFalse(pieces.finds(text), text)
+    }
+
+    @Test fun manyStarsInARuleStayQuick() {
+        val finder = WordFinder(listOf("a*a*a*a*a*a*b", "*a*a*a*c*"))
+        val time = kotlin.time.measureTime { assertFalse(finder.finds("a".repeat(500))) }
+        assertTrue(time.inWholeMilliseconds < 1_000, "$time")
     }
 
     @Test fun messagesAreHiddenOrStandOut() {
@@ -30,7 +39,7 @@ class ChatRulesTest {
         val sieve = ChatSieve(ChatRules(people = listOf("troll"), marked = listOf("hi")))
         val answers = listOf(line("1", "hi").copy(reply = ChatQuote("troll", "Troll", "bait", "0", "0")), line("2", "hi").copy(reply = ChatQuote("bob", "Bob", "hello", "0", "0")))
         val shown = sieve.shown(answers)
-        assertEquals(listOf("", "hello"), shown.map { it.reply?.text })
+        assertEquals(listOf("" to "", "Bob" to "hello"), shown.map { it.reply!!.author to it.reply!!.text })
         assertEquals("0", shown[0].reply?.thread)
         assertTrue(shown.all(sieve::marks))
         // Nothing is made anew, so nothing is drawn again.

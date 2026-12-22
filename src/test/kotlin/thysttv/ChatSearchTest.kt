@@ -39,6 +39,10 @@ class ChatSearchTest {
         search.load(3_600_000)
         assertTrue(search.progress.value.gaps)
         assertEquals(listOf(0L, 2_000_000L, 3_000_000L), search.Finder("hello", ChatSieve(ChatRules())).find(Long.MAX_VALUE).map { it.replayPositionMs })
+        broken = 0L..-1L
+        search.load(3_600_000)
+        assertFalse(search.progress.value.gaps)
+        assertEquals(chat.size, search.Finder("bob", ChatSieve(ChatRules())).find(Long.MAX_VALUE).size)
     }
 
     @Test fun hiddenPeopleStayHidden() {

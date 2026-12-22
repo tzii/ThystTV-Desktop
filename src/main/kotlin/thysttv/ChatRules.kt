@@ -72,7 +72,14 @@ internal class ChatRulesStore(private val file: Path = LocalData.path("chat-rule
  */
 internal class WordFinder(words: List<String>) {
     private val pattern = words.takeIf { it.isNotEmpty() }?.sortedByDescending { it.length }?.joinToString("|") { word ->
-        val core = word.trim('*').split('*').joinToString("[\\p{L}\\p{N}_]*") { Regex.escape(it) }
+        // The first place where a piece fits is as good as any later one, so all but the last never look for another.
+        // Otherwise a rule with several * could keep the window busy for minutes with one long message.
+        val pieces = word.split('*').filter { it.isNotEmpty() }
+        val core = pieces.withIndex().joinToString("") { (at, piece) -> when (at) {
+            0 -> Regex.escape(piece)
+            pieces.lastIndex -> "[\\p{L}\\p{N}_]*?" + Regex.escape(piece)
+            else -> "(?>[\\p{L}\\p{N}_]*?" + Regex.escape(piece) + ")"
+        } }
         val before = if (word.startsWith('*') || !bordered(word.trim('*').first())) "" else "(?<![\\p{L}\\p{N}_])"
         val after = if (word.endsWith('*') || !bordered(word.trim('*').last())) "" else "(?![\\p{L}\\p{N}_])"
         "$before$core$after"
@@ -103,7 +110,7 @@ internal class ChatSieve(private val rules: ChatRules) {
             line.notice -> line
             hides(line.login, line.author, line.text) -> null
             // An answer to something hidden doesn't bring it back.
-            line.reply != null && line.reply.text.isNotEmpty() && hides(line.reply.login, line.reply.author, line.reply.text) -> line.copy(reply = line.reply.copy(text = ""))
+            line.reply != null && hides(line.reply.login, line.reply.author, line.reply.text) -> line.copy(reply = line.reply.copy(author = "", text = ""))
             else -> line
         }
         Seen(line, shown, shown != null && !line.notice && marked.finds(line.text)).also { seen[line.id] = it }

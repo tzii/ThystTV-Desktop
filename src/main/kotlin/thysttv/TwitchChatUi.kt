@@ -604,7 +604,8 @@ private fun ChatLineText(
         (if (row.removed) tr("Removed by a moderator") else row.label)?.let {
             Text(it, color = look.accent, fontSize = (size - 3).sp, lineHeight = size.sp, fontWeight = FontWeight.SemiBold, style = shadow.copy(textDecoration = null))
         }
-        if (quote) row.reply?.let { reply ->
+        // Without a name it is an answer to something hidden.
+        if (quote) row.reply?.takeIf { it.author.isNotEmpty() }?.let { reply ->
             val parentColor = look.readable(Color(defaultNameColor(reply.author) or 0xff000000.toInt()))
             Row(
                 Modifier.fillMaxWidth().height(IntrinsicSize.Min).then(if (onThread == null) Modifier else Modifier.pointerHoverIcon(PointerIcon.Hand)

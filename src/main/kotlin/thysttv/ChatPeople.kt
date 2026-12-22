@@ -125,7 +125,7 @@ internal fun ChatThreadCard(line: TwitchChatLine, lines: List<TwitchChatLine>, c
         }
         LazyColumn(Modifier.weight(1f, fill = false).fillMaxWidth(), reverseLayout = true, verticalArrangement = Arrangement.spacedBy(6.dp, Alignment.Bottom)) {
             items(thread.asReversed(), key = { it.id }) { message(it) }
-            thread.first().reply?.let { earlier -> item("earlier") { Text("${earlier.author}  ${earlier.text}", color = look.quiet, fontSize = 13.sp, lineHeight = 18.sp) } }
+            thread.first().reply?.takeIf { it.author.isNotEmpty() }?.let { earlier -> item("earlier") { Text("${earlier.author}  ${earlier.text}", color = look.quiet, fontSize = 13.sp, lineHeight = 18.sp) } }
         }
         val last = thread.lastOrNull { !it.removed }
         if (composing != null && last != null) ChatAction(tr("Reply to {0}", last.author)) { composing.answer(last); onClose() }

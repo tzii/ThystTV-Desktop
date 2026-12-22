@@ -148,12 +148,11 @@ internal fun ChatSearchPanel(
     // The length of a stream that goes on grows, but what is asked for now is what is there now.
     val length by rememberUpdatedState(lengthMillis)
     if (asked != null) LaunchedEffect(search) { search.load(length) }
-    val shielding by rememberUpdatedState(shielded)
-    LaunchedEffect(search, asked, rules.rules) {
+    LaunchedEffect(search, asked, rules.rules, shielded) {
         if (asked == null) { found = null; return@LaunchedEffect }
         delay(150)
         val finder = search.Finder(asked, ChatSieve(rules.rules))
-        val reached = (position ?: MutableStateFlow(0L)).map { if (shielding) it / 1_000 * 1_000 else Long.MAX_VALUE }.distinctUntilChanged()
+        val reached = (position ?: MutableStateFlow(0L)).map { if (shielded) it / 1_000 * 1_000 else Long.MAX_VALUE }.distinctUntilChanged()
         combine(search.progress, reached) { _, until -> until }.conflate().collect { until ->
             found = withContext(Dispatchers.Default) { finder.find(until) }
             // Everything that comes in meanwhile is one change.
