@@ -1,7 +1,12 @@
 package thysttv
 
+import androidx.compose.animation.core.animateFloatAsState
+import androidx.compose.animation.core.tween
 import androidx.compose.foundation.Canvas
+import androidx.compose.foundation.ExperimentalFoundationApi
 import androidx.compose.foundation.Image
+import androidx.compose.foundation.TooltipArea
+import androidx.compose.foundation.TooltipPlacement
 import androidx.compose.foundation.background
 import androidx.compose.foundation.border
 import androidx.compose.foundation.clickable
@@ -14,20 +19,20 @@ import androidx.compose.foundation.layout.*
 import androidx.compose.foundation.selection.selectable
 import androidx.compose.foundation.selection.selectableGroup
 import androidx.compose.foundation.shape.CircleShape
+import androidx.compose.foundation.shape.RoundedCornerShape
 import androidx.compose.material3.Text
 import androidx.compose.runtime.*
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.draw.clip
-import androidx.compose.ui.draw.drawBehind
 import androidx.compose.ui.draw.shadow
 import androidx.compose.ui.geometry.CornerRadius
 import androidx.compose.ui.geometry.Offset
 import androidx.compose.ui.geometry.Size
-import androidx.compose.ui.graphics.Brush
 import androidx.compose.ui.graphics.Color
 import androidx.compose.ui.graphics.FilterQuality
 import androidx.compose.ui.graphics.Shape
+import androidx.compose.ui.graphics.lerp
 import androidx.compose.ui.input.pointer.PointerIcon
 import androidx.compose.ui.input.pointer.pointerHoverIcon
 import androidx.compose.ui.input.pointer.pointerInput
@@ -39,9 +44,12 @@ import androidx.compose.ui.semantics.semantics
 import androidx.compose.ui.text.font.FontWeight
 import androidx.compose.ui.text.style.TextOverflow
 import androidx.compose.ui.unit.Dp
+import androidx.compose.ui.unit.DpOffset
+import androidx.compose.ui.unit.IntOffset
 import androidx.compose.ui.unit.dp
 import androidx.compose.ui.unit.sp
 import kotlin.math.abs
+import kotlin.math.roundToInt
 
 internal enum class ButtonVariant { Primary, Secondary, Subtle, Ghost, Danger }
 
@@ -67,31 +75,27 @@ internal fun TButton(
     val effectiveVariant = if (active && variant == ButtonVariant.Secondary) ButtonVariant.Primary else variant
 
     val background = when (effectiveVariant) {
-        ButtonVariant.Primary -> if (hover) look.accent.copy(alpha = 0.90f) else look.accent
+        // Ink on paper: the accent stays for what is chosen or running.
+        ButtonVariant.Primary -> if (hover) look.text.copy(alpha = 0.88f) else look.text
         ButtonVariant.Secondary -> if (hover || focus) look.controlHover else look.control
         ButtonVariant.Subtle -> when {
             active -> look.accentSubtle
-            hover || focus -> look.control
-            else -> look.card
+            // Lies on the page as well as on the frame.
+            hover || focus -> look.text.copy(alpha = .12f)
+            else -> look.text.copy(alpha = .07f)
         }
         ButtonVariant.Ghost -> when {
             active -> look.accentSubtle
-            hover || focus -> look.control.copy(alpha = 0.85f)
+            hover || focus -> look.text.copy(alpha = .09f)
             else -> Color.Transparent
         }
         ButtonVariant.Danger -> if (hover) look.live.copy(alpha = 0.9f) else look.live
     }
     val contentColor = when (effectiveVariant) {
-        ButtonVariant.Primary -> look.onAccent
+        ButtonVariant.Primary -> look.page
         ButtonVariant.Danger -> look.onLive
         ButtonVariant.Subtle, ButtonVariant.Ghost -> if (active) look.accent else look.text
         ButtonVariant.Secondary -> look.text
-    }
-    val borderColor = when {
-        focus -> look.accent
-        effectiveVariant == ButtonVariant.Subtle && active -> look.accent.copy(alpha = 0.55f)
-        effectiveVariant == ButtonVariant.Secondary || effectiveVariant == ButtonVariant.Subtle -> look.line
-        else -> Color.Transparent
     }
     val hPad = if (compact) 9.dp else 12.dp
     val vPad = if (compact) 6.dp else 7.dp
@@ -100,7 +104,7 @@ internal fun TButton(
         modifier
             .clip(shape)
             .background(if (enabled) background else background.copy(alpha = 0.45f))
-            .then(if (borderColor != Color.Transparent) Modifier.border(if (focus) 1.5.dp else 1.dp, borderColor, shape) else Modifier)
+            .then(if (focus) Modifier.border(1.5.dp, look.accent, shape) else Modifier)
             .semantics {
                 if (active) selected = true
                 if (description != null) contentDescription = description
@@ -143,13 +147,13 @@ internal fun TIconButton(
     val hover by source.collectIsHoveredAsState()
     val focus by source.collectIsFocusedAsState()
     val bg = when {
-        highlight -> if (hover) look.accent.copy(alpha = 0.90f) else look.accent
+        highlight -> if (hover) look.text.copy(alpha = 0.88f) else look.text
         active -> look.accentSubtle
-        hover || focus -> look.control.copy(alpha = 0.9f)
+        hover || focus -> look.text.copy(alpha = .09f)
         else -> Color.Transparent
     }
     val fg = tint ?: when {
-        highlight -> look.onAccent
+        highlight -> look.page
         active -> look.accent
         else -> look.text
     }
@@ -158,13 +162,7 @@ internal fun TIconButton(
             .size(size)
             .clip(shape)
             .background(bg)
-            .then(
-                when {
-                    focus -> Modifier.border(1.5.dp, look.accent, shape)
-                    active -> Modifier.border(1.dp, look.accent.copy(alpha = 0.45f), shape)
-                    else -> Modifier
-                }
-            )
+            .then(if (focus) Modifier.border(1.5.dp, look.accent, shape) else Modifier)
             .semantics {
                 this.contentDescription = contentDescription
                 if (active) selected = true
@@ -192,9 +190,8 @@ internal fun <T> TSegmentedControl(
     Row(
         modifier
             .clip(ThystShape.sm)
-            .background(look.control)
-            .border(1.dp, look.line, ThystShape.sm)
-            .padding(3.dp)
+            .background(look.text.copy(alpha = .08f))
+            .padding(2.dp)
             .selectableGroup(),
         horizontalArrangement = Arrangement.spacedBy(2.dp),
         verticalAlignment = Alignment.CenterVertically,
@@ -203,17 +200,18 @@ internal fun <T> TSegmentedControl(
             val isSelected = option == selected
             val source = remember { MutableInteractionSource() }
             val hover by source.collectIsHoveredAsState()
+            val focus by source.collectIsFocusedAsState()
             val bg = when {
-                isSelected -> if (look.light) look.card else look.accentSubtle
-                hover -> look.controlHover.copy(alpha = 0.7f)
+                isSelected -> if (look.light) look.raised else Color.White.copy(alpha = .14f)
+                hover -> look.controlHover.copy(alpha = 0.6f)
                 else -> Color.Transparent
             }
             Box(
                 Modifier
                     .then(if (fillWidth) Modifier.weight(1f) else Modifier)
-                    .clip(ThystShape.xs)
+                    .clip(RoundedCornerShape(6.dp))
                     .background(bg)
-                    .then(if (isSelected) Modifier.border(1.dp, look.accent.copy(alpha = 0.65f), ThystShape.xs) else Modifier)
+                    .then(if (focus) Modifier.border(1.5.dp, look.accent, RoundedCornerShape(6.dp)) else Modifier)
                     .pointerHoverIcon(PointerIcon.Hand)
                     .selectable(
                         selected = isSelected,
@@ -228,8 +226,8 @@ internal fun <T> TSegmentedControl(
                 Text(
                     label(option),
                     color = if (isSelected) look.text else look.quiet,
-                    style = if (compact) ThystType.caption.copy(fontWeight = if (isSelected) FontWeight.SemiBold else FontWeight.Medium)
-                    else ThystType.label.copy(fontWeight = if (isSelected) FontWeight.SemiBold else FontWeight.Medium),
+                    style = if (compact) ThystType.caption.copy(fontWeight = if (isSelected) FontWeight.SemiBold else FontWeight.Normal)
+                    else ThystType.label.copy(fontWeight = if (isSelected) FontWeight.SemiBold else FontWeight.Normal),
                     maxLines = 1,
                     overflow = TextOverflow.Ellipsis,
                 )
@@ -251,7 +249,7 @@ internal fun TSlider(
     onValueChangeFinished: (() -> Unit)? = null,
     activeColor: Color = LocalLook.current.accent,
     trackColor: Color = LocalLook.current.outline.copy(alpha = 0.45f),
-    thumbColor: Color = Color.White,
+    thumbColor: Color = if (LocalLook.current.light) LocalLook.current.accent else Color.White,
     height: Dp = 24.dp,
     /** Optional normalized 0..1 chapter boundary positions drawn as crisp ticks along the seek bar. */
     markers: List<Float> = emptyList(),
@@ -342,56 +340,47 @@ internal fun TSlider(
             }
         }
         val thumbRadius = if (dragging) 7.dp.toPx() else if (hovered) 6.dp.toPx() else 5.dp.toPx()
-        drawCircle(activeColor.copy(alpha = 0.28f), thumbRadius + 2.5.dp.toPx(), Offset(activeX, cy))
         drawCircle(thumbColor, thumbRadius, Offset(activeX, cy))
-        drawCircle(activeColor, thumbRadius * 0.45f, Offset(activeX, cy))
     }
 }
 
-/** Dedicated crimson LIVE status badge (never shares color with usernames or neutral counts). */
+/** Says that something is live. Red is only for this, so a dot is enough. */
 @Composable
 internal fun TLiveBadge(
-    text: String = "LIVE",
+    text: String = "Live",
     modifier: Modifier = Modifier,
-    showDot: Boolean = true,
 ) {
     val look = LocalLook.current
     Row(
-        modifier
-            .clip(ThystShape.xs)
-            .background(look.live)
-            .padding(horizontal = 6.dp, vertical = 3.dp),
+        modifier.clip(ThystShape.xs).background(look.control).padding(horizontal = 6.dp, vertical = 2.dp),
         verticalAlignment = Alignment.CenterVertically,
-        horizontalArrangement = Arrangement.spacedBy(4.dp),
+        horizontalArrangement = Arrangement.spacedBy(5.dp),
     ) {
-        if (showDot) Box(Modifier.size(5.dp).background(look.onLive, CircleShape))
-        Text(text, color = look.onLive, style = ThystType.badge, maxLines = 1)
+        Box(Modifier.size(6.dp).background(if (look.light) look.live else LiveDot, CircleShape))
+        Text(text, color = look.text, style = ThystType.badge, maxLines = 1)
     }
 }
 
-/** Neutral dark-scrim media pill for viewer counts, VOD durations, and format tags. */
+/** What there is to know about a picture, on the picture: viewers, length or what kind of video it is. */
 @Composable
 internal fun TMediaPill(
     text: String,
     modifier: Modifier = Modifier,
-    accent: Boolean = false,
+    live: Boolean = false,
 ) {
     val look = LocalLook.current
-    Box(
-        modifier
-            .clip(ThystShape.xs)
-            .background(look.scrim)
-            .padding(horizontal = 6.dp, vertical = 3.dp),
-        contentAlignment = Alignment.Center,
+    Row(
+        modifier.clip(ThystShape.xs).background(look.scrim).padding(horizontal = 6.dp, vertical = 2.dp),
+        verticalAlignment = Alignment.CenterVertically,
+        horizontalArrangement = Arrangement.spacedBy(5.dp),
     ) {
-        Text(
-            text,
-            color = if (accent) look.accent else look.onScrim,
-            style = ThystType.badge.copy(letterSpacing = 0.2.sp),
-            maxLines = 1,
-        )
+        if (live) Box(Modifier.size(6.dp).background(LiveDot, CircleShape))
+        Text(text, color = look.onScrim, style = ThystType.badge, maxLines = 1)
     }
 }
+
+/** Brighter than the red behind white text, to be seen when it is this small. */
+private val LiveDot = Color(0xFFFF4D5E)
 
 /** Deterministic monogram avatar for channels when Twitch profile images are absent or offline. */
 private val AvatarPalette = listOf(
@@ -448,7 +437,6 @@ internal fun TNavItem(
     selected: Boolean,
     expanded: Boolean,
     modifier: Modifier = Modifier,
-    badge: String? = null,
     onClick: () -> Unit,
 ) {
     val look = LocalLook.current
@@ -456,11 +444,11 @@ internal fun TNavItem(
     val hover by source.collectIsHoveredAsState()
     val focus by source.collectIsFocusedAsState()
     val bg = onFrame(selected, hover || focus)
-    val fg = if (selected) look.accent else if (hover) look.text else look.quiet
+    val fg = if (selected || hover) look.text else look.quiet
     Row(
         modifier
             .fillMaxWidth()
-            .height(32.dp)
+            .height(34.dp)
             .clip(ThystShape.sm)
             .background(bg)
             .then(if (focus) Modifier.border(1.5.dp, look.accent, ThystShape.sm) else Modifier)
@@ -480,23 +468,15 @@ internal fun TNavItem(
                 label,
                 Modifier.weight(1f),
                 color = if (selected) look.text else fg,
-                style = ThystType.label.copy(fontWeight = if (selected) FontWeight.SemiBold else FontWeight.Medium),
+                style = ThystType.body.copy(fontWeight = if (selected) FontWeight.Medium else FontWeight.Normal),
                 maxLines = 1,
                 overflow = TextOverflow.Ellipsis,
             )
-            badge?.let {
-                Box(
-                    Modifier.clip(ThystShape.pill).background(look.accent).padding(horizontal = 6.dp, vertical = 1.dp),
-                    contentAlignment = Alignment.Center,
-                ) {
-                    Text(it, color = look.onAccent, style = ThystType.badge)
-                }
-            }
         }
     }
 }
 
-/** Card container for Settings sections, Watch Stats panels, and Downloads items. */
+/** A panel in Watch stats or an entry in Downloads. */
 @Composable
 internal fun TSectionCard(
     modifier: Modifier = Modifier,
@@ -511,9 +491,8 @@ internal fun TSectionCard(
             .fillMaxWidth()
             .clip(ThystShape.lg)
             .background(look.card)
-            .border(1.dp, look.line, ThystShape.lg)
-            .padding(16.dp),
-        verticalArrangement = Arrangement.spacedBy(10.dp),
+            .padding(18.dp),
+        verticalArrangement = Arrangement.spacedBy(12.dp),
     ) {
         if (title != null || trailing != null) {
             Row(Modifier.fillMaxWidth(), verticalAlignment = Alignment.CenterVertically, horizontalArrangement = Arrangement.spacedBy(10.dp)) {
@@ -528,33 +507,16 @@ internal fun TSectionCard(
     }
 }
 
-/** Compact Windows 11-proportioned toggle switch (38×20dp) replacing oversized Material switches. */
+/** On or off. The row it is in takes the clicks. */
 @Composable
 internal fun TSwitch(checked: Boolean, modifier: Modifier = Modifier) {
     val look = LocalLook.current
-    val trackColor = if (checked) {
-        if (look.light) look.accent else Color(0xFF7052DC)
-    } else {
-        look.control
-    }
-    val thumbColor = if (checked) Color.White else look.quiet
-    val borderColor = if (checked) Color.Transparent else look.outline.copy(alpha = 0.7f)
+    val on by animateFloatAsState(if (checked) 1f else 0f, tween(150))
+    val off = if (look.light) lerp(look.outline, look.control, .25f) else look.outline
     Box(
-        modifier
-            .width(38.dp)
-            .height(20.dp)
-            .clip(ThystShape.pill)
-            .background(trackColor)
-            .then(if (borderColor != Color.Transparent) Modifier.border(1.dp, borderColor, ThystShape.pill) else Modifier)
-            .padding(horizontal = 3.dp),
-        contentAlignment = if (checked) Alignment.CenterEnd else Alignment.CenterStart,
+        modifier.size(34.dp, 20.dp).clip(ThystShape.pill).background(lerp(off, look.accent, on)).padding(3.dp),
     ) {
-        Box(
-            Modifier
-                .size(if (checked) 14.dp else 12.dp)
-                .clip(CircleShape)
-                .background(thumbColor),
-        )
+        Box(Modifier.offset { IntOffset((14.dp.toPx() * on).roundToInt(), 0) }.size(14.dp).clip(CircleShape).background(lerp(Color.White, look.onAccent, on)))
     }
 }
 
@@ -565,64 +527,49 @@ internal fun compactCount(amount: Int): String = when {
     else -> counted(amount)
 }
 
-/** The page's colour with a soft light of the accent from above. */
+/** A page or picture lying on the frame, which is one plain tint that the title bar runs into. */
 @Composable
-internal fun Modifier.pageGlow(): Modifier {
-    val look = LocalLook.current
-    val light = look.accent.copy(alpha = when { look.light -> .10f; look.page == Color.Black -> 0f; else -> .13f })
-    return background(look.page).drawBehind {
-        drawRect(Brush.radialGradient(listOf(light, light.copy(alpha = 0f)), Offset(size.width * .62f, -size.height * .12f), (size.width * .62f).coerceAtLeast(1f)))
-    }
-}
+internal fun Modifier.sheet(): Modifier = shadow(if (LocalLook.current.light) 2.dp else 6.dp, ThystShape.lg).clip(ThystShape.lg)
 
-/** What everything stands on: one tinted surface that the title bar runs into, with more of the accent towards the bottom. */
-@Composable
-internal fun Modifier.frame(): Modifier {
-    val look = LocalLook.current
-    val glow = look.accent.copy(alpha = if (look.light) .12f else if (look.page == Color.Black) .07f else .16f)
-    val warm = look.live.copy(alpha = if (look.light) .07f else if (look.page == Color.Black) .03f else .08f)
-    return background(look.sidebar).drawBehind {
-        // Nothing at the very top, where Windows draws the title bar in the plain color.
-        drawRect(Brush.radialGradient(listOf(glow, glow.copy(alpha = 0f)), Offset(0f, size.height), size.height.coerceAtLeast(1f)))
-        drawRect(Brush.radialGradient(listOf(warm, warm.copy(alpha = 0f)), Offset(size.width, size.height), (size.height * .8f).coerceAtLeast(1f)))
-    }
-}
-
-/** A page or picture lying on the [frame]. */
-@Composable
-internal fun Modifier.sheet(): Modifier {
-    val look = LocalLook.current
-    return shadow(if (look.light) 3.dp else 8.dp, ThystShape.lg).clip(ThystShape.lg)
-        .border(1.dp, if (look.light) look.line else Color.White.copy(alpha = .07f), ThystShape.lg)
-}
-
-/** On the [frame], so translucent instead of a color of its own. */
+/** On the frame, so translucent instead of a color of its own. */
 @Composable
 internal fun onFrame(selected: Boolean, hover: Boolean, resting: Float = 0f): Color {
     val look = LocalLook.current
     return when {
-        selected -> if (look.light) look.card else Color.White.copy(alpha = .12f)
-        else -> (if (look.light) look.card else Color.White).copy(alpha = (if (look.light) 5f else 1f) * (resting + if (hover) .06f else 0f))
+        selected -> if (look.light) look.raised else Color.White.copy(alpha = .11f)
+        else -> (if (look.light) look.raised else Color.White).copy(alpha = (if (look.light) 7f else 1f) * (resting + if (hover) .055f else 0f))
     }
 }
 
-/** One of the main places, as a tile at the top of the sidebar. */
+/** How to leave a page where there is no sidebar to do it. */
+internal val LocalPageBack = staticCompositionLocalOf<(() -> Unit)?> { null }
+
+/** The top row of Settings, Watch stats and Downloads. */
 @Composable
-internal fun RowScope.TNavTile(icon: TIcon, label: String, selected: Boolean, onClick: () -> Unit) {
+internal fun PageHeader(title: String, gutter: Dp, actions: @Composable RowScope.() -> Unit = {}) = Row(
+    Modifier.fillMaxWidth().height(48.dp).padding(horizontal = gutter),
+    verticalAlignment = Alignment.CenterVertically,
+    horizontalArrangement = Arrangement.spacedBy(8.dp),
+) {
+    LocalPageBack.current?.let { TIconButton(TIcon.Back, "Back", size = 32.dp, iconSize = 16.dp, onClick = it) }
+    Text(title, Modifier.weight(1f), color = LocalLook.current.text, style = ThystType.heading, maxLines = 1, overflow = TextOverflow.Ellipsis)
+    actions()
+}
+
+/** Says what an icon is for once the pointer rests on it. */
+@OptIn(ExperimentalFoundationApi::class)
+@Composable
+internal fun THint(text: String, content: @Composable () -> Unit) {
     val look = LocalLook.current
-    val source = remember { MutableInteractionSource() }
-    val hover by source.collectIsHoveredAsState()
-    val focus by source.collectIsFocusedAsState()
-    Column(
-        Modifier.weight(1f).height(54.dp).clip(ThystShape.md).background(onFrame(selected, hover || focus, resting = .05f))
-            .then(if (focus) Modifier.border(1.5.dp, look.accent, ThystShape.md) else Modifier)
-            .semantics { this.selected = selected; contentDescription = label }
-            .pointerHoverIcon(PointerIcon.Hand)
-            .clickable(interactionSource = source, indication = null, role = Role.Button, onClick = onClick),
-        verticalArrangement = Arrangement.spacedBy(4.dp, Alignment.CenterVertically),
-        horizontalAlignment = Alignment.CenterHorizontally,
-    ) {
-        TIconGlyph(icon, if (selected) look.accent else look.text.copy(alpha = .85f), size = 18.dp)
-        Text(label, color = if (selected) look.text else look.quiet, style = ThystType.caption.copy(fontSize = 11.sp, lineHeight = 13.sp), maxLines = 1)
-    }
+    TooltipArea(
+        tooltip = {
+            Text(
+                text, Modifier.shadow(4.dp, ThystShape.sm).background(look.raised, ThystShape.sm).padding(horizontal = 9.dp, vertical = 5.dp),
+                color = look.text, style = ThystType.caption, maxLines = 1,
+            )
+        },
+        delayMillis = 450,
+        tooltipPlacement = TooltipPlacement.ComponentRect(Alignment.TopCenter, Alignment.TopCenter, DpOffset(0.dp, (-4).dp)),
+        content = content,
+    )
 }

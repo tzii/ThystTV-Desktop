@@ -19,7 +19,7 @@ class LookTest {
 
     @Test fun textCanBeReadInEveryTheme() {
         for ((name, look) in looks) {
-            for (back in listOf(look.page, look.sidebar, look.card, look.cardHover, look.control, look.highlight, look.glow, look.accentSubtle))
+            for (back in listOf(look.page, look.sidebar, look.card, look.cardHover, look.control, look.raised, look.accentSubtle))
                 for ((what, color) in listOf("text" to look.text, "quiet" to look.quiet, "accent" to look.accent, "good" to look.good, "warning" to look.warning))
                     assertTrue(contrast(color, back) >= 4.5f, "$name: $what on $back is ${contrast(color, back)}")
             assertTrue(contrast(look.onAccent, look.accent) >= 4.5f, "$name: onAccent on accent")

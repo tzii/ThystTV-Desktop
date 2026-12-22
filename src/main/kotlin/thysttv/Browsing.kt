@@ -198,14 +198,14 @@ private fun <T : BrowseChoice> Picker(choices: List<T>, chosen: T, choose: (T) -
 
 /** Earlier searches dropdown button. */
 @Composable
-internal fun RecentSearches(account: TwitchAccountState) {
+internal fun RecentSearches(account: TwitchAccountState, onSearch: () -> Unit) {
     var open by remember { mutableStateOf(false) }
     if (account.shelf.searches.isEmpty()) return
     Box {
-        TIconButton(TIcon.History, "Recent searches", size = 30.dp, iconSize = 15.dp) { open = true }
+        TIconButton(TIcon.History, "Recent searches", size = 24.dp, iconSize = 14.dp, tint = LocalLook.current.quiet) { open = true }
         DropdownMenu(open, { open = false }, Modifier.heightIn(max = 420.dp)) {
             account.shelf.searches.forEach { text ->
-                DropdownMenuItem({ Text(text) }, { open = false; account.query = text; account.search() })
+                DropdownMenuItem({ Text(text) }, { open = false; account.query = text; onSearch() })
             }
             HorizontalDivider()
             DropdownMenuItem({ Text("Clear recent searches") }, { open = false; account.clearSearches() })
@@ -296,7 +296,7 @@ internal fun AboutPage(about: ChannelAbout, openTeam: (String, String) -> Unit, 
     val look = LocalLook.current
     Column(modifier.verticalScroll(rememberScrollState()).padding(bottom = 22.dp), verticalArrangement = Arrangement.spacedBy(14.dp)) {
         Row(
-            Modifier.fillMaxWidth().clip(ThystShape.lg).background(look.card).border(1.dp, look.line, ThystShape.lg).padding(18.dp),
+            Modifier.fillMaxWidth().clip(ThystShape.lg).background(look.card).padding(18.dp),
             horizontalArrangement = Arrangement.spacedBy(18.dp),
         ) {
             Picture(about.channel.thumbnail, Modifier.size(84.dp).clip(ThystShape.pill))
@@ -322,7 +322,7 @@ internal fun AboutPage(about: ChannelAbout, openTeam: (String, String) -> Unit, 
         FlowRow(horizontalArrangement = Arrangement.spacedBy(14.dp), verticalArrangement = Arrangement.spacedBy(14.dp)) {
             about.panels.forEach { panel ->
                 Column(
-                    Modifier.width(340.dp).clip(ThystShape.lg).background(look.card).border(1.dp, look.line, ThystShape.lg).padding(14.dp),
+                    Modifier.width(340.dp).clip(ThystShape.lg).background(look.card).padding(14.dp),
                     verticalArrangement = Arrangement.spacedBy(8.dp),
                 ) {
                     if (panel.title.isNotEmpty()) Text(panel.title, color = look.text, style = ThystType.title)

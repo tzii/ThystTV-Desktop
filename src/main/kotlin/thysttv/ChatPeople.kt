@@ -101,7 +101,7 @@ internal fun ChatPersonCard(
             .ifEmpty { listOf(line) }.takeLast(100)
     }
     Popup(OverChat, onClose, PopupProperties(focusable = true), onPreviewKeyEvent = { (it.key == Key.Escape).also { escape -> if (escape && it.type == KeyEventType.KeyDown) onClose() } }) {
-        Column(Modifier.widthIn(max = 340.dp).heightIn(max = 380.dp).clip(RoundedCornerShape(14.dp)).background(look.card).border(1.dp, look.outline, RoundedCornerShape(14.dp)).padding(12.dp),
+        Column(Modifier.widthIn(max = 340.dp).heightIn(max = 380.dp).clip(RoundedCornerShape(12.dp)).background(look.raised).border(1.dp, look.line, RoundedCornerShape(12.dp)).padding(12.dp),
             verticalArrangement = Arrangement.spacedBy(10.dp)) {
             Row(verticalAlignment = Alignment.CenterVertically, horizontalArrangement = Arrangement.spacedBy(10.dp)) {
                 val picture by produceState<ImageBitmap?>(null, person?.picture) { value = person?.picture?.ifEmpty { null }?.let { fetchThumbnail(it) } }

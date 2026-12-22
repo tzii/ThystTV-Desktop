@@ -1,7 +1,6 @@
 package thysttv
 
 import androidx.compose.foundation.background
-import androidx.compose.foundation.border
 import androidx.compose.foundation.layout.*
 import androidx.compose.foundation.rememberScrollState
 import androidx.compose.foundation.verticalScroll
@@ -285,16 +284,11 @@ internal fun WatchStatsView(
         )
     }
 
-    BoxWithConstraints(Modifier.fillMaxSize().pageGlow()) {
+    BoxWithConstraints(Modifier.fillMaxSize().background(look.page)) {
         val gutter = if (maxWidth < 640.dp) 14.dp else 28.dp
         val wide = maxWidth >= 760.dp
         Column(Modifier.fillMaxSize()) {
-            Row(
-                Modifier.fillMaxWidth().height(48.dp).padding(horizontal = gutter),
-                verticalAlignment = Alignment.CenterVertically,
-                horizontalArrangement = Arrangement.spacedBy(10.dp),
-            ) {
-                Text("Watch stats", Modifier.weight(1f), color = look.text, style = ThystType.heading)
+            PageHeader("Watch stats", gutter) {
                 TSegmentedControl(
                     options = StatsRange.entries,
                     selected = range,
@@ -393,26 +387,25 @@ private fun WatchStatsDashboardBody(
             val topShare = topChannel?.let { ((it.second.toDouble() / data.totalMillis.coerceAtLeast(1L)) * 100).toInt() }
             Row(Modifier.fillMaxWidth(), horizontalArrangement = Arrangement.spacedBy(12.dp)) {
                 MetricTile(
-                    label = "TOTAL WATCH TIME",
+                    label = "Watched",
                     value = watchDurationClean(data.totalMillis),
                     detail = avgMillis?.let { "${watchDurationClean(it)} daily avg" } ?: range.label,
-                    accent = true,
                     modifier = Modifier.weight(1f),
                 )
                 MetricTile(
-                    label = "WATCH STREAK",
+                    label = "Streak",
                     value = "${data.currentStreak} ${if (data.currentStreak == 1) "day" else "days"}",
-                    detail = "Personal best: ${data.bestStreak} ${if (data.bestStreak == 1) "day" else "days"}",
+                    detail = "Longest: ${data.bestStreak} ${if (data.bestStreak == 1) "day" else "days"}",
                     modifier = Modifier.weight(1f),
                 )
                 MetricTile(
-                    label = if (topChannel != null) "TOP CHANNEL" else "ACTIVE DAYS",
+                    label = if (topChannel != null) "Most watched" else "Active days",
                     value = topChannel?.first ?: activeDays,
                     detail = topChannel?.let { "${watchDurationClean(it.second)} · $topShare% of total" } ?: range.label,
                     modifier = Modifier.weight(1f),
                 )
                 MetricTile(
-                    label = "PEAK HOUR",
+                    label = "Busiest hour",
                     value = peak?.let { "%02d:00".format(Locale.ROOT, it) } ?: "—",
                     detail = peak?.let { watchDurationClean(data.byHour[it]) } ?: "No hourly data",
                     modifier = Modifier.weight(1f),
@@ -422,14 +415,13 @@ private fun WatchStatsDashboardBody(
             Column(verticalArrangement = Arrangement.spacedBy(10.dp)) {
                 Row(Modifier.fillMaxWidth(), horizontalArrangement = Arrangement.spacedBy(10.dp)) {
                     MetricTile(
-                        label = "TOTAL TIME",
+                        label = "Watched",
                         value = watchDurationClean(data.totalMillis),
                         detail = avgMillis?.let { "${watchDurationClean(it)} / day" } ?: range.label,
-                        accent = true,
                         modifier = Modifier.weight(1f),
                     )
                     MetricTile(
-                        label = "STREAK",
+                        label = "Streak",
                         value = "${data.currentStreak} d",
                         detail = "Best ${data.bestStreak} d · $activeDays",
                         modifier = Modifier.weight(1f),
@@ -600,18 +592,16 @@ private fun MetricTile(
     value: String,
     detail: String,
     modifier: Modifier = Modifier,
-    accent: Boolean = false,
 ) {
     val look = LocalLook.current
     Column(
         modifier
             .clip(ThystShape.lg)
-            .background(if (accent) look.highlight else look.card)
-            .border(1.dp, if (accent) look.accent.copy(alpha = 0.4f) else look.line, ThystShape.lg)
-            .padding(16.dp),
+            .background(look.card)
+            .padding(horizontal = 18.dp, vertical = 14.dp),
         verticalArrangement = Arrangement.spacedBy(4.dp),
     ) {
-        Text(label, color = if (accent) look.accent else look.quiet, style = ThystType.overline, maxLines = 1)
+        Text(label, color = look.quiet, style = ThystType.overline, maxLines = 1)
         Text(value, color = look.text, style = ThystType.metric, maxLines = 1, overflow = TextOverflow.Ellipsis)
         Text(detail, color = look.quiet, style = ThystType.caption, maxLines = 1, overflow = TextOverflow.Ellipsis)
     }

@@ -2,13 +2,14 @@ package thysttv
 
 import androidx.compose.foundation.layout.Arrangement
 import androidx.compose.foundation.layout.Row
+import androidx.compose.foundation.layout.padding
 import androidx.compose.material3.AlertDialog
 import androidx.compose.material3.Button
 import androidx.compose.material3.Text
 import androidx.compose.material3.TextButton
 import androidx.compose.runtime.Composable
+import androidx.compose.ui.Modifier
 import androidx.compose.ui.unit.dp
-import androidx.compose.ui.unit.sp
 import kotlinx.serialization.json.Json
 import kotlinx.serialization.json.JsonObject
 import kotlinx.serialization.json.JsonPrimitive
@@ -115,14 +116,14 @@ internal suspend fun chooseBackup(): Path? = FileWindows.open("Restore a backup"
 
 @Composable
 internal fun BackupSection(result: String?, onSave: () -> Unit, onRestore: () -> Unit) {
-    Text("Backup")
-    Text("Settings, follows on this device, saved items, history, rules and stats. Not your Twitch sign-in or downloads.",
-        color = LocalLook.current.quiet, fontSize = 12.sp, lineHeight = 16.sp)
-    Row(horizontalArrangement = Arrangement.spacedBy(8.dp)) {
-        LibraryAction("Save a backup", false, onSave)
-        LibraryAction("Restore a backup", false, onRestore)
+    SettingLine()
+    SettingRow("Backup", "Settings, follows on this device, saved items, history, rules and stats. Not your Twitch sign-in or downloads.") {
+        Row(horizontalArrangement = Arrangement.spacedBy(8.dp)) {
+            TButton("Save…", compact = true, description = "Save a backup", onClick = onSave)
+            TButton("Restore…", compact = true, description = "Restore a backup", onClick = onRestore)
+        }
     }
-    result?.let { Text(it, color = LocalLook.current.good, fontSize = 12.sp) }
+    result?.let { Text(it, Modifier.padding(bottom = 12.dp), color = LocalLook.current.good, style = ThystType.bodySmall) }
 }
 
 @Composable

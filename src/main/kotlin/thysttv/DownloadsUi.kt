@@ -161,17 +161,10 @@ internal fun DownloadsView(
     val look = LocalLook.current
     val scope = rememberCoroutineScope()
     val folder = downloadFolder(settings)
-    BoxWithConstraints(Modifier.fillMaxSize().pageGlow()) {
+    BoxWithConstraints(Modifier.fillMaxSize().background(look.page)) {
         val gutter = if (maxWidth < 640.dp) 14.dp else 28.dp
         Column(Modifier.fillMaxSize()) {
-            Row(
-                Modifier.fillMaxWidth().height(48.dp).padding(horizontal = gutter),
-                verticalAlignment = Alignment.CenterVertically,
-                horizontalArrangement = Arrangement.spacedBy(8.dp),
-            ) {
-                Column(Modifier.weight(1f)) {
-                    Text("Downloads", color = look.text, style = ThystType.heading)
-                }
+            PageHeader("Downloads", gutter) {
                 TButton("Open folder", ButtonVariant.Subtle, icon = TIcon.Folder, compact = true) {
                     scope.launch(Dispatchers.IO) { runCatching { Files.createDirectories(folder); java.awt.Desktop.getDesktop().open(folder.toFile()) } }
                 }
@@ -216,8 +209,8 @@ internal fun DownloadsContent(downloads: TwitchDownloads, shield: SpoilerShield,
     Column(Modifier.fillMaxWidth(), verticalArrangement = Arrangement.spacedBy(12.dp)) {
         if (downloads.all.isEmpty()) {
             TSectionCard(
-                title = "No downloads or recordings yet",
-                subtitle = "Use the overflow menu (⋯) on any video, clip, or live stream to download or record it locally.",
+                title = "Nothing downloaded yet",
+                subtitle = "Open the ⋯ menu on a video, clip or live stream to save it here.",
             ) {}
         }
         for (download in downloads.all) key(download.id) {
@@ -234,7 +227,7 @@ internal fun DownloadsContent(downloads: TwitchDownloads, shield: SpoilerShield,
                         DownloadStatus.Done -> TButton("Play", ButtonVariant.Primary, icon = TIcon.Play, compact = true) { onPlay(download) }
                         DownloadStatus.Waiting, DownloadStatus.Running -> TButton(
                             label = if (!download.live) "Pause" else if (download.idle) "Stop waiting" else "Stop",
-                            variant = ButtonVariant.Danger,
+                            variant = ButtonVariant.Secondary,
                             compact = true,
                         ) { downloads.stop(download) }
                         else -> if (!download.live) TButton("Resume", ButtonVariant.Primary, compact = true) { downloads.resume(download) }

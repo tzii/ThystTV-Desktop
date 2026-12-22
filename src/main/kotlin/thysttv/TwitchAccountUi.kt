@@ -22,11 +22,9 @@ import androidx.compose.ui.Modifier
 import androidx.compose.ui.draw.clip
 import androidx.compose.ui.draw.scale
 import androidx.compose.ui.graphics.FilterQuality
-import androidx.compose.ui.graphics.lerp
 import androidx.compose.ui.focus.FocusRequester
 import androidx.compose.ui.focus.focusRequester
 import androidx.compose.ui.focus.onFocusChanged
-import androidx.compose.ui.geometry.Offset
 import androidx.compose.ui.graphics.*
 import androidx.compose.ui.input.key.*
 import androidx.compose.ui.input.pointer.PointerIcon
@@ -34,6 +32,7 @@ import androidx.compose.ui.input.pointer.pointerHoverIcon
 import androidx.compose.ui.layout.ContentScale
 import androidx.compose.ui.semantics.Role
 import androidx.compose.ui.semantics.contentDescription
+import androidx.compose.ui.semantics.selected
 import androidx.compose.ui.semantics.semantics
 import androidx.compose.ui.text.font.FontWeight
 import androidx.compose.ui.text.style.TextOverflow
@@ -785,7 +784,6 @@ internal fun rememberTwitchAccount(): TwitchAccountState {
 }
 
 private val Ink @Composable get() = LocalLook.current.page
-private val CardSurface @Composable get() = LocalLook.current.card
 private val Accent @Composable get() = LocalLook.current.accent
 private val MainText @Composable get() = LocalLook.current.text
 private val Quiet @Composable get() = LocalLook.current.quiet
@@ -843,6 +841,13 @@ internal fun TwitchAccountUi(
         account.load(CatalogPage(section))
     }
 
+    /** From wherever the search field is, also beside the settings. */
+    fun searchTwitch() {
+        account.showLogin = false
+        onSelectShellView?.invoke(ShellView.Browse)
+        account.search()
+    }
+
     fun openShellDestination(view: ShellView) {
         when (view) {
             ShellView.Browse -> onSelectShellView?.invoke(ShellView.Browse)
@@ -852,7 +857,7 @@ internal fun TwitchAccountUi(
         }
     }
 
-    BoxWithConstraints(Modifier.fillMaxSize().frame()) {
+    BoxWithConstraints(Modifier.fillMaxSize().background(look.sidebar)) {
         val viewportWidth = maxWidth
         val viewportHeight = maxHeight
         val isCompact = viewportWidth < 680.dp
@@ -871,9 +876,9 @@ internal fun TwitchAccountUi(
                     it.key == Key.Escape && activeShellView != ShellView.Browse -> { onSelectShellView?.invoke(ShellView.Browse); true }
                     it.key == Key.Escape && account.chatRoom != null -> { account.chatRoom = null; true }
                     it.key == Key.Escape && account.origin != null -> { account.back(); true }
-                    (it.key == Key.F || it.key == Key.K) && it.isCtrlPressed && activeShellView == ShellView.Browse &&
+                    (it.key == Key.F || it.key == Key.K) && it.isCtrlPressed && (sidebarExpanded || activeShellView == ShellView.Browse &&
                         !account.showLogin && !account.signingIn && selection == null &&
-                        (account.chatRoom == null || viewportWidth >= 900.dp) -> {
+                        (account.chatRoom == null || viewportWidth >= 900.dp)) -> {
                         if (isCompact) compactSearchOpen = true
                         else search.requestFocus()
                         true
@@ -885,6 +890,9 @@ internal fun TwitchAccountUi(
             if (showSidebar) {
                 val maxSidebarRows = if (showAllSidebarLive) allSidebarLive.size else ((viewportHeight.value - 420f) / 38f).toInt().coerceIn(6, 12)
                 AmethystSidebar(
+                    account = account,
+                    search = search,
+                    onSearch = ::searchTwitch,
                     expanded = sidebarExpanded,
                     showLiveList = sidebarExpanded && viewportHeight >= 520.dp && allSidebarLive.isNotEmpty(),
                     activeSection = if (activeShellView == ShellView.Browse && !account.showLogin) account.page.section else null,
@@ -905,7 +913,7 @@ internal fun TwitchAccountUi(
             }
 
             // Beside the sidebar the page is a sheet lying on the frame; without it, it fills the window.
-            Column((if (showSidebar) Modifier.weight(1f).fillMaxHeight().padding(end = 8.dp, bottom = 8.dp).sheet() else Modifier.weight(1f).fillMaxHeight()).pageGlow()) {
+            Column((if (showSidebar) Modifier.weight(1f).fillMaxHeight().padding(end = 8.dp, bottom = 8.dp).sheet() else Modifier.weight(1f).fillMaxHeight()).background(look.page)) {
                 if (selection != null && user != null) {
                     // Minimal single top strip during embedded Twitch playback
                     Row(
@@ -931,21 +939,8 @@ internal fun TwitchAccountUi(
                     }
                 } else if (activeShellView != ShellView.Browse && shellViewContent != null) {
                     // Full-page Settings, Watch Stats, or Downloads inside the unified Amethyst Stage shell
-                    if (isCompact) {
-                        CompactSubpageBar(
-                            title = when (activeShellView) {
-                                ShellView.Downloads -> "Downloads"
-                                ShellView.Stats -> "Watch stats"
-                                ShellView.Settings -> "Settings"
-                                ShellView.Browse -> ""
-                            },
-                            onBack = { onSelectShellView?.invoke(ShellView.Browse) },
-                        )
-                        HorizontalDivider(color = look.line)
-                    }
-                    Box(Modifier.fillMaxSize()) {
-                        shellViewContent(activeShellView)
-                    }
+                    val back = if (isCompact) ({ onSelectShellView?.invoke(ShellView.Browse); Unit }) else null
+                    CompositionLocalProvider(LocalPageBack provides back) { shellViewContent(activeShellView) }
                 } else if (user == null && (account.showLogin || account.signingIn)) {
                     Row(
                         Modifier.fillMaxWidth().height(48.dp).padding(horizontal = gutter),
@@ -978,6 +973,8 @@ internal fun TwitchAccountUi(
                         search = search,
                         settings = settings,
                         isCompact = isCompact,
+                        searchHere = !sidebarExpanded,
+                        onSearch = ::searchTwitch,
                         viewportWidth = viewportWidth,
                         compactSearchOpen = compactSearchOpen,
                         onToggleCompactSearch = { compactSearchOpen = !compactSearchOpen },
@@ -1021,19 +1018,10 @@ internal fun TwitchAccountUi(
 }
 
 @Composable
-private fun CompactSubpageBar(title: String, onBack: () -> Unit) {
-    Row(
-        Modifier.fillMaxWidth().height(44.dp).padding(horizontal = 10.dp),
-        verticalAlignment = Alignment.CenterVertically,
-        horizontalArrangement = Arrangement.spacedBy(8.dp),
-    ) {
-        TIconButton(TIcon.Back, "Back", size = 32.dp, iconSize = 16.dp, onClick = onBack)
-        Text(title, color = MainText, style = ThystType.title, maxLines = 1, overflow = TextOverflow.Ellipsis)
-    }
-}
-
-@Composable
 private fun AmethystSidebar(
+    account: TwitchAccountState,
+    search: FocusRequester,
+    onSearch: () -> Unit,
     expanded: Boolean,
     showLiveList: Boolean,
     activeSection: TwitchSection?,
@@ -1052,91 +1040,92 @@ private fun AmethystSidebar(
     onSelectShellView: (ShellView) -> Unit,
 ) {
     val look = LocalLook.current
-    Row(Modifier.fillMaxHeight()) {
-        Column(
-            Modifier
-                .width(if (expanded) 216.dp else 56.dp)
-                .fillMaxHeight()
-                .padding(bottom = 10.dp),
+    val downloads = if (downloadsActive > 0) "Downloads, $downloadsActive active" else "Downloads"
+    Column(Modifier.width(if (expanded) 232.dp else 56.dp).fillMaxHeight().padding(bottom = 8.dp)) {
+        // As high as the page's own top row, so that both line up.
+        Row(
+            Modifier.fillMaxWidth().height(48.dp).padding(horizontal = 8.dp),
+            verticalAlignment = Alignment.CenterVertically,
+            horizontalArrangement = if (expanded) Arrangement.spacedBy(4.dp) else Arrangement.Center,
         ) {
-            // Brand header aligned with the 48dp top bar
-            Row(
-                Modifier.fillMaxWidth().height(48.dp).padding(horizontal = if (expanded) 14.dp else 0.dp),
-                verticalAlignment = Alignment.CenterVertically,
-                horizontalArrangement = if (expanded) Arrangement.spacedBy(9.dp) else Arrangement.Center,
-            ) {
-                ThystLogo(
-                    modifier = if (!expanded) Modifier.pointerHoverIcon(PointerIcon.Hand).clickable(role = Role.Button, onClick = onToggleExpand) else Modifier,
-                    size = 20.dp,
-                )
-                if (expanded) {
-                    Text("ThystTV", Modifier.weight(1f), color = MainText, style = ThystType.title)
-                    TIconButton(TIcon.SidebarToggle, "Collapse sidebar", size = 28.dp, iconSize = 15.dp, onClick = onToggleExpand)
-                }
-            }
-
-            Column(
-                Modifier.weight(1f).verticalScroll(rememberScrollState()).padding(horizontal = 8.dp).padding(top = 2.dp, bottom = 8.dp),
-                verticalArrangement = Arrangement.spacedBy(2.dp),
-            ) {
-                val games = activeSection == TwitchSection.Games || activeSection == TwitchSection.MyGames
-                if (expanded) Row(horizontalArrangement = Arrangement.spacedBy(6.dp)) {
-                    TNavTile(TIcon.Following, "Following", activeSection == TwitchSection.Following) { onSelectSection(TwitchSection.Following) }
-                    TNavTile(TIcon.Popular, "Popular", activeSection == TwitchSection.Popular) { onSelectSection(TwitchSection.Popular) }
-                    TNavTile(TIcon.Games, "Games", games) { onSelectSection(TwitchSection.Games) }
-                } else {
-                    TNavItem(TIcon.Following, "Following", activeSection == TwitchSection.Following, false) { onSelectSection(TwitchSection.Following) }
-                    TNavItem(TIcon.Popular, "Popular", activeSection == TwitchSection.Popular, false) { onSelectSection(TwitchSection.Popular) }
-                    TNavItem(TIcon.Games, "Games", games, false) { onSelectSection(TwitchSection.Games) }
-                }
-
-                if (expanded) {
-                    Text("LIBRARY", color = Quiet, style = ThystType.overline, modifier = Modifier.padding(start = 10.dp, top = 10.dp, bottom = 3.dp))
-                } else {
-                    HorizontalDivider(Modifier.padding(vertical = 8.dp, horizontal = 6.dp), color = look.line)
-                }
-
-                TNavItem(TIcon.Channels, "Channels", activeSection == TwitchSection.Channels, expanded) { onSelectSection(TwitchSection.Channels) }
-                TNavItem(TIcon.NewVideos, "New videos", activeSection == TwitchSection.NewVideos, expanded) { onSelectSection(TwitchSection.NewVideos) }
-                TNavItem(TIcon.Saved, "Saved", activeSection == TwitchSection.Saved, expanded) { onSelectSection(TwitchSection.Saved) }
-                TNavItem(TIcon.History, "History", activeSection == TwitchSection.History, expanded) { onSelectSection(TwitchSection.History) }
-
-                if (showLiveList) {
-                    Text("LIVE CHANNELS", color = Quiet, style = ThystType.overline, modifier = Modifier.padding(start = 10.dp, top = 12.dp, bottom = 3.dp))
-                    liveChannels.forEach { channel ->
-                        val hidden = shield.view(channel, spoilerShield).title
-                        SidebarLiveRow(channel, hidden) { onPlayLive(channel) }
-                    }
-                    if (hiddenLiveCount > 0) {
-                        TButton(
-                            label = "Show $hiddenLiveCount more",
-                            variant = ButtonVariant.Ghost,
-                            compact = true,
-                            modifier = Modifier.padding(top = 2.dp),
-                            onClick = onShowMoreLive,
-                        )
-                    }
-                }
-            }
-
-            Spacer(Modifier.height(6.dp))
-            Column(Modifier.padding(horizontal = 8.dp), verticalArrangement = Arrangement.spacedBy(2.dp)) {
-                TNavItem(
-                    TIcon.Downloads, "Downloads",
-                    selected = activeShellView == ShellView.Downloads,
-                    expanded = expanded,
-                    badge = downloadsActive.takeIf { it > 0 }?.toString(),
-                ) { onSelectShellView(ShellView.Downloads) }
-                if (hasStats) TNavItem(TIcon.Stats, "Watch stats", activeShellView == ShellView.Stats, expanded) { onSelectShellView(ShellView.Stats) }
-                if (hasSettings) TNavItem(TIcon.Settings, "Settings", activeShellView == ShellView.Settings, expanded) { onSelectShellView(ShellView.Settings) }
+            if (expanded) SearchField(account, search, onSearch, onFrame = true, modifier = Modifier.weight(1f))
+            THint(if (expanded) "Collapse sidebar" else "Expand sidebar") {
+                TIconButton(TIcon.SidebarToggle, if (expanded) "Collapse sidebar" else "Expand sidebar", size = 32.dp, iconSize = 16.dp, tint = Quiet, onClick = onToggleExpand)
             }
         }
+
+        Column(
+            Modifier.weight(1f).verticalScroll(rememberScrollState()).padding(horizontal = 8.dp).padding(top = 4.dp, bottom = 8.dp),
+            verticalArrangement = Arrangement.spacedBy(2.dp),
+        ) {
+            @Composable
+            fun place(icon: TIcon, section: TwitchSection, selected: Boolean = activeSection == section) {
+                val label = section.label
+                if (expanded) TNavItem(icon, label, selected, true) { onSelectSection(section) }
+                else THint(label) { TNavItem(icon, label, selected, false) { onSelectSection(section) } }
+            }
+            place(TIcon.Following, TwitchSection.Following)
+            place(TIcon.Popular, TwitchSection.Popular)
+            place(TIcon.Games, TwitchSection.Games, activeSection == TwitchSection.Games || activeSection == TwitchSection.MyGames)
+            HorizontalDivider(Modifier.padding(vertical = 8.dp, horizontal = 10.dp), color = look.text.copy(alpha = .09f))
+            place(TIcon.Channels, TwitchSection.Channels)
+            place(TIcon.NewVideos, TwitchSection.NewVideos)
+            place(TIcon.Saved, TwitchSection.Saved)
+            place(TIcon.History, TwitchSection.History)
+
+            if (showLiveList) {
+                HorizontalDivider(Modifier.padding(vertical = 8.dp, horizontal = 10.dp), color = look.text.copy(alpha = .09f))
+                Text("Live now", color = Quiet, style = ThystType.overline, modifier = Modifier.padding(start = 10.dp, bottom = 4.dp))
+                liveChannels.forEach { channel ->
+                    val hidden = shield.view(channel, spoilerShield).title
+                    SidebarLiveRow(channel, hidden) { onPlayLive(channel) }
+                }
+                if (hiddenLiveCount > 0) {
+                    TButton(
+                        label = "Show $hiddenLiveCount more",
+                        variant = ButtonVariant.Ghost,
+                        compact = true,
+                        modifier = Modifier.padding(top = 2.dp),
+                        onClick = onShowMoreLive,
+                    )
+                }
+            }
+        }
+
+        // What isn't a place to watch from stays small at the bottom.
+        val tools: @Composable () -> Unit = {
+            THint(downloads) {
+                Box {
+                    SidebarTool(TIcon.Downloads, downloads, activeShellView == ShellView.Downloads) { onSelectShellView(ShellView.Downloads) }
+                    if (downloadsActive > 0) Box(Modifier.align(Alignment.TopEnd).padding(6.dp).size(7.dp).background(look.accent, CircleShape))
+                }
+            }
+            if (hasStats) THint("Watch stats") { SidebarTool(TIcon.Stats, "Watch stats", activeShellView == ShellView.Stats) { onSelectShellView(ShellView.Stats) } }
+            if (hasSettings) THint("Settings") { SidebarTool(TIcon.Settings, "Settings", activeShellView == ShellView.Settings) { onSelectShellView(ShellView.Settings) } }
+        }
+        if (expanded) Row(Modifier.fillMaxWidth().padding(horizontal = 8.dp), horizontalArrangement = Arrangement.spacedBy(4.dp)) { tools() }
+        else Column(Modifier.fillMaxWidth(), Arrangement.spacedBy(2.dp), Alignment.CenterHorizontally) { tools() }
     }
 }
 
 @Composable
-private fun SidebarLiveRow(item: HelixItem, spoilerHidden: Boolean, onClick: () -> Unit) {
+private fun SidebarTool(icon: TIcon, label: String, selected: Boolean, onClick: () -> Unit) {
     val look = LocalLook.current
+    val source = remember { MutableInteractionSource() }
+    val hover by source.collectIsHoveredAsState()
+    val focus by source.collectIsFocusedAsState()
+    Box(
+        Modifier.size(36.dp, 34.dp).clip(ThystShape.sm).background(onFrame(selected, hover || focus))
+            .then(if (focus) Modifier.border(1.5.dp, look.accent, ThystShape.sm) else Modifier)
+            .semantics { this.selected = selected; contentDescription = label }
+            .pointerHoverIcon(PointerIcon.Hand)
+            .clickable(source, null, role = Role.Button, onClick = onClick),
+        contentAlignment = Alignment.Center,
+    ) { TIconGlyph(icon, if (selected || hover) look.text else look.quiet, size = 17.dp) }
+}
+
+@Composable
+private fun SidebarLiveRow(item: HelixItem, spoilerHidden: Boolean, onClick: () -> Unit) {
     val source = remember { MutableInteractionSource() }
     val hover by source.collectIsHoveredAsState()
     Row(
@@ -1146,25 +1135,18 @@ private fun SidebarLiveRow(item: HelixItem, spoilerHidden: Boolean, onClick: () 
             .background(onFrame(false, hover))
             .pointerHoverIcon(PointerIcon.Hand)
             .clickable(interactionSource = source, indication = null, role = Role.Button, onClick = onClick)
-            .padding(horizontal = 8.dp, vertical = 4.dp),
+            .padding(start = 6.dp, end = 10.dp, top = 5.dp, bottom = 5.dp),
         verticalAlignment = Alignment.CenterVertically,
-        horizontalArrangement = Arrangement.spacedBy(8.dp),
+        horizontalArrangement = Arrangement.spacedBy(10.dp),
     ) {
         TChannelAvatar(item.title, size = 26.dp, live = false, login = item.login)
         Column(Modifier.weight(1f)) {
-            Text(item.title, color = MainText, style = ThystType.label, maxLines = 1, overflow = TextOverflow.Ellipsis)
+            Text(item.title, color = MainText, style = ThystType.body, maxLines = 1, overflow = TextOverflow.Ellipsis)
             if (item.gameName.isNotBlank()) {
                 Text(item.gameName, color = Quiet, style = ThystType.caption, maxLines = 1, overflow = TextOverflow.Ellipsis)
             }
         }
-        Row(verticalAlignment = Alignment.CenterVertically, horizontalArrangement = Arrangement.spacedBy(4.dp)) {
-            Box(Modifier.size(6.dp).background(look.live, CircleShape))
-            if (!spoilerHidden) {
-                item.viewers?.let {
-                    Text(compactCount(it), color = Quiet, style = ThystType.caption, maxLines = 1)
-                }
-            }
-        }
+        if (!spoilerHidden) item.viewers?.let { Text(compactCount(it), color = Quiet, style = ThystType.caption, maxLines = 1) }
     }
 }
 
@@ -1175,6 +1157,9 @@ private fun AmethystTopBar(
     search: FocusRequester,
     settings: DesktopSettings,
     isCompact: Boolean,
+    /** Otherwise it is in the sidebar. */
+    searchHere: Boolean,
+    onSearch: () -> Unit,
     viewportWidth: androidx.compose.ui.unit.Dp,
     compactSearchOpen: Boolean,
     onToggleCompactSearch: () -> Unit,
@@ -1259,11 +1244,7 @@ private fun AmethystTopBar(
 
             if (!isCompact) {
                 Box(Modifier.weight(1f), contentAlignment = Alignment.Center) {
-                    TopSearchField(
-                        account = account,
-                        search = search,
-                        modifier = Modifier.widthIn(max = 380.dp).fillMaxWidth(),
-                    )
+                    if (searchHere) SearchField(account, search, onSearch, onFrame = false, modifier = Modifier.widthIn(max = 380.dp).fillMaxWidth())
                 }
             }
 
@@ -1347,15 +1328,15 @@ private fun AmethystTopBar(
                 verticalAlignment = Alignment.CenterVertically,
                 horizontalArrangement = Arrangement.spacedBy(6.dp),
             ) {
-                TopSearchField(account = account, search = search, modifier = Modifier.weight(1f))
-                TButton("Go", ButtonVariant.Primary, compact = true) { account.search() }
+                SearchField(account, search, onSearch, onFrame = false, modifier = Modifier.weight(1f))
+                TButton("Go", ButtonVariant.Primary, compact = true, onClick = onSearch)
             }
         }
     }
 }
 
 @Composable
-private fun TopSearchField(account: TwitchAccountState, search: FocusRequester, modifier: Modifier = Modifier) {
+private fun SearchField(account: TwitchAccountState, search: FocusRequester, onSearch: () -> Unit, onFrame: Boolean, modifier: Modifier = Modifier) {
     val look = LocalLook.current
     var focused by remember { mutableStateOf(false) }
     BasicTextField(
@@ -1371,37 +1352,31 @@ private fun TopSearchField(account: TwitchAccountState, search: FocusRequester, 
             .onFocusChanged { focused = it.isFocused }
             .semantics { contentDescription = "Search Twitch or paste a link" }
             .clip(ThystShape.sm)
-            .background(if (look.light) look.sidebar else look.card)
-            .border(1.dp, if (focused) Accent else if (look.light) look.outline.copy(alpha = 0.45f) else look.line, ThystShape.sm)
+            .background(if (onFrame) onFrame(selected = false, hover = focused, resting = .07f) else look.control)
+            .then(if (focused) Modifier.border(1.5.dp, Accent, ThystShape.sm) else Modifier)
             .onPreviewKeyEvent {
                 if (it.type == KeyEventType.KeyDown && (it.key == Key.Enter || it.key == Key.NumPadEnter)) {
-                    account.search()
+                    onSearch()
                     true
                 } else false
             },
         decorationBox = { input ->
             Row(
-                Modifier.fillMaxSize().padding(horizontal = 10.dp),
+                Modifier.fillMaxSize().padding(start = 10.dp, end = 5.dp),
                 verticalAlignment = Alignment.CenterVertically,
                 horizontalArrangement = Arrangement.spacedBy(7.dp),
             ) {
                 TIconGlyph(TIcon.Search, Quiet, size = 14.dp)
                 Box(Modifier.weight(1f), contentAlignment = Alignment.CenterStart) {
                     if (account.query.isEmpty()) {
-                        Text("Search Twitch or paste a link…", color = Quiet, style = ThystType.bodySmall, maxLines = 1, overflow = TextOverflow.Ellipsis)
+                        Text(if (onFrame) "Search or paste a link" else "Search Twitch or paste a link", color = Quiet, style = ThystType.bodySmall, maxLines = 1, overflow = TextOverflow.Ellipsis)
                     }
                     input()
                 }
                 if (account.query.isNotEmpty()) {
                     TIconButton(TIcon.Close, "Clear search", size = 22.dp, iconSize = 12.dp) { account.query = "" }
-                } else if (!focused) {
-                    Box(
-                        Modifier.clip(ThystShape.xs).background(look.control).padding(horizontal = 5.dp, vertical = 1.dp),
-                    ) {
-                        Text("Ctrl F", color = Quiet, style = ThystType.caption)
-                    }
                 }
-                RecentSearches(account)
+                RecentSearches(account, onSearch)
             }
         },
     )
@@ -1450,13 +1425,9 @@ private fun LoginView(account: TwitchAccountState, modifier: Modifier) {
     val look = LocalLook.current
     Column(modifier, horizontalAlignment = Alignment.CenterHorizontally) {
         Column(
-            Modifier.widthIn(max = 640.dp).fillMaxWidth().clip(ThystShape.xl)
-                .background(Brush.linearGradient(listOf(look.glow, CardSurface)))
-                .border(1.dp, look.line, ThystShape.xl)
-                .padding(26.dp),
+            Modifier.widthIn(max = 640.dp).fillMaxWidth().clip(ThystShape.xl).background(look.card).padding(28.dp),
             verticalArrangement = Arrangement.spacedBy(14.dp),
         ) {
-            Text("TWITCH  ·  DESKTOP", style = ThystType.overline, color = Accent)
             Text("See who’s live", style = ThystType.display, color = MainText)
             Text(
                 "See the channels you follow on Twitch, write in chat and create clips. Watching and browsing work without an account.",
@@ -1604,7 +1575,7 @@ private fun ColumnScope.Catalog(
     if (accountProblem != null || (user == null && account.restoring)) {
         Row(
             Modifier.fillMaxWidth().padding(bottom = 10.dp)
-                .clip(ThystShape.sm).background(look.card).border(1.dp, look.line, ThystShape.sm)
+                .clip(ThystShape.sm).background(look.card)
                 .padding(horizontal = 12.dp, vertical = 8.dp),
             verticalAlignment = Alignment.CenterVertically,
             horizontalArrangement = Arrangement.spacedBy(8.dp),
@@ -1634,7 +1605,7 @@ private fun ColumnScope.Catalog(
             Modifier.fillMaxWidth()
                 .measureCatalogPaint(account.navigationProbe, if (error == null) NavigationOutcome.Empty else NavigationOutcome.Error)
                 .verticalScroll(rememberScrollState())
-                .clip(ThystShape.lg).background(CardSurface).border(1.dp, look.line, ThystShape.lg).padding(22.dp),
+                .padding(top = 8.dp),
             verticalArrangement = Arrangement.spacedBy(12.dp),
         ) {
             Text(
@@ -1818,14 +1789,14 @@ private fun CatalogCard(
         else -> item.vodDurationMillis?.let(::length)
     }
 
-    // The picture carries the card; a frame only shows where the pointer or the keyboard is.
+    // The picture carries the card. The pointer gives it a quiet ground, the keyboard a ring.
     val lift by animateFloatAsState(if (hovered || focused) 1f else 0f, tween(160))
     Column(
         Modifier
             .fillMaxWidth()
             .clip(ThystShape.lg)
             .background(look.cardHover.copy(alpha = lift))
-            .border(if (focused) 1.5.dp else 1.dp, Accent.copy(alpha = if (focused) 1f else .5f * lift), ThystShape.lg),
+            .then(if (focused) Modifier.border(1.5.dp, Accent, ThystShape.lg) else Modifier),
     ) {
         // Consistent 16:9 media frame across both normal and shielded states so toggling Spoiler Shield never reflows the grid
         Box(
@@ -1833,7 +1804,7 @@ private fun CatalogCard(
                 .fillMaxWidth()
                 .aspectRatio(16f / 9f)
                 .clip(ThystShape.lg)
-                .background(Brush.linearGradient(listOf(look.glow, look.control)))
+                .background(look.control)
                 .pointerHoverIcon(PointerIcon.Hand)
                 .clickable(interactionSource = interaction, indication = null, role = Role.Button, onClickLabel = openLabel, onClick = open),
             contentAlignment = Alignment.Center,
@@ -1847,55 +1818,23 @@ private fun CatalogCard(
                     modifier = Modifier.fillMaxSize().scale(1f + .04f * lift),
                     contentScale = if (item.kind == HelixKind.CHANNEL) ContentScale.Fit else ContentScale.Crop,
                 )
-                // Soft bottom scrim ensures badge legibility over bright scenes
-                Box(
-                    Modifier
-                        .fillMaxWidth()
-                        .height(48.dp)
-                        .align(Alignment.BottomCenter)
-                        .background(Brush.verticalGradient(listOf(Color.Transparent, Color(0xA608090F)))),
-                )
             } else {
                 Text(item.title.take(2).uppercase(), color = Accent, style = ThystType.display)
             }
 
-            // Top-left status pill
-            Box(Modifier.align(Alignment.TopStart).padding(8.dp)) {
-                when {
-                    item.live -> TLiveBadge("LIVE")
-                    keeps && item.expiresAt != null -> TMediaPill(keptFor(item.expiresAt))
-                    item.kind == HelixKind.VIDEO -> TMediaPill("VOD")
-                    item.kind == HelixKind.CLIP -> TMediaPill("CLIP")
-                    item.kind == HelixKind.CHANNEL -> TMediaPill("OFFLINE")
-                    else -> TMediaPill("STREAM")
-                }
+            // One label with all there is to know, away from the corners where streamers put their camera.
+            val kind = when {
+                item.live -> "Live".takeIf { spoilers.title || item.viewers == null }
+                keeps && item.expiresAt != null -> keptFor(item.expiresAt)
+                item.kind == HelixKind.CLIP -> "Clip"
+                item.kind == HelixKind.CHANNEL -> "Offline"
+                else -> null
             }
-
-            // Top-right consolidated viewer & duration pill (keeps both lower corners completely clear of presenter insets)
-            if (!spoilers.title) {
-                val statsMeta = listOfNotNull(
-                    item.viewers?.let { count ->
-                        if (item.live) {
-                            if (compact) compactCount(count) else "${compactCount(count)} viewers"
-                        } else {
-                            "${compactCount(count)} views"
-                        }
-                    },
-                    time,
-                ).joinToString("  ·  ")
-                if (statsMeta.isNotBlank()) {
-                    TMediaPill(statsMeta, Modifier.align(Alignment.TopEnd).padding(8.dp))
-                }
-            }
-
-            // Hover play disc
-            if (hovered && onWatch != null) {
-                Box(
-                    Modifier.size(44.dp).clip(CircleShape).background(look.scrim),
-                    contentAlignment = Alignment.Center,
-                ) {
-                    TIconGlyph(TIcon.Play, Color.White, size = 19.dp)
-                }
+            val facts = if (spoilers.title) emptyList() else listOfNotNull(
+                item.viewers?.let { if (item.live) compactCount(it) else "${compactCount(it)} views" }, time,
+            )
+            (listOfNotNull(kind) + facts).joinToString(" · ").takeIf { it.isNotBlank() }?.let {
+                TMediaPill(it, Modifier.align(Alignment.TopStart).padding(8.dp), live = item.live)
             }
         }
 
@@ -2005,79 +1944,53 @@ private fun CatalogCard(
 /** The first live channel, shown large at the top of Following and Popular. */
 @Composable
 private fun Spotlight(item: HelixItem, spoilers: SpoilerView, following: Boolean, onWatch: () -> Unit, onFollow: () -> Unit, onAbout: () -> Unit) {
-    // Its own colours are always dark, because the text lies on the picture's colours.
-    CompositionLocalProvider(LocalLook provides LocalLook.current.forVideo) {
-        val look = LocalLook.current
-        val picture = rememberPicture(if (spoilers.thumbnail) "" else item.thumbnail)
-        val source = remember { MutableInteractionSource() }
-        val hover by source.collectIsHoveredAsState()
-        val lift by animateFloatAsState(if (hover) 1f else 0f, tween(200))
+    val look = LocalLook.current
+    val picture = rememberPicture(if (spoilers.thumbnail) "" else item.thumbnail)
+    val source = remember { MutableInteractionSource() }
+    val hover by source.collectIsHoveredAsState()
+    val lift by animateFloatAsState(if (hover) 1f else 0f, tween(200))
+    Row(
+        Modifier.fillMaxWidth().height(252.dp).padding(bottom = 8.dp),
+        verticalAlignment = Alignment.CenterVertically, horizontalArrangement = Arrangement.spacedBy(28.dp),
+    ) {
         Box(
-            Modifier.fillMaxWidth().height(248.dp).clip(ThystShape.xl).background(look.card)
-                .border(1.dp, lerp(look.line, look.accent, .55f * lift), ThystShape.xl)
+            Modifier.fillMaxHeight().aspectRatio(16f / 9f).clip(ThystShape.xl).background(look.control)
                 .pointerHoverIcon(PointerIcon.Hand)
                 .clickable(source, null, role = Role.Button, onClickLabel = "Watch ${item.title}", onClick = onWatch),
+            contentAlignment = Alignment.Center,
         ) {
-            picture?.let { Ambient(it, .8f, Modifier.matchParentSize()) }
-            Box(Modifier.matchParentSize().background(Brush.horizontalGradient(listOf(look.page.copy(alpha = .86f), look.page.copy(alpha = .5f)))))
-            Row(Modifier.fillMaxSize(), verticalAlignment = Alignment.CenterVertically) {
-                Column(Modifier.weight(1f).padding(horizontal = 24.dp), verticalArrangement = Arrangement.spacedBy(10.dp)) {
-                    Row(verticalAlignment = Alignment.CenterVertically, horizontalArrangement = Arrangement.spacedBy(10.dp)) {
-                        TChannelAvatar(item.title, size = 40.dp, login = item.login)
-                        Column(Modifier.weight(1f)) {
-                            Text(item.title, color = look.text, style = ThystType.title, maxLines = 1, overflow = TextOverflow.Ellipsis)
-                            if (item.gameName.isNotBlank()) Text(item.gameName, color = look.quiet, style = ThystType.caption, maxLines = 1, overflow = TextOverflow.Ellipsis)
-                        }
-                    }
-                    Text(if (spoilers.title) "Live now" else streamHeadline(item), color = look.text, style = ThystType.display, maxLines = 3, overflow = TextOverflow.Ellipsis)
-                    Row(verticalAlignment = Alignment.CenterVertically, horizontalArrangement = Arrangement.spacedBy(8.dp)) {
-                        TButton("Watch", ButtonVariant.Primary, icon = TIcon.Play, onClick = onWatch)
-                        TButton(if (following) "Following" else "Follow", ButtonVariant.Secondary, icon = if (following) TIcon.HeartFilled else TIcon.Heart, onClick = onFollow)
-                        TIconButton(TIcon.Info, "About ${item.title}", size = 32.dp, onClick = onAbout)
-                    }
+            if (spoilers.thumbnail) SpoilerThumbnailPlaceholder()
+            else if (picture != null) Image(picture, null, Modifier.fillMaxSize().scale(1f + .02f * lift), contentScale = ContentScale.Crop, filterQuality = FilterQuality.Medium)
+            val facts = if (spoilers.title) null else listOfNotNull(item.viewers?.let { "${compactCount(it)} viewers" }, uptime(item.startedAt)).joinToString(" · ")
+            TMediaPill(facts?.ifBlank { null } ?: "Live", Modifier.align(Alignment.TopStart).padding(10.dp), live = true)
+        }
+        Column(Modifier.weight(1f), verticalArrangement = Arrangement.spacedBy(14.dp)) {
+            Row(verticalAlignment = Alignment.CenterVertically, horizontalArrangement = Arrangement.spacedBy(10.dp)) {
+                TChannelAvatar(item.title, size = 36.dp, login = item.login)
+                Column(Modifier.weight(1f)) {
+                    Text(item.title, color = look.text, style = ThystType.title, maxLines = 1, overflow = TextOverflow.Ellipsis)
+                    if (item.gameName.isNotBlank()) Text(item.gameName, color = look.quiet, style = ThystType.bodySmall, maxLines = 1, overflow = TextOverflow.Ellipsis)
                 }
-                Box(Modifier.fillMaxHeight().padding(10.dp).aspectRatio(16f / 9f).clip(ThystShape.lg).background(look.control), contentAlignment = Alignment.Center) {
-                    if (spoilers.thumbnail) SpoilerThumbnailPlaceholder()
-                    else if (picture != null) Image(picture, null, Modifier.fillMaxSize().scale(1f + .03f * lift), contentScale = ContentScale.Crop, filterQuality = FilterQuality.Medium)
-                    TLiveBadge("LIVE", Modifier.align(Alignment.TopStart).padding(10.dp))
-                    if (!spoilers.title) {
-                        val facts = listOfNotNull(item.viewers?.let { "${compactCount(it)} viewers" }, uptime(item.startedAt)).joinToString("  ·  ")
-                        if (facts.isNotBlank()) TMediaPill(facts, Modifier.align(Alignment.TopEnd).padding(10.dp))
-                    }
-                }
+            }
+            if (!spoilers.title) Text(streamHeadline(item), color = look.text, style = ThystType.display, maxLines = 3, overflow = TextOverflow.Ellipsis)
+            Row(verticalAlignment = Alignment.CenterVertically, horizontalArrangement = Arrangement.spacedBy(8.dp)) {
+                TButton("Watch", ButtonVariant.Primary, icon = TIcon.Play, onClick = onWatch)
+                TButton(if (following) "Following" else "Follow", ButtonVariant.Secondary, icon = if (following) TIcon.HeartFilled else TIcon.Heart, onClick = onFollow)
+                TIconButton(TIcon.Info, "About ${item.title}", size = 32.dp, tint = look.quiet, onClick = onAbout)
             }
         }
     }
 }
 
+/** In place of a picture that would give something away. */
 @Composable
 private fun SpoilerThumbnailPlaceholder() {
     val look = LocalLook.current
-    Box(
-        Modifier.fillMaxSize().background(Brush.linearGradient(listOf(look.glow, look.card))),
-        contentAlignment = Alignment.Center,
+    Column(
+        Modifier.fillMaxSize().background(look.control), Arrangement.spacedBy(6.dp, Alignment.CenterVertically), Alignment.CenterHorizontally,
     ) {
-        Canvas(Modifier.fillMaxSize()) {
-            val step = 18.dp.toPx()
-            val lineColor = look.accent.copy(alpha = 0.08f)
-            var x = -size.height
-            while (x < size.width + size.height) {
-                drawLine(lineColor, Offset(x, size.height), Offset(x + size.height, 0f), 1.dp.toPx())
-                x += step
-            }
-        }
-        Column(
-            horizontalAlignment = Alignment.CenterHorizontally,
-            verticalArrangement = Arrangement.spacedBy(6.dp),
-        ) {
-            Box(
-                Modifier.size(36.dp).clip(CircleShape).background(look.accentSubtle).border(1.dp, look.accent.copy(alpha = 0.35f), CircleShape),
-                contentAlignment = Alignment.Center,
-            ) {
-                TIconGlyph(TIcon.Shield, look.accent, size = 17.dp)
-            }
-            Text("Preview hidden", color = look.quiet, style = ThystType.caption)
-        }
+        TIconGlyph(TIcon.Shield, look.quiet, size = 20.dp)
+        Text("Preview hidden", color = look.quiet, style = ThystType.caption)
     }
 }
 
@@ -2099,6 +2012,7 @@ private fun GameCoverCard(
     val bitmap by produceState(loader.peek(item.thumbnail), item.thumbnail, loader) {
         value = loader.peek(item.thumbnail) ?: if (item.thumbnail.isNotEmpty()) loader.load(item.thumbnail) else null
     }
+    val lift by animateFloatAsState(if (hovered || focused) 1f else 0f, tween(160))
     Column(
         Modifier
             .fillMaxWidth()
@@ -2112,20 +2026,12 @@ private fun GameCoverCard(
         Box(
             coverModifier
                 .clip(ThystShape.md)
-                .background(Brush.verticalGradient(listOf(look.glow, look.card)))
-                .border(
-                    width = if (focused) 1.5.dp else 1.dp,
-                    color = when {
-                        focused -> Accent
-                        hovered -> Accent.copy(alpha = 0.65f)
-                        else -> look.line
-                    },
-                    shape = ThystShape.md,
-                ),
+                .background(look.control)
+                .then(if (focused) Modifier.border(1.5.dp, Accent, ThystShape.md) else Modifier),
             contentAlignment = Alignment.Center,
         ) {
             if (bitmap != null) {
-                Image(bitmap!!, contentDescription = null, modifier = Modifier.fillMaxSize(), contentScale = ContentScale.Crop)
+                Image(bitmap!!, contentDescription = null, modifier = Modifier.fillMaxSize().scale(1f + .03f * lift), contentScale = ContentScale.Crop)
             } else {
                 Text(item.title.take(2).uppercase(), color = Accent, style = ThystType.display)
             }
@@ -2139,7 +2045,7 @@ private fun GameCoverCard(
                         .background(look.scrim),
                     contentAlignment = Alignment.Center,
                 ) {
-                    TIconGlyph(TIcon.HeartFilled, Accent, size = 12.dp)
+                    TIconGlyph(TIcon.HeartFilled, look.onScrim, size = 12.dp)
                 }
             }
         }

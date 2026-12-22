@@ -39,6 +39,8 @@ import kotlin.math.sin
 import kotlin.test.Test
 import kotlin.test.assertTrue
 
+private data class SettingsShot(val name: String, val theme: ThemeChoice, val group: SettingsGroup, val width: Int)
+
 /**
  * Deterministic offscreen UI gallery for visual hill-climbing and design council reviews.
  * Runs only when THYSTTV_GALLERY is set to an output directory.
@@ -440,10 +442,17 @@ class UiGalleryTest {
                 ) { mod -> SampleVideoCanvas(mod) }
             }
 
-            // 9. Settings View (1160x750, Dark)
-            capture(CaptureSpec("09-settings-1160-dark.png", "Settings", "settings-open", ThemeChoice.Dark, 1160, 750,
-                description = "Settings view at 1160x750 in Dark theme.")) {
-                val samplePrefs = DesktopSettings(volume = 85, evenSound = true, liveNotices = true)
+            // 9. Settings: every group once, in different themes and widths
+            for ((name, theme, group, width) in listOf(
+                SettingsShot("09-settings-1160-dark.png", ThemeChoice.Dark, SettingsGroup.General, 1160),
+                SettingsShot("09-settings-playback-light.png", ThemeChoice.Light, SettingsGroup.Playback, 1160),
+                SettingsShot("09-settings-ads-dark.png", ThemeChoice.Dark, SettingsGroup.Ads, 1160),
+                SettingsShot("09-settings-chat-black.png", ThemeChoice.Black, SettingsGroup.Chat, 1160),
+                SettingsShot("09-settings-emotes-light.png", ThemeChoice.Light, SettingsGroup.Emotes, 1160),
+                SettingsShot("09-settings-data-dark.png", ThemeChoice.Dark, SettingsGroup.Data, 1160),
+                SettingsShot("09-settings-narrow-dark.png", ThemeChoice.Dark, SettingsGroup.General, 560),
+            )) capture(CaptureSpec(name, "Settings", "settings-open", theme, width, 750, description = "Settings, ${group.label}, $width wide in $theme.")) {
+                val samplePrefs = DesktopSettings(volume = 85, evenSound = true, liveNotices = true, theme = theme)
                 LibraryUi(
                     DemoLibrary.items, emptySet(), emptyMap(), { _, _ -> }, {},
                     settings = samplePrefs,
@@ -451,7 +460,9 @@ class UiGalleryTest {
                     activeShellView = ShellView.Settings,
                     onSelectShellView = {},
                     shellViewContent = {
-                        DesktopSettingsView(samplePrefs, {}, ads = { AdBlockSection(PlaylistProxy(blockAds = true), { true }) {} })
+                        DesktopSettingsView(samplePrefs, {}, group, ads = { AdBlockSection(PlaylistProxy(blockAds = true), { true }) {} }) {
+                            BackupSection(null, {}, {})
+                        }
                     },
                 )
             }

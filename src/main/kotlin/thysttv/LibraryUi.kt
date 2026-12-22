@@ -167,14 +167,13 @@ internal fun LibraryUi(
                         val position = resumeAt(item)
                         Row(
                             Modifier.fillMaxWidth().clip(ThystShape.lg)
-                                .background(LocalLook.current.highlight)
-                                .border(1.dp, LocalLook.current.line, ThystShape.lg)
+                                .background(LocalLook.current.card)
                                 .padding(16.dp),
                             horizontalArrangement = Arrangement.spacedBy(12.dp),
                             verticalAlignment = Alignment.CenterVertically,
                         ) {
                             Column(Modifier.weight(1f), verticalArrangement = Arrangement.spacedBy(5.dp)) {
-                                Text("CONTINUE WATCHING", color = Lilac, style = ThystType.overline)
+                                Text("Continue watching", color = Lilac, style = ThystType.overline)
                                 Text(item.title, color = White, style = ThystType.title, maxLines = 1, overflow = TextOverflow.Ellipsis)
                                 if (!spoilerShield) LibraryProgress(position, item.durationMillis)
                             }
@@ -211,7 +210,7 @@ internal fun LibraryUi(
                 if (visible.isEmpty()) {
                     val noBookmarks = savedOnly && items.none { it.id in bookmarks }
                     Column(
-                        Modifier.fillMaxWidth().clip(ThystShape.lg).background(Surface).border(1.dp, LocalLook.current.line, ThystShape.lg).padding(24.dp),
+                        Modifier.fillMaxWidth().clip(ThystShape.lg).background(Surface).padding(24.dp),
                         verticalArrangement = Arrangement.spacedBy(12.dp),
                     ) {
                         Text(if (noBookmarks) "No saved videos yet" else "Nothing matches these filters", color = White, style = ThystType.heading)
@@ -341,7 +340,7 @@ private fun LibraryCard(item: DemoItem, saved: Boolean, position: Long, spoilerS
                     Modifier.align(Alignment.TopStart).padding(10.dp),
                 )
             } else {
-                TLiveBadge("LIVE DEMO", Modifier.align(Alignment.TopStart).padding(10.dp))
+                TMediaPill("Live demo", live = true, modifier = Modifier.align(Alignment.TopStart).padding(10.dp))
             }
             val (disc, arrow) = (if (hover || focus) Lilac else look.scrim) to (if (hover || focus) look.onAccent else Color.White)
             Box(

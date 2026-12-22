@@ -2,29 +2,37 @@ package thysttv
 
 import androidx.compose.foundation.background
 import androidx.compose.foundation.border
+import androidx.compose.foundation.interaction.MutableInteractionSource
+import androidx.compose.foundation.interaction.collectIsFocusedAsState
+import androidx.compose.foundation.interaction.collectIsHoveredAsState
 import androidx.compose.foundation.layout.*
 import androidx.compose.foundation.rememberScrollState
+import androidx.compose.foundation.selection.selectable
+import androidx.compose.foundation.selection.selectableGroup
 import androidx.compose.foundation.selection.toggleable
+import androidx.compose.foundation.shape.RoundedCornerShape
 import androidx.compose.foundation.verticalScroll
 import androidx.compose.material3.AlertDialog
-import androidx.compose.material3.Button
 import androidx.compose.material3.DropdownMenu
 import androidx.compose.material3.DropdownMenuItem
 import androidx.compose.material3.HorizontalDivider
-import androidx.compose.material3.Switch
-import androidx.compose.material3.SwitchDefaults
 import androidx.compose.material3.Text
 import androidx.compose.material3.TextButton
 import androidx.compose.runtime.*
+import androidx.compose.runtime.saveable.rememberSaveable
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.draw.clip
+import androidx.compose.ui.graphics.Color
+import androidx.compose.ui.input.pointer.PointerIcon
+import androidx.compose.ui.input.pointer.pointerHoverIcon
 import androidx.compose.ui.semantics.Role
 import androidx.compose.ui.semantics.contentDescription
+import androidx.compose.ui.semantics.heading
 import androidx.compose.ui.semantics.semantics
 import androidx.compose.ui.semantics.stateDescription
+import androidx.compose.ui.text.font.FontWeight
 import androidx.compose.ui.unit.dp
-import androidx.compose.ui.unit.sp
 import java.io.IOException
 import java.nio.file.AtomicMoveNotSupportedException
 import java.nio.file.Files
@@ -193,94 +201,81 @@ class DesktopSettingsStore(private val path: Path = defaultPath()) {
     }
 }
 
-/** Full-page categorized desktop Settings screen rendered directly inside the Amethyst Stage shell. */
+/** The groups in Settings, in the order they are shown. */
+internal enum class SettingsGroup(val label: String) {
+    General("General"), Playback("Playback"), Ads("Ad blocking"), Chat("Chat"), Emotes("Emotes"), Data("Updates and backup"),
+}
+
+/** Settings as a page. Everything acts at once, so there is nothing to save. */
 @Composable
 internal fun DesktopSettingsView(
     settings: DesktopSettings,
     onChange: (DesktopSettings) -> Unit,
-    onClose: (() -> Unit)? = null,
+    first: SettingsGroup = SettingsGroup.General,
     ads: (@Composable ColumnScope.() -> Unit)? = null,
     more: @Composable ColumnScope.() -> Unit = {},
 ) {
     val look = LocalLook.current
-    var draft by remember(settings) { mutableStateOf(settings.normalized()) }
-    val dirty = draft != settings.normalized()
+    val groups = SettingsGroup.entries.filter { it != SettingsGroup.Ads || ads != null }
+    var chosen by rememberSaveable { mutableStateOf(first) }
 
-    BoxWithConstraints(Modifier.fillMaxSize().pageGlow()) {
-        val wide = maxWidth >= 820.dp
-        val gutter = if (maxWidth < 640.dp) 14.dp else 28.dp
+    BoxWithConstraints(Modifier.fillMaxSize().background(look.page)) {
+        val wide = maxWidth >= 700.dp
+        val gutter = if (maxWidth < 640.dp) 14.dp else 24.dp
         Column(Modifier.fillMaxSize()) {
-            // Crisp 48dp top header bar aligned pixel-for-pixel with the sidebar and browse header
-            Row(
-                Modifier.fillMaxWidth().height(48.dp).padding(horizontal = gutter),
-                verticalAlignment = Alignment.CenterVertically,
-                horizontalArrangement = Arrangement.spacedBy(10.dp),
-            ) {
-                Text("Settings", Modifier.weight(1f), color = look.text, style = ThystType.heading)
-                if (dirty) {
-                    TButton("Discard", ButtonVariant.Ghost, compact = true) { draft = settings.normalized() }
-                    TButton(
-                        label = "Save changes",
-                        variant = ButtonVariant.Primary,
-                        icon = TIcon.Check,
-                        compact = true,
-                    ) { onChange(draft.normalized()) }
-                } else {
-                    Row(
-                        verticalAlignment = Alignment.CenterVertically,
-                        horizontalArrangement = Arrangement.spacedBy(6.dp),
-                        modifier = Modifier.padding(horizontal = 6.dp),
+            PageHeader("Settings", gutter)
+            if (wide) Row(Modifier.fillMaxSize()) {
+                Column(
+                    Modifier.width(196.dp).fillMaxHeight().verticalScroll(rememberScrollState()).padding(start = gutter - 10.dp, top = 8.dp, bottom = 16.dp).selectableGroup(),
+                    verticalArrangement = Arrangement.spacedBy(2.dp),
+                ) { groups.forEach { group -> GroupTab(group.label, group == chosen) { chosen = group } } }
+                key(chosen) {
+                    Column(
+                        Modifier.weight(1f).fillMaxHeight().verticalScroll(rememberScrollState()).padding(start = 36.dp, end = 32.dp, top = 8.dp, bottom = 32.dp),
                     ) {
-                        TIconGlyph(TIcon.Check, look.good, size = 14.dp)
-                        Text("All changes saved", color = look.quiet, style = ThystType.caption)
-                    }
-                }
-                onClose?.let {
-                    TButton("Done", ButtonVariant.Secondary, compact = true, onClick = {
-                        if (dirty) onChange(draft.normalized())
-                        it()
-                    })
-                }
-            }
-
-            Column(
-                Modifier
-                    .fillMaxSize()
-                    .verticalScroll(rememberScrollState())
-                    .padding(horizontal = gutter, vertical = 16.dp),
-                verticalArrangement = Arrangement.spacedBy(14.dp),
-            ) {
-                if (wide) {
-                    Row(Modifier.fillMaxWidth(), horizontalArrangement = Arrangement.spacedBy(14.dp)) {
-                        Column(Modifier.weight(1f), verticalArrangement = Arrangement.spacedBy(14.dp)) {
-                            PlaybackSettingsCard(draft) { draft = it }
-                            AdsCard(ads)
-                            SpoilerShieldSettingsCard(draft) { draft = it }
-                            AppearanceSettingsCard(draft) { draft = it }
-                        }
-                        Column(Modifier.weight(1f), verticalArrangement = Arrangement.spacedBy(14.dp)) {
-                            ChatSettingsCard(draft) { draft = it }
-                            EmotesSettingsCard(draft) { draft = it }
-                            SystemSettingsCard(draft, more) { draft = it }
+                        Column(Modifier.widthIn(max = 620.dp).fillMaxWidth()) {
+                            Text(chosen.label, Modifier.padding(top = 4.dp, bottom = 10.dp).semantics { heading() }, color = look.text, style = ThystType.display)
+                            SettingsRows(chosen, settings, onChange, ads, more)
                         }
                     }
-                } else {
-                    PlaybackSettingsCard(draft) { draft = it }
-                    AdsCard(ads)
-                    SpoilerShieldSettingsCard(draft) { draft = it }
-                    AppearanceSettingsCard(draft) { draft = it }
-                    ChatSettingsCard(draft) { draft = it }
-                    EmotesSettingsCard(draft) { draft = it }
-                    SystemSettingsCard(draft, more) { draft = it }
                 }
-            }
+            } else Column(
+                Modifier.fillMaxSize().verticalScroll(rememberScrollState()).padding(horizontal = gutter).padding(bottom = 24.dp),
+            ) { AllSettings(groups, settings, onChange, ads, more) }
         }
     }
 }
 
+/** One group after the other, where there is no room to choose between them. */
 @Composable
-private fun AdsCard(content: (@Composable ColumnScope.() -> Unit)?) {
-    if (content != null) TSectionCard(title = "Ad blocking", subtitle = "Applies at once", content = content)
+private fun ColumnScope.AllSettings(
+    groups: List<SettingsGroup>, settings: DesktopSettings, onChange: (DesktopSettings) -> Unit,
+    ads: (@Composable ColumnScope.() -> Unit)?, more: @Composable ColumnScope.() -> Unit,
+) = groups.forEachIndexed { index, group ->
+    Text(
+        group.label, Modifier.padding(top = if (index == 0) 4.dp else 28.dp, bottom = 4.dp).semantics { heading() },
+        color = LocalLook.current.text, style = ThystType.heading,
+    )
+    SettingsRows(group, settings, onChange, ads, more)
+}
+
+@Composable
+private fun GroupTab(label: String, selected: Boolean, onClick: () -> Unit) {
+    val look = LocalLook.current
+    val source = remember { MutableInteractionSource() }
+    val hover by source.collectIsHoveredAsState()
+    val focus by source.collectIsFocusedAsState()
+    Box(
+        Modifier.fillMaxWidth().height(34.dp).clip(ThystShape.sm)
+            .background(if (selected) look.control else if (hover) look.control.copy(alpha = .5f) else Color.Transparent)
+            .then(if (focus) Modifier.border(1.5.dp, look.accent, ThystShape.sm) else Modifier)
+            .pointerHoverIcon(PointerIcon.Hand)
+            .selectable(selected, source, null, role = Role.Tab, onClick = onClick)
+            .padding(horizontal = 10.dp),
+        contentAlignment = Alignment.CenterStart,
+    ) {
+        Text(label, color = if (selected || hover) look.text else look.quiet, style = ThystType.body.copy(fontWeight = if (selected) FontWeight.Medium else FontWeight.Normal), maxLines = 1)
+    }
 }
 
 /** Every quality Twitch commonly offers. A stream without the chosen one plays the next lower. */
@@ -288,14 +283,96 @@ private val QualityChoices = listOf(AUTO_QUALITY to "Auto", BEST_QUALITY to "Bes
     "480p" to "480p", "360p" to "360p", "160p" to "160p")
 
 @Composable
-private fun QualitySetting(quality: String, change: (String) -> Unit) {
-    val look = LocalLook.current
-    var choosing by remember { mutableStateOf(false) }
-    Row(Modifier.fillMaxWidth(), verticalAlignment = Alignment.CenterVertically, horizontalArrangement = Arrangement.spacedBy(10.dp)) {
-        Column(Modifier.weight(1f), verticalArrangement = Arrangement.spacedBy(2.dp)) {
-            Text("Video quality", color = look.text, style = ThystType.body)
-            Text(if (quality == AUTO_QUALITY) "As good as your connection can keep up with" else "The same for every stream and video", color = look.quiet, style = ThystType.caption)
+private fun ColumnScope.SettingsRows(
+    group: SettingsGroup, settings: DesktopSettings, change: (DesktopSettings) -> Unit,
+    ads: (@Composable ColumnScope.() -> Unit)?, more: @Composable ColumnScope.() -> Unit,
+) {
+    when (group) {
+        SettingsGroup.General -> {
+            Text("Theme", Modifier.padding(top = 10.dp, bottom = 10.dp), color = LocalLook.current.text, style = ThystType.body)
+            ThemePicker(settings.theme) { change(settings.copy(theme = it)) }
+            Spacer(Modifier.height(14.dp))
+            SettingLine()
+            SettingSwitch("Hide spoilers", settings.spoilerShield, "Covers titles, previews and lengths everywhere") { change(settings.copy(spoilerShield = it)) }
+            SettingLine()
+            SettingSwitch("Tell me when a channel goes live", settings.liveNotices, "A Windows notification for channels you follow, while ThystTV is open") { change(settings.copy(liveNotices = it)) }
         }
+        SettingsGroup.Playback -> {
+            VolumeSetting(settings, change)
+            SettingLine()
+            QualitySetting(settings.quality) { change(settings.copy(quality = it)) }
+            SettingLine()
+            SettingSwitch("Even sound", settings.evenSound, "Quiet voices get louder and sudden noise quieter") { change(settings.copy(evenSound = it)) }
+            SettingLine()
+            SettingSwitch("Captions", settings.captions, "When a stream or video has them") { change(settings.copy(captions = it)) }
+            SettingLine()
+            SettingSwitch("Follow raids", settings.followRaids, "Moves on with everyone when a stream ends in a raid") { change(settings.copy(followRaids = it)) }
+        }
+        SettingsGroup.Ads -> ads?.invoke(this)
+        SettingsGroup.Chat -> {
+            SettingRow("Chat over the video", "How much of the picture shows behind it") {
+                TSegmentedControl(ChatMode.entries, settings.chatMode, { it.name }, compact = true) { change(settings.copy(chatMode = it)) }
+            }
+            SettingLine()
+            SettingRow("Text size") {
+                TSegmentedControl(ChatFontSize.entries, settings.chatFontSize, { it.name }, compact = true) { change(settings.copy(chatFontSize = it)) }
+            }
+            SettingLine()
+            SettingSwitch("Timestamps", settings.timestamps) { change(settings.copy(timestamps = it)) }
+            SettingLine()
+            SettingSwitch("Earlier messages", settings.recentMessages, "Fills the chat with what was written just before you joined") { change(settings.copy(recentMessages = it)) }
+            SettingLine()
+            SettingSwitch("Removed messages", settings.removedMessages, "Keeps what moderators take away, crossed out") { change(settings.copy(removedMessages = it)) }
+            SettingLine()
+            SettingSwitch("Polls and predictions", settings.voteCards) { change(settings.copy(voteCards = it)) }
+        }
+        SettingsGroup.Emotes -> {
+            SettingSwitch("Animated emotes", settings.animatedEmotes) { change(settings.copy(animatedEmotes = it)) }
+            for (service in EmoteService.entries) {
+                SettingLine()
+                SettingSwitch("${service.label} emotes", service in settings.emoteServices) { on ->
+                    change(settings.copy(emoteServices = if (on) settings.emoteServices + service else settings.emoteServices - service))
+                }
+            }
+            SettingLine()
+            SettingSwitch("7TV name colors and badges", settings.sevenTvStyles, "Also the emotes people brought along themselves") { change(settings.copy(sevenTvStyles = it)) }
+        }
+        SettingsGroup.Data -> {
+            SettingSwitch("Look for updates every week", settings.updateCheck, "Asks GitHub whether there is a new version") { change(settings.copy(updateCheck = it)) }
+            more()
+        }
+    }
+}
+
+@Composable
+private fun VolumeSetting(settings: DesktopSettings, change: (DesktopSettings) -> Unit) {
+    val look = LocalLook.current
+    // Saved once the slider is let go, not at every step on the way.
+    var pending by remember { mutableStateOf<Int?>(null) }
+    val level = pending ?: settings.volume
+    val said = if (level <= 0) "Muted" else "$level%"
+    SettingRow("Volume") {
+        Row(verticalAlignment = Alignment.CenterVertically, horizontalArrangement = Arrangement.spacedBy(8.dp)) {
+            Text(said, color = look.quiet, style = ThystType.tabular)
+            TSlider(
+                value = level.toFloat(),
+                valueRange = 0f..100f,
+                onValueChange = { pending = it.roundToInt() },
+                onValueChangeFinished = { pending?.let { change(settings.withVolume(it)) }; pending = null },
+                modifier = Modifier.width(170.dp).semantics {
+                    contentDescription = "Volume"
+                    stateDescription = said
+                },
+            )
+            TIconButton(if (settings.muted) TIcon.VolumeMute else TIcon.VolumeHigh, if (settings.muted) "Unmute" else "Mute", size = 30.dp, iconSize = 16.dp) { change(settings.toggleMute()) }
+        }
+    }
+}
+
+@Composable
+private fun QualitySetting(quality: String, change: (String) -> Unit) {
+    var choosing by remember { mutableStateOf(false) }
+    SettingRow("Video quality", if (quality == AUTO_QUALITY) "As good as your connection can keep up with" else "The same for every stream and video") {
         Box {
             val label = QualityChoices.firstOrNull { it.first == quality }?.second ?: quality
             TButton(label, ButtonVariant.Secondary, trailingIcon = TIcon.ChevronDown, compact = true, description = "Video quality, $label") { choosing = true }
@@ -306,104 +383,43 @@ private fun QualitySetting(quality: String, change: (String) -> Unit) {
     }
 }
 
+/** The themes as small windows in their own colors. */
+@OptIn(ExperimentalLayoutApi::class)
 @Composable
-private fun PlaybackSettingsCard(draft: DesktopSettings, update: (DesktopSettings) -> Unit) {
+private fun ThemePicker(chosen: ThemeChoice, choose: (ThemeChoice) -> Unit) {
     val look = LocalLook.current
-    TSectionCard(title = "Playback & Audio", subtitle = "Stream volume, sound leveling, and captions") {
-        Row(Modifier.fillMaxWidth(), verticalAlignment = Alignment.CenterVertically, horizontalArrangement = Arrangement.spacedBy(10.dp)) {
-            Text("Stream volume", color = look.text, style = ThystType.label, modifier = Modifier.weight(1f))
-            Text(if (draft.muted) "Muted" else "${draft.volume}%", color = look.accent, style = ThystType.tabular)
-            TButton(
-                label = if (draft.muted) "Restore ${draft.lastNonZeroVolume}%" else "Mute",
-                variant = ButtonVariant.Subtle,
-                icon = if (draft.muted) TIcon.VolumeMute else TIcon.VolumeHigh,
-                compact = true,
-            ) { update(draft.toggleMute()) }
-        }
-        TSlider(
-            value = draft.volume.toFloat(),
-            valueRange = 0f..100f,
-            onValueChange = { update(draft.withVolume(it.roundToInt())) },
-            modifier = Modifier.fillMaxWidth().semantics {
-                contentDescription = "Stream volume"
-                stateDescription = if (draft.muted) "Muted" else "${draft.volume}%"
-            },
-        )
-        HorizontalDivider(color = look.line)
-        QualitySetting(draft.quality) { update(draft.copy(quality = it)) }
-        SettingSwitch("Even sound", draft.evenSound, "Make quiet dialogue louder and sudden peaks quieter") {
-            update(draft.copy(evenSound = it))
-        }
-        SettingSwitch("Captions", draft.captions, "Show closed captions automatically when available") {
-            update(draft.copy(captions = it))
-        }
-        SettingSwitch("Follow raids automatically", draft.followRaids, "Move to the raided channel when watching live") {
-            update(draft.copy(followRaids = it))
-        }
-    }
-}
-
-@Composable
-private fun AppearanceSettingsCard(draft: DesktopSettings, update: (DesktopSettings) -> Unit) {
-    val look = LocalLook.current
-    TSectionCard(title = "Appearance & Alerts", subtitle = "Theme palette and desktop notifications") {
-        Column(verticalArrangement = Arrangement.spacedBy(6.dp)) {
-            Text("Theme", color = look.text, style = ThystType.label)
-            TSegmentedControl(
-                options = ThemeChoice.entries,
-                selected = draft.theme,
-                label = { it.name },
-                fillWidth = true,
-                onSelect = { update(draft.copy(theme = it)) },
-            )
-        }
-        HorizontalDivider(color = look.line)
-        SettingSwitch("Live channel notifications", draft.liveNotices, "Send a Windows notification when a followed channel goes live") {
-            update(draft.copy(liveNotices = it))
-        }
-    }
-}
-
-@Composable
-private fun ChatSettingsCard(draft: DesktopSettings, update: (DesktopSettings) -> Unit) {
-    val look = LocalLook.current
-    TSectionCard(title = "Chat Experience", subtitle = "Overlay style, readability, and moderation display") {
-        Column(verticalArrangement = Arrangement.spacedBy(6.dp)) {
-            Text("Floating chat backdrop", color = look.text, style = ThystType.label)
-            TSegmentedControl(
-                options = ChatMode.entries,
-                selected = draft.chatMode,
-                label = { it.name },
-                fillWidth = true,
-                onSelect = { update(draft.copy(chatMode = it)) },
-            )
-        }
-        Column(verticalArrangement = Arrangement.spacedBy(6.dp)) {
-            Row(Modifier.fillMaxWidth(), verticalAlignment = Alignment.CenterVertically) {
-                Text("Chat text size", color = look.text, style = ThystType.label, modifier = Modifier.weight(1f))
-                Text("${draft.chatFontSize.spSize} pt", color = look.quiet, style = ThystType.tabular)
+    FlowRow(Modifier.selectableGroup(), horizontalArrangement = Arrangement.spacedBy(12.dp), verticalArrangement = Arrangement.spacedBy(12.dp)) {
+        for (theme in listOf(ThemeChoice.System, ThemeChoice.Light, ThemeChoice.Dark, ThemeChoice.Black)) {
+            val selected = theme == chosen
+            val source = remember { MutableInteractionSource() }
+            val hover by source.collectIsHoveredAsState()
+            val focus by source.collectIsFocusedAsState()
+            Column(
+                Modifier.clip(ThystShape.xl).pointerHoverIcon(PointerIcon.Hand).selectable(selected, source, null, role = Role.RadioButton) { choose(theme) },
+                verticalArrangement = Arrangement.spacedBy(6.dp), horizontalAlignment = Alignment.CenterHorizontally,
+            ) {
+                val ring = if (selected || focus) look.accent else if (hover) look.outline else look.line
+                Box(Modifier.size(112.dp, 72.dp).border(if (selected || focus) 2.dp else 1.dp, ring, ThystShape.xl).padding(4.dp).clip(ThystShape.sm)) {
+                    if (theme == ThemeChoice.System) Row { ThemeSketch(Look.Light, Modifier.weight(1f)); ThemeSketch(Look.Dark, Modifier.weight(1f)) }
+                    else ThemeSketch(Look.of(theme, false), Modifier.fillMaxWidth())
+                }
+                Text(theme.name, color = if (selected) look.text else look.quiet, style = ThystType.caption)
             }
-            TSegmentedControl(
-                options = ChatFontSize.entries,
-                selected = draft.chatFontSize,
-                label = { it.name },
-                fillWidth = true,
-                onSelect = { update(draft.copy(chatFontSize = it)) },
-            )
         }
-        HorizontalDivider(color = look.line)
-        SettingSwitch("Chat timestamps", draft.timestamps, "Show message times next to usernames") {
-            update(draft.copy(timestamps = it))
-        }
-        SettingSwitch("Load recent messages", draft.recentMessages, "Show messages sent just before you joined") {
-            update(draft.copy(recentMessages = it))
-        }
-        SettingSwitch("Show removed messages", draft.removedMessages, "Keep moderator-deleted lines visible with strikethrough") {
-            update(draft.copy(removedMessages = it))
-        }
-        SettingSwitch("Show polls and predictions", draft.voteCards, "Display active channel vote cards above chat") {
-            update(draft.copy(voteCards = it))
-        }
+    }
+}
+
+@Composable
+private fun ThemeSketch(colors: Look, modifier: Modifier) = Row(
+    modifier.fillMaxHeight().background(colors.sidebar).padding(start = 5.dp, top = 6.dp, end = 4.dp, bottom = 4.dp), Arrangement.spacedBy(5.dp),
+) {
+    Column(Modifier.width(12.dp).padding(top = 3.dp), Arrangement.spacedBy(4.dp)) {
+        Box(Modifier.fillMaxWidth().height(3.dp).background(colors.accent, ThystShape.pill))
+        repeat(3) { Box(Modifier.fillMaxWidth().height(3.dp).background(colors.outline.copy(alpha = .6f), ThystShape.pill)) }
+    }
+    Column(Modifier.weight(1f).fillMaxHeight().background(colors.page, ThystShape.xs).padding(5.dp), Arrangement.spacedBy(4.dp)) {
+        Box(Modifier.fillMaxWidth().weight(1f).background(colors.control, RoundedCornerShape(3.dp)))
+        Box(Modifier.fillMaxWidth(.7f).height(3.dp).background(colors.text.copy(alpha = .75f), ThystShape.pill))
     }
 }
 
@@ -411,90 +427,58 @@ private fun ChatSettingsCard(draft: DesktopSettings, update: (DesktopSettings) -
 @Composable
 internal fun ChatAppearance(settings: DesktopSettings, change: (DesktopSettings) -> Unit) {
     val look = LocalLook.current
-    Text("Background", color = look.quiet, style = ThystType.label)
+    Text("Background", color = look.quiet, style = ThystType.overline)
     TSegmentedControl(ChatMode.entries - ChatMode.Off, settings.chatMode, { it.name }, compact = true, fillWidth = true) { change(settings.copy(chatMode = it)) }
-    Text("Text size", color = look.quiet, style = ThystType.label)
+    Text("Text size", color = look.quiet, style = ThystType.overline)
     TSegmentedControl(ChatFontSize.entries, settings.chatFontSize, { it.name }, compact = true, fillWidth = true) { change(settings.copy(chatFontSize = it)) }
-    SettingSwitch("Timestamps", settings.timestamps) { change(settings.copy(timestamps = it)) }
-    SettingSwitch("Animated emotes", settings.animatedEmotes) { change(settings.copy(animatedEmotes = it)) }
-    SettingSwitch("Removed messages", settings.removedMessages) { change(settings.copy(removedMessages = it)) }
-    SettingSwitch("Polls and predictions", settings.voteCards) { change(settings.copy(voteCards = it)) }
-}
-
-@Composable
-private fun EmotesSettingsCard(draft: DesktopSettings, update: (DesktopSettings) -> Unit) {
-    val look = LocalLook.current
-    TSectionCard(title = "Emotes & Cosmetics", subtitle = "Third-party emote providers and 7TV name styles") {
-        SettingSwitch("Animated emotes", draft.animatedEmotes, "Play animated GIF and WebP emotes in chat") {
-            update(draft.copy(animatedEmotes = it))
-        }
-        HorizontalDivider(color = look.line)
-        for (service in EmoteService.entries) {
-            SettingSwitch("${service.label} emotes", service in draft.emoteServices) { on ->
-                update(draft.copy(emoteServices = if (on) draft.emoteServices + service else draft.emoteServices - service))
-            }
-        }
-        SettingSwitch("7TV paints, badges & personal emotes", draft.sevenTvStyles, "Displays custom 7TV user cosmetics") {
-            update(draft.copy(sevenTvStyles = it))
-        }
+    Column {
+        SettingSwitch("Timestamps", settings.timestamps, null, dense = true) { change(settings.copy(timestamps = it)) }
+        SettingSwitch("Animated emotes", settings.animatedEmotes, null, dense = true) { change(settings.copy(animatedEmotes = it)) }
+        SettingSwitch("Removed messages", settings.removedMessages, null, dense = true) { change(settings.copy(removedMessages = it)) }
+        SettingSwitch("Polls and predictions", settings.voteCards, null, dense = true) { change(settings.copy(voteCards = it)) }
     }
 }
 
+/** The same settings over the player. */
 @Composable
-private fun SpoilerShieldSettingsCard(draft: DesktopSettings, update: (DesktopSettings) -> Unit) {
-    TSectionCard(title = "Spoiler Shield", subtitle = "Hide match results and broadcast details across the app") {
-        SettingSwitch("Hide spoilers everywhere", draft.spoilerShield, "Masks stream titles, thumbnails, and durations") {
-            update(draft.copy(spoilerShield = it))
-        }
-    }
-}
-
-@Composable
-private fun SystemSettingsCard(
-    draft: DesktopSettings,
-    more: @Composable ColumnScope.() -> Unit,
-    update: (DesktopSettings) -> Unit,
-) {
-    TSectionCard(title = "Updates & Data", subtitle = "Version checks, backups, and connection settings") {
-        SettingSwitch("Weekly update checks", draft.updateCheck, "Check GitHub releases once a week for new versions") {
-            update(draft.copy(updateCheck = it))
-        }
-        more()
-    }
-}
-
-@Composable
-fun DesktopSettingsDialog(
+internal fun DesktopSettingsDialog(
     settings: DesktopSettings,
     onChange: (DesktopSettings) -> Unit,
     onDismiss: () -> Unit,
     ads: (@Composable ColumnScope.() -> Unit)? = null,
-    /** The parts that act right away instead of on Save. */
     more: @Composable ColumnScope.() -> Unit = {},
 ) {
-    var draft by remember(settings) { mutableStateOf(settings.normalized()) }
     AlertDialog(
         onDismissRequest = onDismiss,
         title = { Text(text = "Settings", style = ThystType.heading) },
         text = {
-            Column(
-                modifier = Modifier.fillMaxWidth().verticalScroll(rememberScrollState()),
-                verticalArrangement = Arrangement.spacedBy(12.dp),
-            ) {
-                PlaybackSettingsCard(draft) { draft = it }
-                AdsCard(ads)
-                SpoilerShieldSettingsCard(draft) { draft = it }
-                AppearanceSettingsCard(draft) { draft = it }
-                ChatSettingsCard(draft) { draft = it }
-                EmotesSettingsCard(draft) { draft = it }
-                SystemSettingsCard(draft, more) { draft = it }
+            Column(Modifier.fillMaxWidth().verticalScroll(rememberScrollState())) {
+                AllSettings(SettingsGroup.entries.filter { it != SettingsGroup.Ads || ads != null }, settings, onChange, ads, more)
             }
         },
-        confirmButton = {
-            Button(onClick = { onChange(draft.normalized()); onDismiss() }) { Text(text = "Save") }
-        },
-        dismissButton = { TextButton(onClick = onDismiss) { Text(text = "Cancel") } },
+        confirmButton = { TextButton(onClick = onDismiss) { Text(text = "Done") } },
     )
+}
+
+/** Between two settings. */
+@Composable
+internal fun SettingLine() = HorizontalDivider(color = LocalLook.current.line)
+
+/** What a setting is called, and at the right what it can be. */
+@Composable
+internal fun SettingRow(label: String, detail: String? = null, modifier: Modifier = Modifier, dense: Boolean = false, control: @Composable () -> Unit) {
+    val look = LocalLook.current
+    Row(
+        modifier.fillMaxWidth().heightIn(min = if (dense) 34.dp else 50.dp).padding(vertical = if (dense) 2.dp else 10.dp),
+        verticalAlignment = Alignment.CenterVertically,
+        horizontalArrangement = Arrangement.spacedBy(20.dp),
+    ) {
+        Column(Modifier.weight(1f), verticalArrangement = Arrangement.spacedBy(2.dp)) {
+            Text(text = label, color = look.text, style = ThystType.body)
+            detail?.let { Text(text = it, color = look.quiet, style = ThystType.bodySmall) }
+        }
+        control()
+    }
 }
 
 @Composable
@@ -502,21 +486,14 @@ internal fun SettingSwitch(label: String, enabled: Boolean, change: (Boolean) ->
     SettingSwitch(label, enabled, detail = null, change = change)
 
 @Composable
-internal fun SettingSwitch(label: String, enabled: Boolean, detail: String?, change: (Boolean) -> Unit) {
+internal fun SettingSwitch(label: String, enabled: Boolean, detail: String?, dense: Boolean = false, change: (Boolean) -> Unit) {
     val look = LocalLook.current
-    Row(
-        modifier = Modifier
-            .fillMaxWidth()
-            .clip(ThystShape.sm)
-            .toggleable(value = enabled, role = Role.Switch, onValueChange = change)
-            .padding(vertical = 3.dp),
-        verticalAlignment = Alignment.CenterVertically,
-        horizontalArrangement = Arrangement.spacedBy(12.dp),
-    ) {
-        Column(Modifier.weight(1f), verticalArrangement = Arrangement.spacedBy(2.dp)) {
-            Text(text = label, color = look.text, style = ThystType.body)
-            detail?.let { Text(text = it, color = look.quiet, style = ThystType.caption) }
-        }
-        TSwitch(checked = enabled)
-    }
+    val source = remember { MutableInteractionSource() }
+    val focus by source.collectIsFocusedAsState()
+    SettingRow(
+        label, detail, dense = dense,
+        modifier = Modifier.clip(ThystShape.sm).then(if (focus) Modifier.border(1.5.dp, look.accent, ThystShape.sm) else Modifier)
+            .pointerHoverIcon(PointerIcon.Hand)
+            .toggleable(value = enabled, interactionSource = source, indication = null, role = Role.Switch, onValueChange = change),
+    ) { TSwitch(checked = enabled) }
 }

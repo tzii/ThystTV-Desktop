@@ -152,7 +152,7 @@ internal fun EmotePicker(groups: List<EmoteGroup>, recent: List<String>, animate
     Popup(remember { AboveAnchor(8) }, onClose, PopupProperties(focusable = true)) {
         LaunchedEffect(Unit) { search.requestFocus() }
         Column(
-            Modifier.width(332.dp).height(312.dp).clip(RoundedCornerShape(14.dp)).background(look.card).border(1.dp, look.outline, RoundedCornerShape(14.dp))
+            Modifier.width(332.dp).height(312.dp).clip(RoundedCornerShape(12.dp)).background(look.raised).border(1.dp, look.line, RoundedCornerShape(12.dp))
                 .onPreviewKeyEvent { event ->
                     val pressed = event.type == KeyEventType.KeyDown
                     when (event.key) {

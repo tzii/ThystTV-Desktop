@@ -227,9 +227,9 @@ fun SpikeUi(
         movableContentOf<Modifier> { mod -> latestLiveChat?.invoke(mod) }
     }
 
-    MaterialTheme(colorScheme = look.scheme, typography = ThystType.material) {
+    MaterialTheme(colorScheme = look.scheme, typography = ThystType.material, shapes = ThystShapes) {
         var moves by remember { mutableIntStateOf(0) }
-        BoxWithConstraints((if (floating) Modifier.fillMaxSize().background(Ink) else Modifier.fillMaxSize().frame()).pointerInput(floating) {
+        BoxWithConstraints((if (floating) Modifier.fillMaxSize().background(Ink) else Modifier.fillMaxSize().background(look.sidebar)).pointerInput(floating) {
             var last = Offset.Unspecified
             if (floating) awaitPointerEventScope {
                 while (true) {
@@ -364,9 +364,6 @@ fun SpikeUi(
                     if (fullscreen && onInfo != null) {
                         TIconButton(TIcon.Info, "About this channel", size = 32.dp, iconSize = 17.dp, strokeWidth = 2.0f, onClick = onInfo)
                     }
-                    if (wide) {
-                        Box(Modifier.padding(horizontal = 2.dp).width(1.dp).height(18.dp).background(look.line))
-                    }
                     if (onEnableLiveChat != null && liveChat == null && localFile) {
                         TButton("Show ${liveChatTitle ?: "live chat"}", ButtonVariant.Subtle, icon = TIcon.Chat, compact = true) {
                             if (mode == ChatStyle.Off) show(if (canDockChat) ChatStyle.Docked else background)
@@ -487,7 +484,7 @@ fun SpikeUi(
                                         Modifier
                                             .align(Alignment.BottomCenter)
                                             .fillMaxWidth()
-                                            .background(Brush.verticalGradient(listOf(Color.Transparent, Color(0xCC090A10), Color(0xEB090A10))))
+                                            .background(Brush.verticalGradient(listOf(Color.Transparent, Color(0xCC0E0D10), Color(0xEB0E0D10))))
                                             .padding(top = 14.dp, bottom = 4.dp)
                                             .onPreviewKeyEvent { moves++; false },
                                     ) {
@@ -498,7 +495,7 @@ fun SpikeUi(
                                         Modifier
                                             .align(Alignment.BottomCenter)
                                             .fillMaxWidth()
-                                            .background(Color(0xDE090A10))
+                                            .background(Color(0xDE0E0D10))
                                             .padding(horizontal = 6.dp, vertical = 4.dp)
                                             .onPreviewKeyEvent { moves++; false },
                                         verticalAlignment = Alignment.CenterVertically,
@@ -611,7 +608,7 @@ private fun PlayerHeaderBar(
                 verticalAlignment = Alignment.CenterVertically,
                 horizontalArrangement = Arrangement.spacedBy(10.dp),
             ) {
-                TChannelAvatar(channelName!!, size = 32.dp, live = isLive, login = login)
+                TChannelAvatar(channelName!!, size = 32.dp, login = login)
                 Column(Modifier.weight(1f), verticalArrangement = Arrangement.spacedBy(1.dp)) {
                     Row(
                         verticalAlignment = Alignment.CenterVertically,
@@ -619,17 +616,8 @@ private fun PlayerHeaderBar(
                     ) {
                         Text(channelName, color = Paper, style = ThystType.title, maxLines = 1, overflow = TextOverflow.Ellipsis)
                         when {
-                            isLive -> TLiveBadge("LIVE")
-                            isVod -> Box(
-                                Modifier
-                                    .clip(ThystShape.xs)
-                                    .background(look.control)
-                                    .border(1.dp, look.outline.copy(alpha = 0.55f), ThystShape.xs)
-                                    .padding(horizontal = 6.dp, vertical = 2.dp),
-                            ) {
-                                Text("VOD", color = Paper, style = ThystType.badge)
-                            }
-                            sourceName != null -> TMediaPill(sourceName)
+                            isLive -> TLiveBadge()
+                            !isVod && sourceName != null -> TMediaPill(sourceName)
                         }
                         if (wide && !mediaMeta.isNullOrBlank()) {
                             Text(mediaMeta, color = Muted, style = ThystType.caption, maxLines = 1, overflow = TextOverflow.Ellipsis)
@@ -644,9 +632,9 @@ private fun PlayerHeaderBar(
         } else {
             ThystLogo(size = 18.dp)
             if (wide && isLive) {
-                TLiveBadge("LIVE")
+                TLiveBadge()
             } else if (wide && isVod) {
-                TMediaPill("VOD")
+                TMediaPill("Video")
             } else if (wide && sourceName != null) {
                 TMediaPill(sourceName)
             }
@@ -682,12 +670,10 @@ private fun DockedChatPane(
             verticalAlignment = Alignment.CenterVertically,
             horizontalArrangement = Arrangement.spacedBy(6.dp),
         ) {
-            TIconGlyph(TIcon.Chat, look.accent, size = 15.dp)
             Text(title, Modifier.weight(1f), color = Paper, style = ThystType.label, maxLines = 1, overflow = TextOverflow.Ellipsis)
             TIconButton(TIcon.ChatFloat, "Float chat over video", size = 28.dp, iconSize = 16.dp, strokeWidth = 2.0f, tint = Muted, onClick = onFloat)
             TIconButton(TIcon.Close, "Hide chat", size = 28.dp, iconSize = 16.dp, strokeWidth = 2.0f, tint = Muted, onClick = onClose)
         }
-        HorizontalDivider(color = look.line)
         Box(Modifier.weight(1f).fillMaxWidth()) {
             if (liveChat != null) liveChat(Modifier.fillMaxSize().padding(horizontal = 6.dp))
             else ChatFeed(burst, fontScale, timestamps)
@@ -1157,7 +1143,7 @@ private fun ChatBar(
 ) {
     Row(
         modifier.fillMaxWidth().height(ChatBarHeight)
-            .background(Brush.verticalGradient(listOf(Color(0xF20B0C13), Color(0xD90B0C13))))
+            .background(Brush.verticalGradient(listOf(Color(0xF2151417), Color(0xD9151417))))
             .semantics { contentDescription = "Drag to move chat" }
             .padding(start = 11.dp, end = 4.dp),
         verticalAlignment = Alignment.CenterVertically,

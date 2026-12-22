@@ -12,7 +12,6 @@ import androidx.compose.runtime.*
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.draw.clip
-import androidx.compose.ui.graphics.Brush
 import androidx.compose.ui.graphics.Color
 import androidx.compose.ui.semantics.LiveRegionMode
 import androidx.compose.ui.semantics.liveRegion
@@ -162,7 +161,7 @@ internal fun TwitchPlaybackContent(
                 }
                 extraControls?.invoke()
                 if (inAppVideo == null) Column(Modifier.fillMaxWidth().clip(RoundedCornerShape(16.dp))
-                    .background(Brush.linearGradient(listOf(LocalLook.current.glow, playbackCard)))
+                    .background(LocalLook.current.card)
                     .padding(if (wide) 22.dp else 14.dp), verticalArrangement = Arrangement.spacedBy(10.dp)) {
                     Text("THYSTTV   /   TWITCH PLAYER", color = playbackAccent, fontSize = 10.sp,
                         letterSpacing = 1.3.sp, fontWeight = FontWeight.Bold)

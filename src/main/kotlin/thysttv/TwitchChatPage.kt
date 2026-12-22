@@ -1,14 +1,6 @@
 package thysttv
 
-import androidx.compose.foundation.layout.Arrangement
-import androidx.compose.foundation.layout.Row
-import androidx.compose.material3.Text
-import androidx.compose.material3.TextButton
 import androidx.compose.runtime.*
-import androidx.compose.ui.Alignment
-import androidx.compose.ui.Modifier
-import androidx.compose.ui.unit.dp
-import androidx.compose.ui.unit.sp
 import java.io.IOException
 import java.net.URI
 import java.nio.file.Files
@@ -82,9 +74,9 @@ internal fun TwitchChatSection(page: TwitchChatPage) {
     var busy by remember { mutableStateOf(false) }
     val scope = rememberCoroutineScope()
     if (!kept && result == null) return
-    Row(verticalAlignment = Alignment.CenterVertically, horizontalArrangement = Arrangement.spacedBy(8.dp)) {
-        Text(result ?: "The window with Twitch’s own chat remembers its sign-in on this PC.", Modifier.weight(1f), fontSize = 13.sp)
-        if (kept) TextButton({
+    SettingLine()
+    SettingRow("Twitch’s own chat window", result ?: "Remembers its sign-in on this PC") {
+        if (kept) TButton("Forget it", compact = true, enabled = !busy) {
             busy = true
             scope.launch {
                 try {
@@ -92,6 +84,6 @@ internal fun TwitchChatSection(page: TwitchChatPage) {
                     result = if (kept) "Part of it couldn’t be deleted. Try again in a moment." else "Deleted. Twitch’s chat asks you to sign in next time."
                 } finally { busy = false } // Also when the chat was opened meanwhile.
             }
-        }, enabled = !busy) { Text("Forget it") }
+        }
     }
 }

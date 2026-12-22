@@ -6,12 +6,12 @@ import androidx.compose.foundation.layout.Column
 import androidx.compose.foundation.layout.FlowRow
 import androidx.compose.foundation.layout.Row
 import androidx.compose.foundation.layout.fillMaxWidth
+import androidx.compose.foundation.layout.padding
 import androidx.compose.material3.DropdownMenu
 import androidx.compose.material3.DropdownMenuItem
 import androidx.compose.material3.HorizontalDivider
 import androidx.compose.material3.Text
 import androidx.compose.runtime.*
-import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.text.font.FontWeight
 import androidx.compose.ui.unit.dp
@@ -112,13 +112,11 @@ internal fun AdBlockSection(proxy: PlaylistProxy, save: (PlaylistProxy) -> Boole
     var problem by remember { mutableStateOf<String?>(null) }
     fun onChange(next: PlaylistProxy) { problem = if (save(next)) null else "Couldn’t save this on your PC." }
 
-    SettingSwitch("Block ads on live streams", proxy.blocking, "Opens streams through a server in a country where Twitch shows no ads") { onChange(proxy.withBlocking(it)) }
-    if (proxy.blocking) Row(Modifier.fillMaxWidth(), verticalAlignment = Alignment.CenterVertically, horizontalArrangement = Arrangement.spacedBy(10.dp)) {
-        Column(Modifier.weight(1f), verticalArrangement = Arrangement.spacedBy(2.dp)) {
-            Text("Server", color = look.text, style = ThystType.body)
-            Text(if (proxy.useAddress) "Set under Advanced" else if (proxy.server.isBlank()) "The first one that works, and another when an ad gets through" else "Only this one; without it, Twitch’s own stream plays",
-                color = look.quiet, style = ThystType.caption)
-        }
+    SettingSwitch("Block ads on live streams", proxy.blocking, "Opens them through a server in a country where Twitch shows no ads") { onChange(proxy.withBlocking(it)) }
+    if (proxy.blocking) {
+        SettingLine()
+        SettingRow("Server", if (proxy.useAddress) "Set under Advanced" else if (proxy.server.isBlank()) "The first one that works, and another when an ad gets through"
+            else "Only this one. Without it, Twitch’s own stream plays") {
         Box {
             TButton(proxy.serverLabel(), ButtonVariant.Secondary, trailingIcon = TIcon.ChevronDown, compact = true, description = "Ad blocking server, ${proxy.serverLabel()}") { choosing = true }
             DropdownMenu(choosing, { choosing = false }) {
@@ -131,9 +129,11 @@ internal fun AdBlockSection(proxy: PlaylistProxy, save: (PlaylistProxy) -> Boole
                 DropdownMenuItem({ Text("Your own address…") }, { choosing = false; onAdvanced() })
             }
         }
+        }
     }
+    SettingLine()
     results?.let { found ->
-        Column(verticalArrangement = Arrangement.spacedBy(4.dp)) {
+        Column(Modifier.padding(top = 12.dp), verticalArrangement = Arrangement.spacedBy(4.dp)) {
             for (server in AdServer.all) Row(Modifier.fillMaxWidth()) {
                 val took = found[server.id]
                 Text(server.name, Modifier.weight(1f), color = look.quiet, style = ThystType.caption)
@@ -141,8 +141,8 @@ internal fun AdBlockSection(proxy: PlaylistProxy, save: (PlaylistProxy) -> Boole
             }
         }
     }
-    problem?.let { Text(it, color = look.warning, style = ThystType.caption) }
-    FlowRow(horizontalArrangement = Arrangement.spacedBy(8.dp), verticalArrangement = Arrangement.spacedBy(8.dp)) {
+    problem?.let { Text(it, Modifier.padding(top = 12.dp), color = look.warning, style = ThystType.caption) }
+    FlowRow(Modifier.padding(vertical = 14.dp), horizontalArrangement = Arrangement.spacedBy(8.dp), verticalArrangement = Arrangement.spacedBy(8.dp)) {
         TButton(if (testing) "Testing…" else "Test the servers", ButtonVariant.Secondary, compact = true, enabled = !testing) {
             testing = true
             problem = null
@@ -162,5 +162,5 @@ internal fun AdBlockSection(proxy: PlaylistProxy, save: (PlaylistProxy) -> Boole
         TButton("Advanced…", ButtonVariant.Secondary, compact = true, onClick = onAdvanced)
     }
     Text("The server sees your IP address and which channels you open, but not your account. The video itself still comes from Twitch. Twitch doesn’t want its ads blocked.",
-        color = look.quiet, style = ThystType.caption)
+        color = look.quiet, style = ThystType.bodySmall)
 }

@@ -402,10 +402,13 @@ internal fun UpdateDialog(updates: AppUpdates, recording: Boolean, onRestart: ()
 
 @Composable
 internal fun UpdateSection(updates: AppUpdates) {
-    Text("ThystTV Desktop ${AppVersion.current}")
-    LibraryAction(when (updates.state) {
-        is UpdateState.Downloading -> "Downloading the new version…"
-        is UpdateState.Ready -> "Restart to update"
-        else -> "Check for updates"
-    }, updates.state is UpdateState.Ready) { updates.check() }
+    val ready = updates.state is UpdateState.Ready
+    SettingLine()
+    SettingRow("ThystTV Desktop ${AppVersion.current}") {
+        TButton(when (updates.state) {
+            is UpdateState.Downloading -> "Downloading the new version…"
+            is UpdateState.Ready -> "Restart to update"
+            else -> "Check for updates"
+        }, if (ready) ButtonVariant.Primary else ButtonVariant.Secondary, compact = true) { updates.check() }
+    }
 }

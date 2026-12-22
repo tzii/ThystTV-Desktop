@@ -1,13 +1,11 @@
 package thysttv
 
 import androidx.compose.foundation.background
-import androidx.compose.foundation.border
 import androidx.compose.foundation.clickable
 import androidx.compose.foundation.layout.*
 import androidx.compose.foundation.shape.CircleShape
 import androidx.compose.material3.DropdownMenu
 import androidx.compose.material3.DropdownMenuItem
-import androidx.compose.material3.Slider
 import androidx.compose.material3.Text
 import androidx.compose.runtime.*
 import androidx.compose.ui.Alignment
@@ -21,7 +19,6 @@ import androidx.compose.ui.semantics.contentDescription
 import androidx.compose.ui.semantics.semantics
 import androidx.compose.ui.text.font.FontWeight
 import androidx.compose.ui.unit.dp
-import androidx.compose.ui.unit.sp
 import kotlinx.coroutines.CoroutineScope
 import kotlinx.coroutines.CoroutineStart
 import kotlinx.coroutines.Job
@@ -372,8 +369,7 @@ private fun RewindStepChip(label: String, description: String, onClick: () -> Un
     Box(
         Modifier
             .clip(ThystShape.xs)
-            .background(look.card)
-            .border(1.dp, look.line, ThystShape.xs)
+            .background(look.control)
             .semantics { contentDescription = description }
             .pointerHoverIcon(PointerIcon.Hand)
             .clickable(role = Role.Button, onClick = onClick)
@@ -388,7 +384,7 @@ private fun RewindStepChip(label: String, description: String, onClick: () -> Un
 private fun LiveNow(window: LiveWindow, onLiveSeek: (Long) -> Unit) {
     val look = LocalLook.current
     val seconds = window.behindMillis / 1000
-    if (window.atLive) TLiveBadge("LIVE")
+    if (window.atLive) TLiveBadge()
     else {
         // Restrained tonal chip with red indicator dot so solid crimson stays exclusively for LIVE status badges
         val behind = "−${seconds / 60}:${(seconds % 60).toString().padStart(2, '0')}"
@@ -396,7 +392,6 @@ private fun LiveNow(window: LiveWindow, onLiveSeek: (Long) -> Unit) {
             Modifier
                 .clip(ThystShape.sm)
                 .background(look.control)
-                .border(1.dp, look.live.copy(alpha = 0.55f), ThystShape.sm)
                 .semantics { contentDescription = "Go live ($behind behind)" }
                 .pointerHoverIcon(PointerIcon.Hand)
                 .clickable(role = Role.Button) { onLiveSeek(window.target(0)) }

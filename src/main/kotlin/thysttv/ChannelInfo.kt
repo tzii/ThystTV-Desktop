@@ -2,7 +2,6 @@ package thysttv
 
 import androidx.compose.foundation.Image
 import androidx.compose.foundation.background
-import androidx.compose.foundation.border
 import androidx.compose.foundation.layout.*
 import androidx.compose.foundation.text.selection.SelectionContainer
 import androidx.compose.material3.HorizontalDivider
@@ -131,11 +130,11 @@ internal fun ChannelInfoDialog(
     Dialog(onDismiss, DialogProperties(usePlatformDefaultWidth = false)) {
         Column(
             Modifier.padding(20.dp).widthIn(max = 780.dp).fillMaxWidth().heightIn(max = 680.dp)
-                .clip(ThystShape.xl).background(look.page).border(1.dp, look.line, ThystShape.xl),
+                .clip(ThystShape.xl).background(look.raised),
         ) {
             Row(Modifier.fillMaxWidth().padding(horizontal = 18.dp, vertical = 14.dp), verticalAlignment = Alignment.CenterVertically,
                 horizontalArrangement = Arrangement.spacedBy(12.dp)) {
-                TChannelAvatar(name, size = 40.dp, live = item.live, login = item.login)
+                TChannelAvatar(name, size = 40.dp, login = item.login)
                 Column(Modifier.weight(1f), verticalArrangement = Arrangement.spacedBy(2.dp)) {
                     Text(name, color = look.text, style = ThystType.heading, maxLines = 1, overflow = TextOverflow.Ellipsis)
                     if (!meta.isNullOrBlank()) Text(meta, color = look.quiet, style = ThystType.caption, maxLines = 1, overflow = TextOverflow.Ellipsis)
