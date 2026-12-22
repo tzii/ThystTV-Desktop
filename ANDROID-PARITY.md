@@ -90,6 +90,7 @@ Left out for now, not ruled out for good:
 ## Only on the desktop
 
 - Up to four streams at once, with the sound and chat of one of them
+- The announced streams of everyone you follow, with reminders
 - Searching the chat of a recording
 - Highlights: where the chat of a recording was busiest, on the seek bar and as a list
 - Hiding words and people in chat, and words that stand out

@@ -74,6 +74,7 @@ internal enum class TIcon {
     TextSize,
     Tiles,
     TilesFocus,
+    Schedule,
 }
 
 @Composable
@@ -175,6 +176,12 @@ internal fun TIconGlyph(
                 drawCircle(tint, 8.5f * u, Offset(12f * u, 12f * u), style = stroke)
                 line(12f, 7.2f, 12f, 12.2f)
                 line(12f, 12.2f, 15.6f, 14.2f)
+            }
+            TIcon.Schedule -> {
+                drawRoundRect(tint, Offset(4f * u, 5.5f * u), Size(16f * u, 14.5f * u), CornerRadius(2.5f * u), style = stroke)
+                line(4.5f, 10f, 19.5f, 10f)
+                line(8.5f, 3.5f, 8.5f, 7f)
+                line(15.5f, 3.5f, 15.5f, 7f)
             }
             TIcon.Info -> {
                 drawCircle(tint, 8.5f * u, Offset(12f * u, 12f * u), style = stroke)

@@ -174,6 +174,34 @@ internal class TwitchGql(private val post: suspend (String) -> HelixReply = { gq
         }.mapNotNull { user -> user.obj("lastBroadcast")?.time("startedAt")?.let { (user.text("id") ?: return@mapNotNull null) to it.toEpochMilli() } }.toMap()
 
     /** Small profile pictures by login. Channels that don't exist are left out. */
+    /** Streams these channels have announced for this week and the next. Twitch gives a plan out by the week. */
+    suspend fun schedule(channelIds: List<String>, now: Long = System.currentTimeMillis()): List<PlannedStream> =
+        channelIds.filter(digits::matches).distinct().chunked(50).flatMap { ids ->
+            val segments = "{id startAt endAt title isCancelled categories{id name}}"
+            query("query(\$ids:[ID!],\$a:Time!,\$b:Time!){users(ids:\$ids){id login displayName channel{schedule{interruption{startAt endAt} " +
+                "a:segments(relativeDate:\$a)$segments b:segments(relativeDate:\$b)$segments}}}}", "ids" to JsonArray(ids.map(::JsonPrimitive)),
+                "a" to JsonPrimitive(Instant.ofEpochMilli(now).toString()), "b" to JsonPrimitive(Instant.ofEpochMilli(now + 7 * 86_400_000L).toString()))
+                .users().flatMap { planned(it, now) }
+        }.sortedBy { it.startsAt }
+
+    private fun planned(user: JsonObject, now: Long): List<PlannedStream> {
+        val plan = user.obj("channel")?.obj("schedule") ?: return emptyList()
+        val id = user.text("id")?.takeIf(digits::matches) ?: return emptyList()
+        val login = user.text("login")?.takeIf { it.isNotBlank() } ?: return emptyList()
+        // A break the channel announced, such as holidays.
+        val away = plan.obj("interruption")?.let { (it.time("startAt")?.toEpochMilli() ?: 0)..(it.time("endAt")?.toEpochMilli() ?: Long.MAX_VALUE) }
+        return listOf("a", "b").flatMap { (plan[it] as? JsonArray).orEmpty() }.filterIsInstance<JsonObject>().mapNotNull { row ->
+            val start = row.time("startAt")?.toEpochMilli() ?: return@mapNotNull null
+            val end = row.time("endAt")?.toEpochMilli()
+            if ((row["isCancelled"] as? JsonPrimitive)?.booleanOrNull == true || away != null && start in away) return@mapNotNull null
+            if ((end ?: (start + 3_600_000)) <= now) return@mapNotNull null
+            val game = (row["categories"] as? JsonArray)?.firstOrNull() as? JsonObject
+            PlannedStream(row.text("id")?.takeIf { it.length in 1..PlannedStream.MOST_ID } ?: return@mapNotNull null,
+                HelixItem(HelixKind.CHANNEL, id, user.label("displayName").ifBlank { login }, row.label("title"), id, login,
+                    url = "https://www.twitch.tv/$login", gameId = game?.text("id").orEmpty(), gameName = game?.label("name").orEmpty()), start, end)
+        }.distinctBy { it.id }
+    }
+
     suspend fun avatars(logins: List<String>): Map<String, String> {
         val asked = logins.filter(loginName::matches).distinct().take(100)
         if (asked.isEmpty()) return emptyMap()

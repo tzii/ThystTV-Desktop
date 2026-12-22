@@ -22,6 +22,8 @@ internal data class TwitchShelf(
     val quiet: Set<String> = emptySet(),
     /** Channels of which every stream is recorded. */
     val recorded: List<HelixItem> = emptyList(),
+    /** Planned streams to be reminded of. */
+    val reminders: List<PlannedStream> = emptyList(),
 ) {
     fun isFollowing(item: HelixItem) = if (item.kind == HelixKind.GAME) games.any { it.id == item.id }
         else item.broadcasterId.isNotBlank() && follows.any { it.id == item.broadcasterId }
@@ -35,6 +37,9 @@ internal data class TwitchShelf(
     }
 
     fun toggleNotices(channelId: String) = copy(quiet = if (channelId in quiet) quiet - channelId else (quiet + channelId).toList().takeLast(MAX_FOLLOWS).toSet())
+
+    fun toggleReminder(stream: PlannedStream) = copy(reminders = if (reminders.any { it.id == stream.id }) reminders.filterNot { it.id == stream.id }
+        else (reminders + stream).takeLast(MAX_REMINDERS))
 
     fun records(channelId: String) = recorded.any { it.id == channelId }
     fun toggleRecorded(item: HelixItem): TwitchShelf {
@@ -65,6 +70,7 @@ internal data class TwitchShelf(
         const val MAX_SEARCHES = 20
         const val MAX_FILTERS = 30
         const val MAX_RECORDED = 50
+        const val MAX_REMINDERS = 100
     }
 }
 
@@ -88,6 +94,7 @@ internal class TwitchShelfStore(private val file: Path = LocalData.path("twitch-
         for ((name, items) in listOf("follows" to shelf.follows, "saved" to shelf.saved, "history" to shelf.history, "games" to shelf.games, "recorded" to shelf.recorded))
             putJsonArray(name) { items.forEach { add(helixItemJson(it)) } }
         putJsonArray("quiet") { shelf.quiet.forEach { add(it) } }
+        putJsonArray("reminders") { shelf.reminders.forEach { add(it.json()) } }
         putJsonArray("searches") { shelf.searches.forEach { add(it) } }
         putJsonArray("filters") { shelf.filters.forEach { filter ->
             addJsonObject {
@@ -115,7 +122,8 @@ internal class TwitchShelfStore(private val file: Path = LocalData.path("twitch-
                     row.texts("languages").filter { it in streamLanguages }.toSet(), row.texts("tags").filter(streamTag::matches).take(MAX_TAGS).toSet()))
             }.distinctBy { it.name }.take(TwitchShelf.MAX_FILTERS),
             root.texts("quiet").filter { it.length <= 20 && it.isNotEmpty() && it.all(Char::isDigit) }.take(TwitchShelf.MAX_FOLLOWS).toSet(),
-            items("recorded", TwitchShelf.MAX_RECORDED).filter { it.kind == HelixKind.CHANNEL && it.broadcasterId.isNotBlank() && it.login.isNotBlank() })
+            items("recorded", TwitchShelf.MAX_RECORDED).filter { it.kind == HelixKind.CHANNEL && it.broadcasterId.isNotBlank() && it.login.isNotBlank() },
+            (root["reminders"] as? JsonArray).orEmpty().mapNotNull(PlannedStream::of).distinctBy { it.id }.take(TwitchShelf.MAX_REMINDERS))
     }
 
     private companion object {

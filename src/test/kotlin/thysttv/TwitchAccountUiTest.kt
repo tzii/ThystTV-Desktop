@@ -34,6 +34,8 @@ private class SampleTwitchGateway : TwitchGateway {
     override suspend fun validate(session: TwitchSession) = verify(session)
     override suspend fun list(session: TwitchSession, page: CatalogPage) = fetch(session, page)
     var last = emptyMap<String, Long>()
+    var plans: suspend (List<String>) -> List<PlannedStream> = { emptyList() }
+    override suspend fun schedule(channelIds: List<String>) = plans(channelIds)
     override suspend fun lastLive(channelIds: List<String>) = last
     var public: suspend (CatalogPage, String?) -> CatalogRows = { _, _ -> CatalogRows(emptyList()) }
     override suspend fun browse(page: CatalogPage, follows: List<HelixItem>, after: String?) = public(page, after)
@@ -48,6 +50,37 @@ class TwitchAccountUiTest {
         "35", "sample_channel", 213, live = true, url = "https://www.twitch.tv/sample_channel")
 
     @AfterTest fun finish() { scope.cancel() }
+
+    private fun plan(id: String, startsAt: Long) = PlannedStream(id, channelOf(first)!!.copy(subtitle = "Drawing"), startsAt, null)
+
+    @Test fun theScheduleListsWhatFollowedChannelsAnnounceAndUpdatesReminders() {
+        val now = System.currentTimeMillis()
+        var asked = emptyList<String>()
+        backend.public = { page, _ -> CatalogRows(if (page.section == TwitchSection.Channels) listOf(channelOf(first)!!) else emptyList()) }
+        backend.plans = { asked = it; listOf(plan("a", now + 7_200_000)) }
+        state.toggleReminder(plan("a", now + 3_600_000))
+        state.load(CatalogPage(TwitchSection.Schedule))
+        assertEquals(listOf("35"), asked)
+        assertEquals("a", state.planned.single().id)
+        assertEquals(now + 7_200_000, state.shelf.reminders.single().startsAt, "It was put off")
+        state.load(CatalogPage(TwitchSection.Saved))
+        assertTrue(state.planned.isEmpty())
+    }
+
+    @Test fun aReminderIsGivenOnceAndNotForACancelledStream() = runBlocking {
+        val now = System.currentTimeMillis()
+        state.toggleReminder(plan("soon", now + 120_000))
+        state.toggleReminder(plan("gone", now + 120_000))
+        state.toggleReminder(plan("later", now + 7_200_000))
+        backend.plans = {
+            // Taken away while Twitch is asked.
+            if (state.shelf.reminders.any { r -> r.id == "later" }) state.toggleReminder(plan("later", 0))
+            listOf(plan("soon", now + 120_000))
+        }
+        assertEquals(listOf("soon"), state.dueReminders(now).map { it.id })
+        assertEquals(emptyList(), state.shelf.reminders)
+        assertEquals(emptyList(), state.dueReminders(now))
+    }
 
     @Test fun chatSendingIsOptInAndRequiresChatReading() {
         state.signIn()

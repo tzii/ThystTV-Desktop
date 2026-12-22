@@ -56,7 +56,7 @@ internal enum class TwitchSection(private val text: String, private val short: S
     Search(word("Channels")), SearchStreams(word("Streams"), word("Live")), SearchVideos(word("Videos")), SearchGames(word("Games")),
     Streams(word("Streams"), word("Live")), GameVideos(word("Videos")), GameClips(word("Clips")),
     Videos(word("Videos")), Clips(word("Clips")), Similar(word("Similar channels"), word("Similar")), About(word("About")), Team(word("Team")),
-    Saved(word("Saved")), History(word("History"));
+    Saved(word("Saved")), History(word("History")), Schedule(word("Schedule"));
 
     val label get() = tr(text)
     val tab get() = tr(short)
@@ -95,6 +95,8 @@ internal interface TwitchGateway {
     suspend fun about(channelId: String): ChannelAbout? = null
     /** When each of these channels was last live. */
     suspend fun lastLive(channelIds: List<String>): Map<String, Long> = emptyMap()
+    /** Streams these channels have announced. */
+    suspend fun schedule(channelIds: List<String>): List<PlannedStream> = emptyList()
     suspend fun resolve(link: TwitchLink): HelixItem? = null
     suspend fun recording(item: HelixItem): TwitchRecording? = null
 }
@@ -132,10 +134,11 @@ private class RealTwitchGateway : TwitchGateway {
         TwitchSection.Clips -> public.clips(page.argument, page.options, after)
         TwitchSection.Team -> public.team(page.argument, after)
         TwitchSection.Similar -> CatalogRows(public.similar(page.subject?.login ?: page.argument))
-        TwitchSection.About, TwitchSection.MyGames, TwitchSection.Saved, TwitchSection.History -> CatalogRows(emptyList())
+        TwitchSection.About, TwitchSection.MyGames, TwitchSection.Saved, TwitchSection.History, TwitchSection.Schedule -> CatalogRows(emptyList())
     }
     override suspend fun about(channelId: String) = public.about(channelId)
     override suspend fun lastLive(channelIds: List<String>) = public.lastLive(channelIds)
+    override suspend fun schedule(channelIds: List<String>) = public.schedule(channelIds)
 
     override suspend fun resolve(link: TwitchLink): HelixItem? {
         val path = URI(link.url).path.trim('/')
@@ -201,6 +204,20 @@ internal class TwitchAccountState(
     fun toggleFollow(item: HelixItem) = updateShelf(shelf.toggleFollow(item))
     fun toggleRecorded(item: HelixItem) = updateShelf(shelf.toggleRecorded(item))
     fun toggleNotices(item: HelixItem) = updateShelf(shelf.toggleNotices(item.broadcasterId))
+    fun toggleReminder(stream: PlannedStream) = updateShelf(shelf.toggleReminder(stream))
+    /** Planned streams to tell about now. */
+    suspend fun dueReminders(now: Long = System.currentTimeMillis()): List<PlannedStream> {
+        val waiting = shelf.reminders
+        if (waiting.all { it.remindable(now) }) return emptyList()
+        val found = Reminders.look(waiting, now) { channel ->
+            try { gateway.schedule(listOf(channel.id)) } catch (e: CancellationException) { throw e } catch (_: Exception) { null }
+        }
+        // Some may have been added or taken away while Twitch was asked.
+        val tell = found.tell.filter { told -> shelf.reminders.any { it.id == told.id } }
+        val asked = waiting.mapTo(HashSet()) { it.id }
+        updateShelf(shelf.copy(reminders = shelf.reminders.mapNotNull { mine -> if (mine.id in asked) found.left.find { it.id == mine.id } else mine }))
+        return tell
+    }
     /** Whether a channel is announced when it goes live, or null for one that isn't followed. */
     fun notices(item: HelixItem): Boolean? = if (item.kind != HelixKind.GAME && (shelf.isFollowing(item) || item.broadcasterId in accountFollows)) item.broadcasterId !in shelf.quiet else null
     /** Those that were seen in the account's own lists so far. */
@@ -561,6 +578,7 @@ internal class TwitchAccountState(
         loadingMore = false
         moreError = null
         about = null
+        planned = emptyList()
     }
 
     /** Search again in the kind of results shown last. */
@@ -733,6 +751,9 @@ internal class TwitchAccountState(
         private set
     var about by mutableStateOf<ChannelAbout?>(null)
         private set
+    /** What the Schedule page shows. */
+    var planned by mutableStateOf<List<PlannedStream>>(emptyList())
+        private set
 
     private fun describe(e: Exception) = when (e) {
         is TwitchAuthException -> tr("Couldn’t verify access with Twitch. Check your connection and retry.")
@@ -795,6 +816,15 @@ internal class TwitchAccountState(
                     if (!isActive || serial != request) return@launch
                     about = found
                     if (found == null) pageError = tr("That channel isn’t available on Twitch.")
+                    return@launch
+                }
+                if (target.section == TwitchSection.Schedule) {
+                    val channels = fetch(CatalogPage(TwitchSection.Channels), run) ?: return@launch
+                    val found = gateway.schedule(channels.items.map { it.broadcasterId })
+                    if (!isActive || serial != request) return@launch
+                    planned = found
+                    // A stream can be put off or brought forward after someone asked to be reminded.
+                    updateShelf(shelf.copy(reminders = shelf.reminders.map { mine -> found.find { it.id == mine.id } ?: mine }))
                     return@launch
                 }
                 val result = fetch(target, run) ?: return@launch
@@ -1121,6 +1151,7 @@ private fun AmethystSidebar(
             HorizontalDivider(Modifier.padding(vertical = 8.dp, horizontal = 10.dp), color = look.text.copy(alpha = .09f))
             place(TIcon.Channels, TwitchSection.Channels)
             place(TIcon.NewVideos, TwitchSection.NewVideos)
+            place(TIcon.Schedule, TwitchSection.Schedule)
             place(TIcon.Saved, TwitchSection.Saved)
             place(TIcon.History, TwitchSection.History)
 
@@ -1244,7 +1275,7 @@ private fun AmethystTopBar(
                     DropdownMenu(navMenuOpen, { navMenuOpen = false }) {
                         listOf(
                             TwitchSection.Following, TwitchSection.Popular, TwitchSection.Games,
-                            TwitchSection.Channels, TwitchSection.NewVideos, TwitchSection.Saved, TwitchSection.History,
+                            TwitchSection.Channels, TwitchSection.NewVideos, TwitchSection.Schedule, TwitchSection.Saved, TwitchSection.History,
                         ).forEach { section ->
                             DropdownMenuItem(
                                 text = { Text(section.label, fontWeight = if (account.page.section == section) FontWeight.Bold else null) },
@@ -1655,6 +1686,8 @@ private fun ColumnScope.Catalog(
 
     val about = account.about
     if (about != null) AboutPage(about, account::openTeam, Modifier.weight(1f))
+    else if (account.planned.isNotEmpty()) SchedulePage(account.planned, account.shelf.reminders, { account.shield.view(it, settings.spoilerShield).title },
+        account::toggleReminder, { account.drill(TwitchSection.Videos, it) }, Modifier.weight(1f))
     else if (account.loading) {
         LinearProgressIndicator(Modifier.fillMaxWidth(), color = Accent)
         Text(tr("Loading from Twitch…"), color = Quiet, style = ThystType.bodySmall, modifier = Modifier.padding(vertical = 16.dp))
@@ -1674,6 +1707,7 @@ private fun ColumnScope.Catalog(
                     TwitchSection.Saved -> tr("Nothing saved yet. Use Save on a video or clip to keep it here.")
                     TwitchSection.History -> tr("Streams and videos you watch appear here. History stays on this computer.")
                     TwitchSection.NewVideos -> tr("The channels you follow have no videos.")
+                    TwitchSection.Schedule -> tr("None of the channels you follow has announced a stream.")
                     TwitchSection.MyGames -> tr("You don’t follow any games yet. Use Follow on a game to keep it here.")
                     TwitchSection.Search, TwitchSection.SearchStreams, TwitchSection.SearchVideos, TwitchSection.SearchGames -> tr("No results. Try a different name.")
                     else -> if (account.page.options == BrowseOptions()) tr("There’s nothing to show here right now.") else tr("Nothing fits what you chose above.")

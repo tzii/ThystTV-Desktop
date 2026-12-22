@@ -613,6 +613,21 @@ fun main(args: Array<String>) {
                 }
             }
 
+            // Stays once there was one, or the notice would go away with the icon.
+            var reminding by remember { mutableStateOf(false) }
+            if (twitchAccount.shelf.reminders.isNotEmpty()) LaunchedEffect(Unit) { reminding = true }
+            if (reminding && java.awt.SystemTray.isSupported()) LaunchedEffect(Unit) {
+                while (true) {
+                    val due = twitchAccount.dueReminders()
+                    if (due.isNotEmpty()) {
+                        noticed = null
+                        val (title, text) = Reminders.text(due) { twitchAccount.shield.view(it, settings.spoilerShield).title }
+                        tray.sendNotification(Notification(title, text))
+                    }
+                    delay(Reminders.EVERY_MS)
+                }
+            }
+
             LaunchedEffect(player, hardware, settings.volume) {
                 if (hardware == null) return@LaunchedEffect
                 hardware.setPropertyString("volume", settings.volume.toString())
@@ -945,7 +960,7 @@ fun main(args: Array<String>) {
                 }
             }
 
-            if ((settings.liveNotices || settings.keepRunning || hidden) && java.awt.SystemTray.isSupported()) {
+            if ((settings.liveNotices || settings.keepRunning || hidden || reminding) && java.awt.SystemTray.isSupported()) {
                 Tray(AppIcon, tray, "ThystTV", onAction = {
                     showWindow()
                     noticed?.let { twitchAccount.play(it) }

@@ -283,6 +283,16 @@ class TwitchLiveDataTest {
         println("[smoke] ${streams.size} streams, ${games.size} games, ${videos.size} videos, ${clips.size} clips, ${clips.count { it.sourceVodId.isNotEmpty() }} with a source video")
     }
 
+    @Test fun plansOfManyChannelsArriveAtOnce() = check {
+        val gql = TwitchGql()
+        val first = gql.streams()
+        val channels = (first.items + gql.streams(after = first.next).items).map { it.broadcasterId }
+        val plans = gql.schedule(channels)
+        println("[smoke] ${channels.size} channels have announced ${plans.size} streams, ${plans.count { it.channel.gameName.isNotEmpty() }} with a category")
+        assertTrue(plans.map { it.channel.id }.distinct().size >= 3)
+        assertTrue(plans.any { it.startsAt > System.currentTimeMillis() + 7 * 86_400_000L }, "Next week too")
+    }
+
     @Test fun highlightsOfARecordingAreFound() = check {
         val gql = TwitchGql()
         val video = gql.streams().items.firstNotNullOf { stream ->
