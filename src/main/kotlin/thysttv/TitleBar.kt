@@ -17,7 +17,7 @@ private const val CAPTION_COLOR = 35
 /** Windows wants the colors the other way around: 0x00BBGGRR. */
 internal fun captionColor(color: Color): Int = color.toArgb().let { (it and 0xFF shl 16) or (it and 0xFF00) or (it shr 16 and 0xFF) }
 
-/** Windows draws the title bar; it takes the page's color on Windows 11 and goes dark or light on Windows 10. */
+/** Windows draws the title bar; it takes the frame's color on Windows 11 and goes dark or light on Windows 10. */
 @Composable
 internal fun TitleBar(window: ComposeWindow, look: Look) {
     LaunchedEffect(window, look) {
@@ -27,7 +27,7 @@ internal fun TitleBar(window: ComposeWindow, look: Look) {
         withContext(Dispatchers.IO) {
             runCatching {
                 val set = Function.getFunction("dwmapi", "DwmSetWindowAttribute")
-                for ((attribute, value) in listOf(DARK_MODE to (if (look.light) 0 else 1), CAPTION_COLOR to captionColor(look.page)))
+                for ((attribute, value) in listOf(DARK_MODE to (if (look.light) 0 else 1), CAPTION_COLOR to captionColor(look.sidebar)))
                     set.invokeInt(arrayOf(Pointer(handle), attribute, IntByReference(value), Int.SIZE_BYTES))
             }
         }

@@ -3,6 +3,7 @@ package thysttv
 import androidx.compose.foundation.isSystemInDarkTheme
 import androidx.compose.foundation.shape.RoundedCornerShape
 import androidx.compose.material3.ColorScheme
+import androidx.compose.material3.LocalContentColor
 import androidx.compose.material3.MaterialTheme
 import androidx.compose.material3.Typography
 import androidx.compose.material3.darkColorScheme
@@ -134,6 +135,7 @@ internal object ThystType {
 internal data class Look(
     val light: Boolean,
     val page: Color,
+    /** The frame around the page: title bar, sidebar and the player's controls. */
     val sidebar: Color,
     val card: Color,
     val cardHover: Color,
@@ -182,7 +184,7 @@ internal data class Look(
         val Dark = Look(
             light = false,
             page = Color(0xFF0E0F16),
-            sidebar = Color(0xFF13151F),
+            sidebar = Color(0xFF181427),
             card = Color(0xFF181A26),
             cardHover = Color(0xFF1F2232),
             control = Color(0xFF232636),
@@ -203,7 +205,7 @@ internal data class Look(
         )
         val Black = Dark.copy(
             page = Color.Black,
-            sidebar = Color(0xFF08080D),
+            sidebar = Color(0xFF0C0A14),
             card = Color(0xFF0E0F15),
             cardHover = Color(0xFF161822),
             control = Color(0xFF1A1C27),
@@ -217,7 +219,7 @@ internal data class Look(
         val Light = Look(
             light = true,
             page = Color(0xFFF5F4FA),
-            sidebar = Color(0xFFECEAF5),
+            sidebar = Color(0xFFE4DDF6),
             card = Color(0xFFFFFFFF),
             cardHover = Color(0xFFF7F5FC),
             control = Color(0xFFE6E3F0),
@@ -251,7 +253,7 @@ internal val LocalLook = staticCompositionLocalOf { Look.Dark }
 @Composable
 internal fun ThystTheme(choice: ThemeChoice, content: @Composable () -> Unit) {
     val look = Look.of(choice, isSystemInDarkTheme())
-    CompositionLocalProvider(LocalLook provides look) {
+    CompositionLocalProvider(LocalLook provides look, LocalContentColor provides look.text) {
         MaterialTheme(colorScheme = look.scheme, typography = ThystType.material, content = content)
     }
 }

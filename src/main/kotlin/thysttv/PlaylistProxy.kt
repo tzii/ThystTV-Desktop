@@ -25,6 +25,9 @@ import kotlinx.coroutines.Deferred
 import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.CompletableDeferred
 import kotlinx.coroutines.async
+import kotlinx.coroutines.flow.MutableStateFlow
+import kotlinx.coroutines.flow.StateFlow
+import kotlinx.coroutines.launch
 import kotlinx.serialization.json.*
 import java.net.Authenticator
 import java.net.InetSocketAddress
@@ -45,6 +48,9 @@ internal data class PlaylistProxy(
     val port: Int? = null,
     val user: String = "",
     val password: String = "",
+    /** Open live streams through one of [AdServer.all]: the one with the id [server], or the first that works. */
+    val blockAds: Boolean = false,
+    val server: String = "",
 ) {
     val addressError: String? get() = when {
         !useAddress -> null
@@ -94,13 +100,20 @@ internal object PlaylistProxies {
     /** Nothing until [start], so tests never read the real one. */
     @Volatile private var loading: Deferred<PlaylistProxy> = CompletableDeferred(PlaylistProxy())
 
-    fun start(scope: CoroutineScope) { loading = scope.async(Dispatchers.IO) { if (file.exists()) file.load(64 * 1024, ::read) ?: PlaylistProxy() else PlaylistProxy() } }
+    private val shown = MutableStateFlow(PlaylistProxy())
+    /** The same as [current], for the interface. */
+    val now: StateFlow<PlaylistProxy> get() = shown
+
+    fun start(scope: CoroutineScope) {
+        loading = scope.async(Dispatchers.IO) { (if (file.exists()) file.load(64 * 1024, ::read) else null) ?: PlaylistProxy() }
+        scope.launch { loading.await(); shown.value = current() }
+    }
 
     suspend fun current(): PlaylistProxy = loading.await()
 
     fun save(next: PlaylistProxy): Boolean {
         val saved = if (next == PlaylistProxy()) file.clear() else file.save { write(next) }
-        if (saved) loading = CompletableDeferred(next)
+        if (saved) { loading = CompletableDeferred(next); shown.value = next }
         return saved
     }
 
@@ -110,6 +123,7 @@ internal object PlaylistProxies {
         put("proxyToken", proxy.proxyToken); put("proxyPlaylist", proxy.proxyPlaylist)
         put("host", proxy.host); proxy.port?.let { put("port", it) }
         put("user", proxy.user); put("password", proxy.password)
+        put("blockAds", proxy.blockAds); put("server", proxy.server)
     }.toString()
 
     internal fun read(text: String): PlaylistProxy? {
@@ -118,15 +132,9 @@ internal object PlaylistProxies {
         fun flag(key: String) = (root[key] as? JsonPrimitive)?.booleanOrNull == true
         if (text("format") != FORMAT) return null
         return PlaylistProxy(flag("useAddress"), text("address"), flag("proxyToken"), flag("proxyPlaylist"),
-            text("host"), (root["port"] as? JsonPrimitive)?.intOrNull, text("user"), text("password"))
+            text("host"), (root["port"] as? JsonPrimitive)?.intOrNull, text("user"), text("password"),
+            flag("blockAds"), text("server").takeIf { id -> AdServer.all.any { it.id == id } }.orEmpty())
     }
-}
-
-@Composable
-internal fun ProxySection(onOpen: () -> Unit) {
-    Text("Playlist proxy")
-    Text("Look up live streams through another address or an HTTP proxy.", color = LocalLook.current.quiet, fontSize = 12.sp, lineHeight = 16.sp)
-    LibraryAction("Set up a proxy", false, onOpen)
 }
 
 @Composable
@@ -143,7 +151,7 @@ internal fun ProxyDialog(saved: PlaylistProxy, onSave: (PlaylistProxy) -> Boolea
     )
     AlertDialog(
         onDismissRequest = onDismiss,
-        title = { Text("Playlist proxy") },
+        title = { Text("Advanced proxy settings") },
         text = {
             Column(Modifier.verticalScroll(rememberScrollState()), verticalArrangement = Arrangement.spacedBy(10.dp)) {
                 Text("Only for live streams. Whoever runs the address or the proxy can see which channels you open.",

@@ -119,9 +119,9 @@ fun main() {
             var feedError by remember { mutableStateOf(false) }
             var chatFileError by remember { mutableStateOf(false) }
             var fileError by remember { mutableStateOf(false) }
-            var beforeFullscreen by remember { mutableStateOf(WindowPlacement.Floating) }
+            var wantFull by remember { mutableStateOf(false) }
+            val fullscreenWindow = remember { FullscreenWindow() }
             var frame by remember { mutableStateOf<java.awt.Window?>(null) }
-            var floatingBounds by remember { mutableStateOf<java.awt.Rectangle?>(null) }
             var mini by remember { mutableStateOf(false) }
             var tabs by remember { mutableIntStateOf(0) }
             /** Where the window was before the mini player, and whether it was maximized. */
@@ -185,6 +185,8 @@ fun main() {
             var twitchLog by remember { mutableStateOf(twitchLogStore.load()) }
             var activeDialog by remember { mutableStateOf<LibraryDialog?>(null) }
             var shellView by remember { mutableStateOf(ShellView.Browse) }
+            val autoQuality = remember { AutoQuality() }
+            val ads by PlaylistProxies.now.collectAsState()
             var settingProxy by remember { mutableStateOf(false) }
             var playbackMode by remember { mutableStateOf("Video") }
             var modeNotice by remember { mutableStateOf<String?>(null) }
@@ -199,7 +201,7 @@ fun main() {
             var diagnostics by remember { mutableStateOf("") }
             val hardware = player?.impl as? MPVHandle
             val speedControl = player?.features?.get(PlaybackSpeed)
-            val isFull = windowState.placement == WindowPlacement.Fullscreen
+            val isFull = if (FullscreenWindow.supported) wantFull else windowState.placement == WindowPlacement.Fullscreen
 
             // Under the Spoiler Shield a position from another device would give away how far the video goes.
             val sharing = twitch != null && twitch.play.keepsPosition && !twitchAccount.shield.view(twitch.play.item, settings.spoilerShield).covered
@@ -261,12 +263,8 @@ fun main() {
 
             fun toggleFullscreen() {
                 if (mini) { mini = false; return }
-                if (!isFull) {
-                    beforeFullscreen = windowState.placement
-                    floatingBounds = frame?.bounds?.takeIf { windowState.placement == WindowPlacement.Floating }
-                }
-                // Going straight back to maximized would leave the window in fullscreen; see LaunchedEffect(isFull).
-                windowState.placement = if (isFull) WindowPlacement.Floating else WindowPlacement.Fullscreen
+                if (FullscreenWindow.supported) wantFull = !wantFull
+                else windowState.placement = if (isFull) WindowPlacement.Floating else WindowPlacement.Fullscreen
             }
 
             fun saveSettings(next: DesktopSettings) {
@@ -348,6 +346,15 @@ fun main() {
                 open = playing.copy(startMillis = if (media.play.live) 0 else position, requestId = nextRequestId++)
             }
 
+            fun saveAds(next: PlaylistProxy): Boolean {
+                if (!PlaylistProxies.save(next)) { modeNotice = "Couldn’t save the ad blocking setting."; return false }
+                val media = open?.twitch?.takeIf { it.play.live } ?: return true
+                media.forgetAvoided()
+                media.failures = 0
+                reloadTwitch(fresh = true)
+                return true
+            }
+
             fun openTwitch(play: TwitchPlay) {
                 saveCheckpoint()
                 flushWatchTime()
@@ -361,6 +368,7 @@ fun main() {
 
             fun seekTwitchLive(target: Long) {
                 if (loadedRequestId != current?.requestId || playbackMode == "Chat only") return
+                autoQuality.opened()
                 hardware?.let { twitch?.seekLive(it, target) }
             }
 
@@ -408,6 +416,7 @@ fun main() {
             }
 
             fun seekVideo(target: Long) {
+                autoQuality.opened()
                 if (twitch != null && hardware != null) twitch.seek(playerScope, hardware, target) else player?.seekTo(target)
             }
 
@@ -551,7 +560,31 @@ fun main() {
                     } else if (++ticks % 30 == 0 && player.state.value.isPlaying) saveCheckpoint()
                     // Half a minute of real playback means the last reconnect worked.
                     if (twitch.failures > 0 && player.state.value.isPlaying && ++healthy >= 60) twitch.failures = 0
+                    // Another quality starts a live stream at its newest part, so not for someone who went back in it.
+                    val adapts = settings.quality == AUTO_QUALITY && !twitch.play.clip && playbackMode == "Video" &&
+                        player.state.value.playWhenReady && player.state.value.mediaStatus == MediaStatus.Ready && (!twitch.play.live || twitch.window.atLive)
+                    val playing = twitch.quality
+                    if (adapts && playing != null && autoQuality.watch(playing, twitch.qualities,
+                            loading = hardware.getPropertyString("paused-for-cache") == "yes",
+                            end = ((hardware.getPropertyString("demuxer-cache-time")?.toDoubleOrNull() ?: 0.0) * 1_000).toLong())) {
+                        println("[thysttv] Auto quality: ${playing.name} to ${autoQuality.pick(twitch.qualities)?.name}")
+                        reloadTwitch(fresh = false)
+                        return@LaunchedEffect
+                    }
                     delay(500)
+                }
+            }
+
+            // An ad that got through an ad blocking server is left by asking the next one.
+            LaunchedEffect(twitch, loadedRequestId, ads) {
+                if (twitch?.play?.live != true || twitch.server == null || ads.server.isNotBlank() || loadedRequestId != current?.requestId) return@LaunchedEffect
+                while (true) {
+                    delay(5_000)
+                    if (twitch.window.atLive && player?.state?.value?.playWhenReady == true && twitch.adGotThrough()) {
+                        twitch.avoidServer()
+                        reloadTwitch(fresh = true)
+                        return@LaunchedEffect
+                    }
                 }
             }
 
@@ -563,6 +596,7 @@ fun main() {
                 modeNotice = "Reconnecting…"
                 delay(1_000L shl twitch.failures)
                 twitch.failures++
+                if (twitch.failures > 1) twitch.avoidServer()
                 reloadTwitch(fresh = true)
             }
 
@@ -635,10 +669,11 @@ fun main() {
                             }
                             modeNotice = null
                         }
-                        val source = twitch?.source(settings.quality) ?: current.local?.uri ?: current.replay?.uri ?: current.dvr?.liveUri ?: withContext(Dispatchers.IO) {
+                        val source = twitch?.source(settings.quality, autoQuality) ?: current.local?.uri ?: current.replay?.uri ?: current.dvr?.liveUri ?: withContext(Dispatchers.IO) {
                             fixture.uriFor(current.item.playlistName)
                         }
                         twitch?.opened(current.startMillis)
+                        autoQuality.opened()
                         player.playUri(source, startPositionMillis = current.startMillis)
                         loadedRequestId = current.requestId
                         twitch?.notice?.let { modeNotice = it }
@@ -726,28 +761,20 @@ fun main() {
                     window.minimumSize = if (mini) java.awt.Dimension(260, 180) else java.awt.Dimension(560, 360)
                     frame = window
                 }
-                // With a display scale above 100%, leaving fullscreen restores the window in unscaled pixels while
-                // AWT still reports the right size. A changed size makes it apply the scale again.
-                LaunchedEffect(isFull) {
-                    if (isFull) return@LaunchedEffect
-                    if (beforeFullscreen == WindowPlacement.Maximized) {
-                        beforeFullscreen = WindowPlacement.Floating
-                        delay(60)
-                        windowState.placement = WindowPlacement.Maximized
-                        return@LaunchedEffect
-                    }
-                    val bounds = floatingBounds ?: return@LaunchedEffect
-                    floatingBounds = null
-                    delay(60)
-                    window.setBounds(bounds.x, bounds.y, bounds.width + 1, bounds.height)
-                    window.bounds = bounds
+                LaunchedEffect(wantFull) {
+                    if (wantFull) fullscreenWindow.enter(window.windowHandle) else fullscreenWindow.leave(window.windowHandle)
                 }
                 LaunchedEffect(mini) {
                     if (mini) {
-                        val maximized = windowState.placement == WindowPlacement.Maximized || (isFull && beforeFullscreen == WindowPlacement.Maximized)
+                        val maximized = windowState.placement == WindowPlacement.Maximized || (isFull && fullscreenWindow.wasMaximized)
                         // Known at once, because the mini player can be left again during the delays below.
                         beforeMini = null to maximized
-                        if (windowState.placement == WindowPlacement.Fullscreen) { beforeFullscreen = WindowPlacement.Floating; windowState.placement = WindowPlacement.Floating; delay(250) }
+                        if (isFull) {
+                            wantFull = false
+                            if (FullscreenWindow.supported) fullscreenWindow.leave(window.windowHandle, maximize = false)
+                            else windowState.placement = WindowPlacement.Floating
+                            delay(250)
+                        }
                         if (windowState.placement == WindowPlacement.Maximized) { windowState.placement = WindowPlacement.Floating; delay(150) }
                         beforeMini = window.bounds to maximized
                         window.bounds = miniBounds(window, twitch?.let { player?.mediaProperties?.value }?.let { (it.videoWidth ?: 0) to (it.videoHeight ?: 0) })
@@ -871,7 +898,8 @@ fun main() {
                         pickingChat = false
                     }
                 }
-                ThystTheme(settings.theme) {
+                val avatars = remember { Avatars(playerScope) }
+                ThystTheme(settings.theme) { CompositionLocalProvider(LocalAvatars provides avatars) {
                     TitleBar(window, if (current == null) LocalLook.current else LocalLook.current.forVideo)
                     Box(Modifier.fillMaxSize().measureFirstVisiblePaint(
                         isShowing = { window.isShowing },
@@ -922,9 +950,8 @@ fun main() {
                                     },
                                     shellViewContent = { destination ->
                                         when (destination) {
-                                            ShellView.Settings -> DesktopSettingsView(settings, { saveSettings(it) }) {
+                                            ShellView.Settings -> DesktopSettingsView(settings, { saveSettings(it) }, ads = { AdBlockSection(ads, ::saveAds) { settingProxy = true } }) {
                                                 BackupSection(backupResult, onSave = { savingBackup = true }, onRestore = { pickingBackup = true })
-                                                ProxySection { settingProxy = true }
                                                 TwitchChatSection(twitchChat)
                                                 UpdateSection(updates)
                                             }
@@ -1015,6 +1042,12 @@ fun main() {
                                     duration.takeIf { it > 0 }?.let(::timeLabel),
                                 ).joinToString(" · ").ifBlank { null }
                             }
+                            var showInfo by remember(twitch) { mutableStateOf(false) }
+                            if (showInfo && currentTwitchItem != null) ChannelInfoDialog(
+                                currentTwitchItem, playerChannelName ?: currentTwitchItem.login, playerMediaTitle, playerMediaMeta, twitchAccount::channelInfo,
+                                openTeam = { name, label -> showInfo = false; goBack(); twitchAccount.openTeam(name, label) },
+                                onPage = { showInfo = false; goBack(); twitchAccount.drill(TwitchSection.Videos, currentTwitchItem) },
+                            ) { showInfo = false }
                             CompositionLocalProvider(LocalLook provides LocalLook.current.forVideo) { SpikeUi(
                                 status = status, playing = active && playerState?.playWhenReady == true,
                                 muted = settings.muted, fullscreen = isFull,
@@ -1039,6 +1072,9 @@ fun main() {
                                 channelName = playerChannelName,
                                 mediaTitle = playerMediaTitle,
                                 mediaMeta = playerMediaMeta,
+                                channelLogin = currentTwitchItem?.login.orEmpty(),
+                                onInfo = if (currentTwitchItem?.broadcasterId.isNullOrBlank()) null else ({ showInfo = true }),
+                                backdrop = twitch?.takeUnless { spoilers?.thumbnail == true }?.let { rememberPicture(it.play.item.thumbnail) },
                                 isLive = twitch?.play?.live == true,
                                 headerActions = twitch?.let { media -> {
                                     PlayerHeaderActions(
@@ -1087,6 +1123,9 @@ fun main() {
                                         onEvenSound = { saveSettings(settings.copy(evenSound = !settings.evenSound)) },
                                         captions = settings.captions,
                                         onCaptions = { saveSettings(settings.copy(captions = !settings.captions)) },
+                                        chosen = settings.quality,
+                                        ads = ads,
+                                        onBlockAds = { saveAds(ads.withBlocking(it)) },
                                         dismiss = dismiss,
                                     )
                                 } },
@@ -1107,7 +1146,7 @@ fun main() {
                                 liveChat = playerChat,
                                 sourceLabel = when {
                                     playbackMode != "Video" -> playbackMode
-                                    twitch != null -> twitch.quality?.name ?: "Twitch"
+                                    twitch != null -> twitch.quality?.name?.let { if (settings.quality == AUTO_QUALITY && !twitch.play.clip) "Auto · $it" else it } ?: "Twitch"
                                     activeDvr != null -> if (current.replay == null) "Live buffer" else "Buffered replay"
                                     local != null -> if (width > 0 && height > 0) "${width}×$height" else "Local video"
                                     vod -> "1080p30   HLS"
@@ -1116,7 +1155,7 @@ fun main() {
                                 volume = settings.volume, onVolume = { saveSettings(settings.withVolume(it)) },
                                 initialChatMode = settings.chatMode.name,
                                 chatFontScale = settings.chatFontSize.spSize / 13f, chatTimestamps = settings.timestamps,
-                                mini = mini, onMini = { mini = !mini },
+                                mini = mini, onMini = { mini = !mini }, tabs = tabs,
                                 playbackMode = playbackMode, onPlaybackMode = if (active) ({ changeMode(it) }) else null,
                                 chatLayoutKey = current.item.channel,
                                 chatLayout = savedChatLayout,
@@ -1186,9 +1225,8 @@ fun main() {
                         }
                         if (updates.showing) UpdateDialog(updates, twitchAccount.downloads.recording) { afterClose = updates::install; closeApp() }
                         when (activeDialog) {
-                            LibraryDialog.Settings -> DesktopSettingsDialog(settings, { saveSettings(it) }, { activeDialog = null; backupResult = null }) {
+                            LibraryDialog.Settings -> DesktopSettingsDialog(settings, { saveSettings(it) }, { activeDialog = null; backupResult = null }, ads = { AdBlockSection(ads, ::saveAds) { settingProxy = true } }) {
                                 BackupSection(backupResult, onSave = { savingBackup = true }, onRestore = { pickingBackup = true })
-                                ProxySection { settingProxy = true }
                                 TwitchChatSection(twitchChat)
                                 UpdateSection(updates)
                             }
@@ -1207,7 +1245,7 @@ fun main() {
                             saved?.let { ProxyDialog(it, PlaylistProxies::save) { settingProxy = false } }
                         }
                     }
-                }
+                } }
             }
         }
     } finally {

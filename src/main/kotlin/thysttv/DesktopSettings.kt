@@ -8,6 +8,8 @@ import androidx.compose.foundation.selection.toggleable
 import androidx.compose.foundation.verticalScroll
 import androidx.compose.material3.AlertDialog
 import androidx.compose.material3.Button
+import androidx.compose.material3.DropdownMenu
+import androidx.compose.material3.DropdownMenuItem
 import androidx.compose.material3.HorizontalDivider
 import androidx.compose.material3.Switch
 import androidx.compose.material3.SwitchDefaults
@@ -41,7 +43,7 @@ data class DesktopSettings(
     val chatFontSize: ChatFontSize = ChatFontSize.Normal,
     val timestamps: Boolean = false,
     val spoilerShield: Boolean = false,
-    /** Preferred Twitch quality, such as "720p60". Blank means the best available. */
+    /** Preferred Twitch quality, such as "720p60". Blank adapts to the connection, and "best" is always the best one. */
     val quality: String = "",
     val animatedEmotes: Boolean = true,
     val emoteServices: Set<EmoteService> = EmoteService.entries.toSet(),
@@ -73,7 +75,7 @@ data class DesktopSettings(
             volume = level,
             lastNonZeroVolume = if (level > 0) level else lastNonZeroVolume.coerceIn(1, 100),
             downloadFolder = downloadFolder.takeIf { it.length <= 400 && it.none(Char::isISOControl) }.orEmpty(),
-            quality = quality.takeIf { it.matches(Regex("[0-9]{3,4}p[0-9]{0,3}")) }.orEmpty(),
+            quality = quality.takeIf { it == BEST_QUALITY || it.matches(Regex("[0-9]{3,4}p[0-9]{0,3}")) }.orEmpty(),
         )
     }
 
@@ -197,13 +199,14 @@ internal fun DesktopSettingsView(
     settings: DesktopSettings,
     onChange: (DesktopSettings) -> Unit,
     onClose: (() -> Unit)? = null,
+    ads: (@Composable ColumnScope.() -> Unit)? = null,
     more: @Composable ColumnScope.() -> Unit = {},
 ) {
     val look = LocalLook.current
     var draft by remember(settings) { mutableStateOf(settings.normalized()) }
     val dirty = draft != settings.normalized()
 
-    BoxWithConstraints(Modifier.fillMaxSize().background(look.page)) {
+    BoxWithConstraints(Modifier.fillMaxSize().pageGlow()) {
         val wide = maxWidth >= 820.dp
         val gutter = if (maxWidth < 640.dp) 14.dp else 28.dp
         Column(Modifier.fillMaxSize()) {
@@ -239,7 +242,6 @@ internal fun DesktopSettingsView(
                     })
                 }
             }
-            HorizontalDivider(color = look.line)
 
             Column(
                 Modifier
@@ -252,6 +254,7 @@ internal fun DesktopSettingsView(
                     Row(Modifier.fillMaxWidth(), horizontalArrangement = Arrangement.spacedBy(14.dp)) {
                         Column(Modifier.weight(1f), verticalArrangement = Arrangement.spacedBy(14.dp)) {
                             PlaybackSettingsCard(draft) { draft = it }
+                            AdsCard(ads)
                             SpoilerShieldSettingsCard(draft) { draft = it }
                             AppearanceSettingsCard(draft) { draft = it }
                         }
@@ -263,12 +266,41 @@ internal fun DesktopSettingsView(
                     }
                 } else {
                     PlaybackSettingsCard(draft) { draft = it }
+                    AdsCard(ads)
                     SpoilerShieldSettingsCard(draft) { draft = it }
                     AppearanceSettingsCard(draft) { draft = it }
                     ChatSettingsCard(draft) { draft = it }
                     EmotesSettingsCard(draft) { draft = it }
                     SystemSettingsCard(draft, more) { draft = it }
                 }
+            }
+        }
+    }
+}
+
+@Composable
+private fun AdsCard(content: (@Composable ColumnScope.() -> Unit)?) {
+    if (content != null) TSectionCard(title = "Ad blocking", subtitle = "Applies at once", content = content)
+}
+
+/** Every quality Twitch commonly offers. A stream without the chosen one plays the next lower. */
+private val QualityChoices = listOf(AUTO_QUALITY to "Auto", BEST_QUALITY to "Best available", "1080p60" to "1080p60", "720p60" to "720p60",
+    "480p" to "480p", "360p" to "360p", "160p" to "160p")
+
+@Composable
+private fun QualitySetting(quality: String, change: (String) -> Unit) {
+    val look = LocalLook.current
+    var choosing by remember { mutableStateOf(false) }
+    Row(Modifier.fillMaxWidth(), verticalAlignment = Alignment.CenterVertically, horizontalArrangement = Arrangement.spacedBy(10.dp)) {
+        Column(Modifier.weight(1f), verticalArrangement = Arrangement.spacedBy(2.dp)) {
+            Text("Video quality", color = look.text, style = ThystType.body)
+            Text(if (quality == AUTO_QUALITY) "As good as your connection can keep up with" else "The same for every stream and video", color = look.quiet, style = ThystType.caption)
+        }
+        Box {
+            val label = QualityChoices.firstOrNull { it.first == quality }?.second ?: quality
+            TButton(label, ButtonVariant.Secondary, trailingIcon = TIcon.ChevronDown, compact = true, description = "Video quality, $label") { choosing = true }
+            DropdownMenu(choosing, { choosing = false }) {
+                for ((value, name) in QualityChoices) DropdownMenuItem({ Text(name) }, { choosing = false; change(value) })
             }
         }
     }
@@ -298,6 +330,7 @@ private fun PlaybackSettingsCard(draft: DesktopSettings, update: (DesktopSetting
             },
         )
         HorizontalDivider(color = look.line)
+        QualitySetting(draft.quality) { update(draft.copy(quality = it)) }
         SettingSwitch("Even sound", draft.evenSound, "Make quiet dialogue louder and sudden peaks quieter") {
             update(draft.copy(evenSound = it))
         }
@@ -421,6 +454,7 @@ fun DesktopSettingsDialog(
     settings: DesktopSettings,
     onChange: (DesktopSettings) -> Unit,
     onDismiss: () -> Unit,
+    ads: (@Composable ColumnScope.() -> Unit)? = null,
     /** The parts that act right away instead of on Save. */
     more: @Composable ColumnScope.() -> Unit = {},
 ) {
@@ -434,6 +468,7 @@ fun DesktopSettingsDialog(
                 verticalArrangement = Arrangement.spacedBy(12.dp),
             ) {
                 PlaybackSettingsCard(draft) { draft = it }
+                AdsCard(ads)
                 SpoilerShieldSettingsCard(draft) { draft = it }
                 AppearanceSettingsCard(draft) { draft = it }
                 ChatSettingsCard(draft) { draft = it }

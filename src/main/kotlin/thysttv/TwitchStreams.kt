@@ -16,7 +16,7 @@ internal data class TwitchQuality(
 }
 
 internal const val AUDIO_QUALITY = "Audio only"
-private const val PROXY_FAILED = "Couldn’t reach Twitch through your HTTP proxy. Check Playlist proxy in Settings."
+private const val PROXY_FAILED = "Couldn’t reach Twitch through your HTTP proxy. Check Advanced under Ad blocking in Settings."
 
 internal fun qualityLabel(height: Int?, fps: Int?): String? =
     height?.let { if (fps != null && fps > 30) "${it}p$fps" else "${it}p" }
@@ -71,15 +71,24 @@ internal class TwitchStreams(
     private val proxiedGet: suspend (URI, ProxyRoute) -> HelixReply = { uri, route -> webRequest(uri, through = route) },
     private val get: suspend (URI) -> HelixReply = { webRequest(it) },
 ) {
-    /** [onProxyFailed] is told when the viewer's own address gave no playlist and Twitch was asked instead. */
-    suspend fun live(login: String, onProxyFailed: () -> Unit = {}): List<TwitchQuality> {
+    suspend fun live(login: String, onProxyFailed: () -> Unit = {}): List<TwitchQuality> = liveSource(login, onProxyFailed = onProxyFailed).qualities
+
+    /**
+     * [onProxyFailed] is told when the viewer's own address or the ad blocking servers gave no playlist and Twitch was
+     * asked instead. Servers in [avoid] already played an ad in this stream.
+     */
+    suspend fun liveSource(login: String, avoid: Set<String> = emptySet(), onProxyFailed: () -> Unit = {}): LiveSource {
         val settings = proxy()
         if (settings.useAddress) {
             val address = settings.addressFor(login.lowercase())
             val found = try {
                 address?.let { uri -> get(uri).takeIf { it.status == 200 }?.let { parseQualities(it.body, uri) } }
             } catch (_: java.io.IOException) { null } catch (_: HelixException) { null }
-            if (!found.isNullOrEmpty()) return found
+            if (!found.isNullOrEmpty()) return LiveSource(found)
+            onProxyFailed()
+        } else if (settings.blockAds) {
+            val servers = AdServer.all.filter { (settings.server.isBlank() || it.id == settings.server) && it.id !in avoid }.sortedByDescending { it.id == lastGood }
+            firstAnswer(servers) { server -> askAdServer(server, login, get)?.let { LiveSource(it, server) } }?.let { lastGood = it.server?.id; return it }
             onProxyFailed()
         }
         val route = settings.route
@@ -87,8 +96,12 @@ internal class TwitchStreams(
             // With a status, the proxy worked and Twitch itself refused.
             try { proxiedGql(route).liveToken(login) } catch (e: HelixException) { throw if (e.status == null) PlaybackUnavailable(PROXY_FAILED) else e }
         } else gql.liveToken(login)
-        return playlist("api/v2/channel/hls/${login.lowercase()}", token, "fast_bread=true", live = true, route.takeIf { settings.proxyPlaylist })
+        return LiveSource(playlist("api/v2/channel/hls/${login.lowercase()}", token, "fast_bread=true", live = true, route.takeIf { settings.proxyPlaylist }))
     }
+
+    /** Whether an ad is in what [quality] plays right now. */
+    suspend fun adIn(quality: TwitchQuality): Boolean =
+        try { get(URI(quality.url)).let { it.status == 200 && hasAd(it.body) } } catch (_: java.io.IOException) { false } catch (_: HelixException) { false }
 
     suspend fun video(videoId: String): List<TwitchQuality> =
         playlist("vod/v2/$videoId", gql.vodToken(videoId), "include_unavailable=true", live = false)
@@ -119,5 +132,10 @@ internal class TwitchStreams(
             reply.status == 404 -> "This video isn’t available anymore."
             else -> "Twitch couldn’t start playback. Try again."
         })
+    }
+
+    private companion object {
+        /** Asked first the next time, so that a dead server costs its waiting time only once. */
+        @Volatile var lastGood: String? = null
     }
 }

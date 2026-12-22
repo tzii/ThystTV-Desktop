@@ -43,6 +43,7 @@ Compared with ThystTV for Android 1.8.1. "Seen" means it was used in the running
 | Notices when followed channels go live | Only while the app is open | Tested; see [WINDOWS-QA.md](WINDOWS-QA.md) |
 | Position shared through a folder you sync | Needs a sign-in to the same account on both devices | Only tested with sample files |
 | Sign in with a code | Renewed by itself, until the app isn’t used for 30 days | Seen with a real account: signing in, renewing, restarting and signing out; tested |
+| Ad blocking through public servers | **Block ads**, off by default, with automatic change of server | Seen: streams play through all five servers. No ad came up while testing, so that they prevent them is not proven |
 | Playlist proxy: an address of your own, or an HTTP proxy | For looking up live streams. Saved encrypted and not part of a backup | Seen, tested with a proxy on the same PC |
 | Themes: like Windows, dark, black, light | The player stays dark in the light theme | Seen, tested |
 | Backup and restore | One file with follows, history, progress and settings. It can't be exchanged with Android's | Seen, tested |
@@ -54,7 +55,7 @@ Compared with ThystTV for Android 1.8.1. "Seen" means it was used in the running
 | --- | --- |
 | Voting, predicting and Channel Points in the app itself | Twitch has no public interface for viewers to do this. Android signs in as one of Twitch's own apps and uses a private one. The desktop app doesn't: [Twitch wants every app to use its own registration](https://dev.twitch.tv/docs/authentication/register-app/). It opens Twitch's own chat instead |
 | Resume position synced with Twitch | The same private interface. A recording opened on Twitch's own page uses the sign-in of the chat window, so Twitch can remember the position there. Between ThystTV apps a [shared folder](SHARED-VOD-QA.md) does it |
-| Covering the picture, or using the proxy, only while an ad plays | The player loads the video itself and doesn't report which part is an ad. The app would have to pass the playlist through itself. Not planned without a decision on what Twitch allows |
+| Covering the picture, or using the proxy, only while an ad plays | The app notices ads only to leave an ad blocking server that lets one through. It doesn’t cover the picture, and the servers are used for the whole stream |
 | Chat translation | Android uses Google’s ML Kit, which doesn’t run on Windows. Firefox's offline translation models could replace it |
 | Jumping past 26½ hours in a recording | The video's clock starts over there, and the player can't look up a time after it. Recordings that long are rare |
 | Cast | Google's Cast kit is for phones and Chrome. The app would need its own version of the protocol |

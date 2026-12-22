@@ -1,6 +1,7 @@
 package thysttv
 
 import androidx.compose.foundation.Canvas
+import androidx.compose.foundation.Image
 import androidx.compose.foundation.background
 import androidx.compose.foundation.border
 import androidx.compose.foundation.clickable
@@ -18,14 +19,19 @@ import androidx.compose.runtime.*
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.draw.clip
+import androidx.compose.ui.draw.drawBehind
+import androidx.compose.ui.draw.shadow
 import androidx.compose.ui.geometry.CornerRadius
 import androidx.compose.ui.geometry.Offset
 import androidx.compose.ui.geometry.Size
+import androidx.compose.ui.graphics.Brush
 import androidx.compose.ui.graphics.Color
+import androidx.compose.ui.graphics.FilterQuality
 import androidx.compose.ui.graphics.Shape
 import androidx.compose.ui.input.pointer.PointerIcon
 import androidx.compose.ui.input.pointer.pointerHoverIcon
 import androidx.compose.ui.input.pointer.pointerInput
+import androidx.compose.ui.layout.ContentScale
 import androidx.compose.ui.semantics.Role
 import androidx.compose.ui.semantics.contentDescription
 import androidx.compose.ui.semantics.selected
@@ -403,9 +409,17 @@ internal fun TChannelAvatar(
     modifier: Modifier = Modifier,
     size: Dp = 34.dp,
     live: Boolean = false,
+    /** Whose picture to show, for a [name] that isn't one on Twitch, such as one in Japanese. */
+    login: String = "",
 ) {
     val look = LocalLook.current
     val clean = name.trim().removePrefix("@").ifBlank { "?" }
+    val who = login.ifBlank { clean }.lowercase()
+    val avatars = LocalAvatars.current
+    val picture by produceState(avatars?.peek(who), who, avatars) {
+        value = avatars?.peek(who)
+        if (value == null) value = avatars?.load(who)
+    }
     val color = AvatarPalette[abs(clean.lowercase().hashCode()) % AvatarPalette.size]
     val initials = clean.take(1).uppercase()
     Box(
@@ -416,7 +430,7 @@ internal fun TChannelAvatar(
             .background(color),
         contentAlignment = Alignment.Center,
     ) {
-        Text(
+        picture?.let { Image(it, null, Modifier.fillMaxSize(), contentScale = ContentScale.Crop, filterQuality = FilterQuality.Medium) } ?: Text(
             initials,
             color = Color.White,
             fontSize = (size.value * 0.40f).sp,
@@ -426,7 +440,7 @@ internal fun TChannelAvatar(
     }
 }
 
-/** Clean sidebar navigation item with subtle left amethyst indicator and hover feedback. */
+/** A place in the sidebar. */
 @Composable
 internal fun TNavItem(
     icon: TIcon,
@@ -441,11 +455,7 @@ internal fun TNavItem(
     val source = remember { MutableInteractionSource() }
     val hover by source.collectIsHoveredAsState()
     val focus by source.collectIsFocusedAsState()
-    val bg = when {
-        selected -> look.accentSubtle
-        hover || focus -> look.control.copy(alpha = 0.72f)
-        else -> Color.Transparent
-    }
+    val bg = onFrame(selected, hover || focus)
     val fg = if (selected) look.accent else if (hover) look.text else look.quiet
     Row(
         modifier
@@ -464,9 +474,6 @@ internal fun TNavItem(
         verticalAlignment = Alignment.CenterVertically,
         horizontalArrangement = if (expanded) Arrangement.spacedBy(10.dp) else Arrangement.Center,
     ) {
-        if (expanded && selected) {
-            Box(Modifier.width(3.dp).height(16.dp).clip(ThystShape.pill).background(look.accent))
-        }
         TIconGlyph(icon, fg, size = 17.dp)
         if (expanded) {
             Text(
@@ -556,4 +563,66 @@ internal fun compactCount(amount: Int): String = when {
     amount >= 1_000_000 -> "%.1fM".format(java.util.Locale.ROOT, amount / 1_000_000.0).replace(".0M", "M")
     amount >= 10_000 -> "%.1fK".format(java.util.Locale.ROOT, amount / 1_000.0).replace(".0K", "K")
     else -> counted(amount)
+}
+
+/** The page's colour with a soft light of the accent from above. */
+@Composable
+internal fun Modifier.pageGlow(): Modifier {
+    val look = LocalLook.current
+    val light = look.accent.copy(alpha = when { look.light -> .10f; look.page == Color.Black -> 0f; else -> .13f })
+    return background(look.page).drawBehind {
+        drawRect(Brush.radialGradient(listOf(light, light.copy(alpha = 0f)), Offset(size.width * .62f, -size.height * .12f), (size.width * .62f).coerceAtLeast(1f)))
+    }
+}
+
+/** What everything stands on: one tinted surface that the title bar runs into, with more of the accent towards the bottom. */
+@Composable
+internal fun Modifier.frame(): Modifier {
+    val look = LocalLook.current
+    val glow = look.accent.copy(alpha = if (look.light) .12f else if (look.page == Color.Black) .07f else .16f)
+    val warm = look.live.copy(alpha = if (look.light) .07f else if (look.page == Color.Black) .03f else .08f)
+    return background(look.sidebar).drawBehind {
+        // Nothing at the very top, where Windows draws the title bar in the plain color.
+        drawRect(Brush.radialGradient(listOf(glow, glow.copy(alpha = 0f)), Offset(0f, size.height), size.height.coerceAtLeast(1f)))
+        drawRect(Brush.radialGradient(listOf(warm, warm.copy(alpha = 0f)), Offset(size.width, size.height), (size.height * .8f).coerceAtLeast(1f)))
+    }
+}
+
+/** A page or picture lying on the [frame]. */
+@Composable
+internal fun Modifier.sheet(): Modifier {
+    val look = LocalLook.current
+    return shadow(if (look.light) 3.dp else 8.dp, ThystShape.lg).clip(ThystShape.lg)
+        .border(1.dp, if (look.light) look.line else Color.White.copy(alpha = .07f), ThystShape.lg)
+}
+
+/** On the [frame], so translucent instead of a color of its own. */
+@Composable
+internal fun onFrame(selected: Boolean, hover: Boolean, resting: Float = 0f): Color {
+    val look = LocalLook.current
+    return when {
+        selected -> if (look.light) look.card else Color.White.copy(alpha = .12f)
+        else -> (if (look.light) look.card else Color.White).copy(alpha = (if (look.light) 5f else 1f) * (resting + if (hover) .06f else 0f))
+    }
+}
+
+/** One of the main places, as a tile at the top of the sidebar. */
+@Composable
+internal fun RowScope.TNavTile(icon: TIcon, label: String, selected: Boolean, onClick: () -> Unit) {
+    val look = LocalLook.current
+    val source = remember { MutableInteractionSource() }
+    val hover by source.collectIsHoveredAsState()
+    val focus by source.collectIsFocusedAsState()
+    Column(
+        Modifier.weight(1f).height(54.dp).clip(ThystShape.md).background(onFrame(selected, hover || focus, resting = .05f))
+            .then(if (focus) Modifier.border(1.5.dp, look.accent, ThystShape.md) else Modifier)
+            .semantics { this.selected = selected; contentDescription = label }
+            .pointerHoverIcon(PointerIcon.Hand)
+            .clickable(interactionSource = source, indication = null, role = Role.Button, onClick = onClick),
+        verticalArrangement = Arrangement.spacedBy(4.dp, Alignment.CenterVertically),
+        horizontalAlignment = Alignment.CenterHorizontally,
+    ) {
+        TIconGlyph(icon, if (selected) look.accent else look.text.copy(alpha = .85f), size = 18.dp)
+        Text(label, color = if (selected) look.text else look.quiet, style = ThystType.caption.copy(fontSize = 11.sp, lineHeight = 13.sp), maxLines = 1)
+    }
 }

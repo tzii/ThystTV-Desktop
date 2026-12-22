@@ -107,7 +107,7 @@ internal fun DownloadDialog(
                 if (qualities == null && problem == null && !offline) { LinearProgressIndicator(Modifier.fillMaxWidth()); Text("Loading qualities…", fontSize = 13.sp) }
                 problem?.let { Text(it, color = MaterialTheme.colorScheme.error) }
                 if (offline) {
-                    Text("Quality: ${settings.quality.ifBlank { "the best available" }}", fontSize = 13.sp)
+                    Text("Quality: ${settings.quality.takeUnless { it == AUTO_QUALITY || it == BEST_QUALITY } ?: "the best available"}", fontSize = 13.sp)
                     SettingSwitch("Save the chat with it", chat) { chat = it }
                 }
                 quality?.let { chosen ->
@@ -161,7 +161,7 @@ internal fun DownloadsView(
     val look = LocalLook.current
     val scope = rememberCoroutineScope()
     val folder = downloadFolder(settings)
-    BoxWithConstraints(Modifier.fillMaxSize().background(look.page)) {
+    BoxWithConstraints(Modifier.fillMaxSize().pageGlow()) {
         val gutter = if (maxWidth < 640.dp) 14.dp else 28.dp
         Column(Modifier.fillMaxSize()) {
             Row(
@@ -178,7 +178,6 @@ internal fun DownloadsView(
                 TButton("Change folder", ButtonVariant.Subtle, compact = true, onClick = onFolder)
                 onClose?.let { TButton("Done", ButtonVariant.Secondary, compact = true, onClick = it) }
             }
-            HorizontalDivider(color = look.line)
             Column(
                 Modifier.fillMaxSize().verticalScroll(rememberScrollState()).padding(horizontal = gutter, vertical = 20.dp),
                 verticalArrangement = Arrangement.spacedBy(12.dp),

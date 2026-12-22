@@ -22,6 +22,7 @@ import kotlinx.coroutines.CoroutineScope
 import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.SupervisorJob
 import kotlinx.coroutines.cancel
+import kotlinx.coroutines.runBlocking
 import kotlinx.serialization.json.buildJsonArray
 import kotlinx.serialization.json.buildJsonObject
 import kotlinx.serialization.json.put
@@ -277,6 +278,9 @@ class UiGalleryTest {
         account.wantChatWrite = true
         account.signIn()
 
+        val avatars = Avatars(scope, { names -> names.associateWith { "gallery://stream/${(it.hashCode() and 0xFFFF) % 6}" } }, loader::load)
+        runBlocking { for (name in streams.map { it.login } + "simon") avatars.load(name) }
+
         val manifestEntries = mutableListOf<CaptureSpec>()
         var measuredVideoRatio = 0.0
 
@@ -286,6 +290,7 @@ class UiGalleryTest {
                 scene.setContent {
                     CompositionLocalProvider(
                         LocalThumbnailLoader provides loader,
+                        LocalAvatars provides avatars,
                         LocalClockMillis provides { fixedNow },
                     ) {
                         ThystTheme(spec.theme) { content() }
@@ -363,7 +368,8 @@ class UiGalleryTest {
                     playing = true, muted = false, fullscreen = false,
                     onPlayPause = {}, onMute = {}, onFullscreen = {}, onRestart = {}, onBack = {},
                     rewind = { LiveRewind(liveMedia) {} },
-                    sourceLabel = "1080p60", volume = 85, onVolume = {},
+                    sourceLabel = "Auto · 1080p60", volume = 85, onVolume = {},
+                    channelLogin = "namidraws", onInfo = {}, backdrop = makeStreamThumb(0),
                     playbackMode = "Video", onPlaybackMode = {},
                     showSleepTimer = true, onSleepTimer = {},
                     localFile = true, sourceName = "LIVE",
@@ -445,9 +451,32 @@ class UiGalleryTest {
                     activeShellView = ShellView.Settings,
                     onSelectShellView = {},
                     shellViewContent = {
-                        DesktopSettingsView(samplePrefs, {})
+                        DesktopSettingsView(samplePrefs, {}, ads = { AdBlockSection(PlaylistProxy(blockAds = true), { true }) {} })
                     },
                 )
+            }
+
+            // 11. Fullscreen with the floating chat and the controls
+            capture(CaptureSpec("11-fullscreen-1280-dark.png", "Player (Fullscreen)", "floating-chat", ThemeChoice.Dark, 1280, 720,
+                description = "Fullscreen live player with chat floating over the picture.")) {
+                SpikeUi(
+                    status = "NamiDraws · Cozy evening illustration", playing = true, muted = false, fullscreen = true,
+                    onPlayPause = {}, onMute = {}, onFullscreen = {}, onRestart = {}, onBack = {},
+                    rewind = { LiveRewind(liveMedia) {} }, sourceLabel = "Auto · 1080p60", volume = 85, onVolume = {},
+                    localFile = true, channelName = "NamiDraws", onInfo = {}, isLive = true, liveChatTitle = "Live chat",
+                    liveChat = { mod -> TwitchChatContent(chatState, "namidraws", {}, {}, mod, DesktopSettings(), compact = true) },
+                    settingsMenu = {}, onMini = {}, defaultDocked = true,
+                ) { mod -> SampleVideoCanvas(mod) }
+            }
+
+            // 12. Channel information over the player
+            capture(CaptureSpec("12-channel-info-1160-dark.png", "Channel info", "dialog", ThemeChoice.Dark, 1160, 750,
+                description = "Channel description, links and panels opened from the player.")) {
+                ChannelInfoDialog(streams.first(), "NamiDraws", "Cozy evening illustration & color studies — Q&A open!", "Art · 3,420 viewers · live for 2 h 14 min",
+                    load = { ChannelAbout(streams.first(), "Illustrator from the coast. Calm drawing streams three evenings a week, with questions from chat.", 48_200,
+                        Instant.parse("2019-03-04T00:00:00Z"), null, "Twitch Partner", listOf("Portfolio" to "https://portfolio.example", "Prints" to "https://prints.example"),
+                        listOf(ChannelPanel("Schedule", "Monday, Wednesday and Friday at 20:00.", "", null), ChannelPanel("Tools", "A pen display and far too many brushes.", "", null)), null) },
+                    openTeam = { _, _ -> }, onPage = {}, onDismiss = {})
             }
 
             // 10. Watch Stats View (1160x750, Dark)

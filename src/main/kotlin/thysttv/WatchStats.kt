@@ -285,7 +285,7 @@ internal fun WatchStatsView(
         )
     }
 
-    BoxWithConstraints(Modifier.fillMaxSize().background(look.page)) {
+    BoxWithConstraints(Modifier.fillMaxSize().pageGlow()) {
         val gutter = if (maxWidth < 640.dp) 14.dp else 28.dp
         val wide = maxWidth >= 760.dp
         Column(Modifier.fillMaxSize()) {
@@ -315,7 +315,6 @@ internal fun WatchStatsView(
                 }
                 onClose?.let { TButton("Done", ButtonVariant.Secondary, compact = true, onClick = it) }
             }
-            HorizontalDivider(color = look.line)
 
             Column(
                 Modifier

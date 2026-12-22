@@ -1,5 +1,7 @@
 package thysttv
 
+import androidx.compose.animation.core.animateFloatAsState
+import androidx.compose.animation.core.tween
 import androidx.compose.foundation.Canvas
 import androidx.compose.foundation.background
 import androidx.compose.foundation.border
@@ -7,6 +9,8 @@ import androidx.compose.foundation.clickable
 import androidx.compose.foundation.gestures.detectDragGestures
 import androidx.compose.foundation.gestures.detectTapGestures
 import androidx.compose.foundation.horizontalScroll
+import androidx.compose.foundation.interaction.MutableInteractionSource
+import androidx.compose.foundation.interaction.collectIsHoveredAsState
 import androidx.compose.foundation.layout.*
 import androidx.compose.foundation.lazy.LazyColumn
 import androidx.compose.foundation.lazy.rememberLazyListState
@@ -27,16 +31,22 @@ import androidx.compose.ui.draw.clip
 import androidx.compose.ui.draw.clipToBounds
 import androidx.compose.ui.focus.FocusRequester
 import androidx.compose.ui.focus.focusRequester
+import androidx.compose.ui.focus.onFocusChanged
 import androidx.compose.ui.geometry.Offset
+import androidx.compose.ui.geometry.Size
 import androidx.compose.ui.graphics.Brush
 import androidx.compose.ui.graphics.Color
+import androidx.compose.ui.graphics.ImageBitmap
+import androidx.compose.ui.graphics.RectangleShape
 import androidx.compose.ui.graphics.Shadow
+import androidx.compose.ui.graphics.StrokeCap
 import androidx.compose.ui.input.key.Key
 import androidx.compose.ui.input.key.KeyEventType
 import androidx.compose.ui.input.key.key
 import androidx.compose.ui.input.key.onPreviewKeyEvent
 import androidx.compose.ui.input.key.type
 import androidx.compose.ui.input.pointer.PointerEventPass
+import androidx.compose.ui.input.pointer.PointerEventType
 import androidx.compose.ui.input.pointer.PointerIcon
 import androidx.compose.ui.input.pointer.pointerHoverIcon
 import androidx.compose.ui.input.pointer.pointerInput
@@ -49,9 +59,11 @@ import androidx.compose.ui.text.buildAnnotatedString
 import androidx.compose.ui.text.font.FontWeight
 import androidx.compose.ui.text.style.TextOverflow
 import androidx.compose.ui.text.withStyle
+import androidx.compose.ui.unit.Dp
 import androidx.compose.ui.unit.IntOffset
 import androidx.compose.ui.unit.dp
 import androidx.compose.ui.unit.sp
+import androidx.compose.ui.zIndex
 import kotlinx.coroutines.delay
 import kotlinx.coroutines.isActive
 import java.time.Instant
@@ -68,17 +80,40 @@ private val Muted @Composable get() = LocalLook.current.quiet
 private val Paper @Composable get() = LocalLook.current.text
 private enum class ChatStyle(val label: String) { Docked("Docked"), Shade("Shade"), Clear("Clear"), Solid("Solid"), Off("Off") }
 
-/** Positions are fractions of *remaining* video space, not screen coordinates. */
-data class DesktopChatLayout(val x: Float = 1f, val y: Float = .5f, val scale: Float = 1f) {
+/**
+ * Positions are fractions of *remaining* video space, not screen coordinates. [wide] and [tall] stretch the usual size,
+ * after [scale] made it smaller or larger as a whole.
+ */
+data class DesktopChatLayout(val x: Float = 1f, val y: Float = .5f, val scale: Float = 1f, val wide: Float = 1f, val tall: Float = 1f) {
     internal fun bounded() = DesktopChatLayout(
         if (x.isFinite()) x.coerceIn(0f, 1f) else 1f,
         if (y.isFinite()) y.coerceIn(0f, 1f) else .5f,
         if (scale.isFinite()) scale.coerceIn(.70f, 1.35f) else 1f,
+        if (wide.isFinite()) wide.coerceIn(.3f, 6f) else 1f,
+        if (tall.isFinite()) tall.coerceIn(.2f, 6f) else 1f,
     )
 
     internal fun moved(delta: Offset, roomX: Float, roomY: Float) = copy(
         x = if (roomX > 0f) x + delta.x / roomX else x,
         y = if (roomY > 0f) y + delta.y / roomY else y,
+    ).bounded()
+}
+
+/** Where the floating chat is inside [room], in pixels. */
+internal data class ChatFrame(val left: Float, val top: Float, val width: Float, val height: Float) {
+    /** After dragging a lower corner by [delta]. The opposite side stays where it is. */
+    fun resized(delta: Offset, fromLeft: Boolean, room: Size, least: Size): ChatFrame {
+        val roomForWidth = if (fromLeft) left + width else room.width - left
+        val w = (width + if (fromLeft) -delta.x else delta.x).coerceIn(minOf(least.width, roomForWidth), roomForWidth)
+        val h = (height + delta.y).coerceIn(minOf(least.height, room.height - top), room.height - top)
+        return ChatFrame(if (fromLeft) left + width - w else left, top, w, h)
+    }
+
+    /** [usual] is the size without any stretching. */
+    fun layout(before: DesktopChatLayout, usual: Size, room: Size) = before.copy(
+        x = if (room.width - width > 1f) left / (room.width - width) else before.x,
+        y = if (room.height - height > 1f) top / (room.height - height) else before.y,
+        wide = width / (usual.width * before.scale), tall = height / (usual.height * before.scale),
     ).bounded()
 }
 
@@ -140,6 +175,12 @@ fun SpikeUi(
     channelName: String? = null,
     mediaTitle: String? = null,
     mediaMeta: String? = null,
+    /** For the channel's picture. */
+    channelLogin: String = "",
+    /** Shows the channel's description and what is on. */
+    onInfo: (() -> Unit)? = null,
+    /** Its colours fill the space around the picture. */
+    backdrop: ImageBitmap? = null,
     isLive: Boolean = false,
     /** Primary channel actions (Follow, Record/Download, Overflow) placed neatly in the player header. */
     headerActions: (@Composable RowScope.() -> Unit)? = null,
@@ -185,7 +226,7 @@ fun SpikeUi(
 
     MaterialTheme(colorScheme = look.scheme, typography = ThystType.material) {
         var moves by remember { mutableIntStateOf(0) }
-        BoxWithConstraints(Modifier.fillMaxSize().background(Ink).pointerInput(floating) {
+        BoxWithConstraints((if (floating) Modifier.fillMaxSize().background(Ink) else Modifier.fillMaxSize().frame()).pointerInput(floating) {
             var last = Offset.Unspecified
             if (floating) awaitPointerEventScope {
                 while (true) {
@@ -197,6 +238,8 @@ fun SpikeUi(
             val stageWidth = maxWidth
             val wide = stageWidth >= 720.dp
             val tall = maxHeight >= 560.dp
+            // Picture and chat lie on the frame like the pages do. A small window needs its space for the picture.
+            val gap = if (floating) 0.dp else if (wide && tall) 8.dp else 4.dp
             val canDockChat = !floating && !chatOnly && hasChat && stageWidth >= 860.dp
             val dockedChatOpen = canDockChat && mode == ChatStyle.Docked
             val floatingChatOpen = hasChat && (chatOnly || (!mini && mode != ChatStyle.Off && !dockedChatOpen))
@@ -315,6 +358,9 @@ fun SpikeUi(
                             settingsMenu = settingsMenu,
                         )
                     }
+                    if (fullscreen && onInfo != null) {
+                        TIconButton(TIcon.Info, "About this channel", size = 32.dp, iconSize = 17.dp, strokeWidth = 2.0f, onClick = onInfo)
+                    }
                     if (wide) {
                         Box(Modifier.padding(horizontal = 2.dp).width(1.dp).height(18.dp).background(look.line))
                     }
@@ -374,19 +420,21 @@ fun SpikeUi(
                         isLive = liveStream,
                         isVod = !liveStream && durationMillis > 0,
                         wide = wide,
+                        login = channelLogin,
+                        onInfo = onInfo,
                         headerActions = headerActions,
                     )
-                    HorizontalDivider(color = look.line)
                 }
 
                 // Theater body: Left column (Centered Video + Docked Transport Bar) | Right column (Full-height Docked Chat)
-                Row(Modifier.fillMaxWidth().weight(1f)) {
+                Row(Modifier.fillMaxWidth().weight(1f).padding(horizontal = gap), horizontalArrangement = Arrangement.spacedBy(gap)) {
                     Column(Modifier.weight(1f).fillMaxHeight()) {
                         // Video Stage — perfectly centered vertically in windowed mode; full viewport in fullscreen/mini
                         Box(
-                            Modifier.fillMaxWidth().weight(1f).background(Color.Black),
+                            Modifier.fillMaxWidth().weight(1f).then(if (floating) Modifier else Modifier.sheet()).background(Color.Black),
                             contentAlignment = Alignment.Center,
                         ) {
+                            if (backdrop != null && !floating && !chatOnly) Ambient(backdrop, .38f, Modifier.matchParentSize())
                             Box((if (chatOnly) Modifier.fillMaxSize().background(Panel) else Modifier.aspectRatio(ratio)).clipToBounds()) {
                                 video(Modifier.fillMaxSize().pointerInput(Unit) {
                                     detectTapGestures(onDoubleTap = { toggleFull() })
@@ -402,22 +450,30 @@ fun SpikeUi(
                                         Text(if (playing) "Playing" else "Paused", color = Accent, style = ThystType.body)
                                     }
                                 }
-                                if (floatingChatOpen) {
-                                    ChatOverlay(
-                                        mode = if (mode == ChatStyle.Docked) ChatStyle.Shade else mode,
-                                        burst = burst,
-                                        placement = placement,
-                                        fontScale = fontScale,
-                                        timestamps = chatTimestamps,
-                                        onChatLayout = onChatLayout,
-                                        liveChatTitle = liveChatTitle,
-                                        liveChat = if (liveChat != null) movableLiveChat else null,
-                                        wholePane = chatOnly,
-                                        canDock = canDockChat,
-                                        onDock = { mode = ChatStyle.Docked },
-                                        close = { mode = ChatStyle.Off },
-                                    )
-                                }
+                            }
+
+                            // Over the whole stage instead of only the picture, so that it can also use the black bars.
+                            if (floatingChatOpen) {
+                                var overChat by remember { mutableStateOf(false) }
+                                ChatOverlay(
+                                    mode = if (mode == ChatStyle.Docked) ChatStyle.Shade else mode,
+                                    burst = burst,
+                                    placement = placement,
+                                    fontScale = fontScale,
+                                    timestamps = chatTimestamps,
+                                    onChatLayout = onChatLayout,
+                                    liveChatTitle = liveChatTitle,
+                                    liveChat = if (liveChat != null) movableLiveChat else null,
+                                    // The controls lie over the chat until the pointer is on it; then all of it can be used.
+                                    modifier = Modifier.zIndex(if (overChat) 1f else 0f),
+                                    wholePane = chatOnly,
+                                    edge = if (fullscreen) 0.dp else 8.dp,
+                                    pointerRests = fullscreen && !controlsShown,
+                                    onPointer = { overChat = it },
+                                    canDock = canDockChat,
+                                    onDock = { mode = ChatStyle.Docked },
+                                    close = { mode = ChatStyle.Off },
+                                )
                             }
 
                             // Auto-hiding translucent gradient overlay HUD in fullscreen & mini player
@@ -455,11 +511,9 @@ fun SpikeUi(
 
                         // Windowed mode: clean docked 2-row transport bar below the centered video (zero video obstruction, symmetric matte)
                         if (!floating) {
-                            HorizontalDivider(color = look.line)
                             Column(
                                 Modifier
                                     .fillMaxWidth()
-                                    .background(look.sidebar)
                                     .padding(top = 4.dp, bottom = 4.dp),
                             ) {
                                 transportControls()
@@ -493,7 +547,6 @@ fun SpikeUi(
 
                     // Full-height Docked Right Chat Sidebar
                     if (dockedChatOpen) {
-                        Box(Modifier.width(1.dp).fillMaxHeight().background(look.line))
                         DockedChatPane(
                             title = liveChatTitle ?: "Live chat",
                             burst = burst,
@@ -503,7 +556,7 @@ fun SpikeUi(
                             footerText = chatFooterText,
                             onFloat = { mode = ChatStyle.Shade },
                             onClose = { mode = ChatStyle.Off },
-                            modifier = Modifier.width(if (stageWidth >= 1320.dp) 316.dp else 276.dp).fillMaxHeight(),
+                            modifier = Modifier.width(if (stageWidth >= 1320.dp) 316.dp else 276.dp).fillMaxHeight().padding(bottom = gap).sheet(),
                         )
                     }
                 }
@@ -524,6 +577,8 @@ private fun PlayerHeaderBar(
     isLive: Boolean,
     isVod: Boolean,
     wide: Boolean,
+    login: String,
+    onInfo: (() -> Unit)?,
     headerActions: (@Composable RowScope.() -> Unit)?,
 ) {
     val look = LocalLook.current
@@ -532,7 +587,6 @@ private fun PlayerHeaderBar(
         Modifier
             .fillMaxWidth()
             .height(if (hasStructured) 48.dp else 44.dp)
-            .background(look.sidebar)
             .padding(horizontal = 12.dp),
         verticalAlignment = Alignment.CenterVertically,
         horizontalArrangement = Arrangement.spacedBy(10.dp),
@@ -541,33 +595,47 @@ private fun PlayerHeaderBar(
             TIconButton(TIcon.Back, "Back to library", size = 32.dp, iconSize = 17.dp, strokeWidth = 2.0f, onClick = onBack)
         }
         if (hasStructured) {
-            TChannelAvatar(channelName!!, size = 30.dp, live = isLive)
-            Column(Modifier.weight(1f), verticalArrangement = Arrangement.spacedBy(1.dp)) {
-                Row(
-                    verticalAlignment = Alignment.CenterVertically,
-                    horizontalArrangement = Arrangement.spacedBy(8.dp),
-                ) {
-                    Text(channelName, color = Paper, style = ThystType.title, maxLines = 1, overflow = TextOverflow.Ellipsis)
-                    when {
-                        isLive -> TLiveBadge("LIVE")
-                        isVod -> Box(
-                            Modifier
-                                .clip(ThystShape.xs)
-                                .background(look.control)
-                                .border(1.dp, look.outline.copy(alpha = 0.55f), ThystShape.xs)
-                                .padding(horizontal = 6.dp, vertical = 2.dp),
-                        ) {
-                            Text("VOD", color = Paper, style = ThystType.badge)
+            val source = remember { MutableInteractionSource() }
+            val hover by source.collectIsHoveredAsState()
+            Row(
+                Modifier.weight(1f).then(
+                    if (onInfo == null) Modifier else Modifier.clip(ThystShape.sm)
+                        .background(if (hover) look.control.copy(alpha = .7f) else Color.Transparent)
+                        .pointerHoverIcon(PointerIcon.Hand)
+                        .clickable(source, null, role = Role.Button, onClickLabel = "About this channel", onClick = onInfo),
+                ).padding(horizontal = 4.dp, vertical = 2.dp),
+                verticalAlignment = Alignment.CenterVertically,
+                horizontalArrangement = Arrangement.spacedBy(10.dp),
+            ) {
+                TChannelAvatar(channelName!!, size = 32.dp, live = isLive, login = login)
+                Column(Modifier.weight(1f), verticalArrangement = Arrangement.spacedBy(1.dp)) {
+                    Row(
+                        verticalAlignment = Alignment.CenterVertically,
+                        horizontalArrangement = Arrangement.spacedBy(8.dp),
+                    ) {
+                        Text(channelName, color = Paper, style = ThystType.title, maxLines = 1, overflow = TextOverflow.Ellipsis)
+                        when {
+                            isLive -> TLiveBadge("LIVE")
+                            isVod -> Box(
+                                Modifier
+                                    .clip(ThystShape.xs)
+                                    .background(look.control)
+                                    .border(1.dp, look.outline.copy(alpha = 0.55f), ThystShape.xs)
+                                    .padding(horizontal = 6.dp, vertical = 2.dp),
+                            ) {
+                                Text("VOD", color = Paper, style = ThystType.badge)
+                            }
+                            sourceName != null -> TMediaPill(sourceName)
                         }
-                        sourceName != null -> TMediaPill(sourceName)
+                        if (wide && !mediaMeta.isNullOrBlank()) {
+                            Text(mediaMeta, color = Muted, style = ThystType.caption, maxLines = 1, overflow = TextOverflow.Ellipsis)
+                        }
                     }
-                    if (wide && !mediaMeta.isNullOrBlank()) {
-                        Text(mediaMeta, color = Muted, style = ThystType.caption, maxLines = 1, overflow = TextOverflow.Ellipsis)
+                    if (!mediaTitle.isNullOrBlank()) {
+                        Text(mediaTitle, color = Muted, style = ThystType.bodySmall, maxLines = 1, overflow = TextOverflow.Ellipsis)
                     }
                 }
-                if (!mediaTitle.isNullOrBlank()) {
-                    Text(mediaTitle, color = Muted, style = ThystType.bodySmall, maxLines = 1, overflow = TextOverflow.Ellipsis)
-                }
+                if (onInfo != null && wide) TIconGlyph(TIcon.Info, if (hover) look.accent else look.quiet, size = 16.dp)
             }
         } else {
             ThystLogo(size = 18.dp)
@@ -604,7 +672,7 @@ private fun DockedChatPane(
     modifier: Modifier = Modifier,
 ) {
     val look = LocalLook.current
-    Column(modifier.background(look.sidebar)) {
+    Column(modifier.background(look.page)) {
         Row(
             Modifier.fillMaxWidth().height(40.dp).padding(horizontal = 12.dp),
             verticalAlignment = Alignment.CenterVertically,
@@ -625,7 +693,7 @@ private fun DockedChatPane(
                     .fillMaxWidth()
                     .height(22.dp)
                     .align(Alignment.TopCenter)
-                    .background(Brush.verticalGradient(listOf(look.sidebar, Color.Transparent))),
+                    .background(Brush.verticalGradient(listOf(look.page, look.page.copy(alpha = 0f)))),
             )
         }
         if (!footerText.isNullOrBlank()) {
@@ -785,6 +853,7 @@ private fun PlayerSettingsGearMenu(
                 playbackChoices.forEach { option ->
                     if (!hasChat && option == "Chat only") return@forEach
                     DropdownMenuItem(
+                        modifier = MenuRow,
                         text = { Text(option, fontWeight = if (option == playbackMode) FontWeight.Bold else null) },
                         onClick = { open = false; onPlaybackMode(option) },
                     )
@@ -944,41 +1013,87 @@ private fun ChatOverlay(
     onChatLayout: ((DesktopChatLayout) -> Unit)?,
     liveChatTitle: String?,
     liveChat: (@Composable (Modifier) -> Unit)?,
+    modifier: Modifier = Modifier,
     wholePane: Boolean = false,
+    /** Space kept free around the stage. */
+    edge: Dp = 8.dp,
+    /** The pointer hasn't moved for a while, so nothing but the messages should be seen. */
+    pointerRests: Boolean = false,
+    onPointer: (Boolean) -> Unit = {},
     canDock: Boolean = false,
     onDock: () -> Unit = {},
     close: () -> Unit,
 ) {
     val latestSave by rememberUpdatedState(onChatLayout)
-    fun resize(amount: Float) {
-        val current = placement.value
-        val next = current.copy(scale = current.scale + amount).bounded()
-        if (current != next) {
+    fun change(next: DesktopChatLayout) {
+        if (placement.value != next) {
             placement.value = next
             latestSave?.invoke(next)
         }
     }
-    BoxWithConstraints(Modifier.fillMaxSize().padding(12.dp)) {
-        val scale = placement.value.scale
-        val w = if (wholePane) maxWidth else ((maxWidth * .32f).coerceIn(242.dp, 354.dp) * scale).coerceAtLeast(222.dp).coerceAtMost(maxWidth)
-        val h = if (wholePane) maxHeight else ((maxHeight * .74f).coerceIn(180.dp, 460.dp) * scale).coerceAtLeast(134.dp).coerceAtMost(maxHeight)
+    fun resize(amount: Float) = change(placement.value.let { it.copy(scale = it.scale + amount).bounded() })
+
+    BoxWithConstraints(modifier.fillMaxSize().padding(if (wholePane) 0.dp else edge)) {
         val density = LocalDensity.current
-        val dx = with(density) { (maxWidth - w).toPx().coerceAtLeast(0f) }
-        val dy = with(density) { (maxHeight - h).toPx().coerceAtLeast(0f) }
+        val room = with(density) { Size(maxWidth.toPx(), maxHeight.toPx()) }
+        val usual = with(density) { Size((maxWidth * .32f).coerceIn(242.dp, 354.dp).toPx(), (maxHeight * .74f).coerceIn(180.dp, 460.dp).toPx()) }
+        val least = with(density) { Size(200.dp.toPx(), 120.dp.toPx()) }
+        val now = placement.value
+        val width = if (wholePane) room.width else (usual.width * now.scale * now.wide).coerceAtLeast(least.width).coerceAtMost(room.width)
+        val height = if (wholePane) room.height else (usual.height * now.scale * now.tall).coerceAtLeast(least.height).coerceAtMost(room.height)
+        val freeX = (room.width - width).coerceAtLeast(0f)
+        val freeY = (room.height - height).coerceAtLeast(0f)
+        val frame by rememberUpdatedState(ChatFrame(freeX * now.x, freeY * now.y, width, height))
+        val free by rememberUpdatedState(Offset(freeX, freeY))
+        val sizes by rememberUpdatedState(Triple(usual, room, least))
+
+        var over by remember { mutableStateOf(false) }
+        var dragging by remember { mutableStateOf(false) }
+        var tabbedTo by remember { mutableStateOf(false) }
+        val barShown = !wholePane && (dragging || tabbedTo || over && !pointerRests)
+        val bar by animateFloatAsState(if (barShown) 1f else 0f, tween(140))
+        val latestPointer by rememberUpdatedState(onPointer)
+        LaunchedEffect(over, dragging) { latestPointer(over || dragging) }
+
         val background = if (wholePane) Panel else when (mode) {
             ChatStyle.Clear, ChatStyle.Off -> Color.Transparent
-            ChatStyle.Shade -> Ink.copy(alpha = .78f)
+            ChatStyle.Shade -> Ink.copy(alpha = .72f)
             ChatStyle.Solid, ChatStyle.Docked -> Ink
         }
-        Column(
+        val shape = if (wholePane) RectangleShape else ThystShape.lg
+        Box(
             Modifier.offset {
-                val p = placement.value
-                IntOffset((dx * p.x).roundToInt(), (dy * p.y).roundToInt())
-            }.size(w, h).clip(ThystShape.lg).background(background)
-                .border(1.dp, Color.White.copy(alpha = if (mode == ChatStyle.Clear) 0f else .14f), ThystShape.lg),
+                IntOffset(frame.left.roundToInt(), frame.top.roundToInt())
+            }.size(with(density) { width.toDp() }, with(density) { height.toDp() })
+                .pointerInput(Unit) {
+                    awaitPointerEventScope {
+                        while (true) when (awaitPointerEvent(PointerEventPass.Initial).type) {
+                            PointerEventType.Exit -> over = false
+                            else -> over = true
+                        }
+                    }
+                }
+                // Anywhere on the chat. Links, names and the message box still take their own clicks.
+                .then(if (wholePane) Modifier else Modifier.pointerInput(placement) {
+                    var before = placement.value
+                    var way = Offset.Zero
+                    try { detectDragGestures(
+                        onDragStart = { before = placement.value; way = Offset.Zero; dragging = true },
+                        onDragCancel = { placement.value = before; dragging = false },
+                        onDragEnd = { dragging = false; if (before != placement.value) latestSave?.invoke(placement.value) },
+                    ) { change, delta ->
+                        change.consume()
+                        // Measured from where the drag began, so that the chat stays under the pointer after reaching an edge.
+                        way += delta
+                        placement.value = before.moved(way, free.x, free.y)
+                    } } finally { dragging = false }
+                })
+                .clip(shape).background(background)
+                .border(1.dp, Color.White.copy(alpha = if (wholePane) 0f else if (mode == ChatStyle.Clear) .30f * bar else .12f + .14f * bar), shape),
         ) {
-            if (wholePane) {
-                Text(
+            // Votes at the top make room for the bar. The messages stay where they are, as they are laid out from the bottom.
+            Column(Modifier.fillMaxSize().padding(top = if (wholePane) 0.dp else ChatBarHeight * bar)) {
+                if (wholePane) Text(
                     liveChatTitle ?: "Test chat",
                     Modifier.padding(12.dp),
                     color = Accent,
@@ -986,52 +1101,87 @@ private fun ChatOverlay(
                     maxLines = 1,
                     overflow = TextOverflow.Ellipsis,
                 )
-            } else Row(
-                Modifier.fillMaxWidth().height(36.dp).background(Color.Black.copy(alpha = .50f)).padding(end = 4.dp),
-                verticalAlignment = Alignment.CenterVertically,
-            ) {
-                Row(
-                    Modifier.weight(1f).fillMaxHeight().semantics { contentDescription = "Drag to move chat" }
-                        .pointerInput(dx, dy, placement) {
-                            var before = placement.value
-                            detectDragGestures(
-                                onDragStart = { before = placement.value },
-                                onDragCancel = { placement.value = before },
-                                onDragEnd = { if (before != placement.value) latestSave?.invoke(placement.value) },
-                            ) { change, delta ->
-                                change.consume()
-                                placement.value = placement.value.moved(delta, dx, dy)
-                            }
-                        }.padding(start = 10.dp),
-                    verticalAlignment = Alignment.CenterVertically,
-                ) {
-                    val grip = Muted
-                    Canvas(Modifier.size(10.dp, 14.dp)) {
-                        for (x in 0..1) for (y in 0..2) drawCircle(
-                            grip, 1.1.dp.toPx(), Offset(size.width * (.22f + x * .46f), size.height * (.20f + y * .30f)),
-                        )
-                    }
-                    Text(
-                        liveChatTitle ?: "Test chat",
-                        Modifier.padding(start = 7.dp),
-                        color = Paper,
-                        style = ThystType.label,
-                        maxLines = 1,
-                        overflow = TextOverflow.Ellipsis,
-                    )
-                    if (liveChat == null && w >= 270.dp) {
-                        Text(if (burst) "50/s" else "2/s", Modifier.padding(start = 8.dp), color = Accent, style = ThystType.caption)
-                    }
+                Box(Modifier.weight(1f).fillMaxWidth()) {
+                    if (liveChat != null) liveChat(Modifier.fillMaxSize().padding(horizontal = 6.dp))
+                    else ChatFeed(burst, fontScale, timestamps)
                 }
-                if (canDock) TIconButton(TIcon.ChatDock, "Dock chat beside video", size = 26.dp, iconSize = 13.dp, onClick = onDock)
-                TIconButton(TIcon.Minus, "Make chat smaller", size = 26.dp, iconSize = 13.dp) { resize(-.1f) }
-                TIconButton(TIcon.Plus, "Make chat larger", size = 26.dp, iconSize = 13.dp) { resize(.1f) }
-                TIconButton(TIcon.Close, "Hide chat", size = 26.dp, iconSize = 13.dp, onClick = close)
             }
-            Box(Modifier.weight(1f).fillMaxWidth()) {
-                if (liveChat != null) liveChat(Modifier.fillMaxSize())
-                else ChatFeed(burst, fontScale, timestamps)
+            if (!wholePane) {
+                ChatBar(
+                    title = liveChatTitle ?: "Test chat",
+                    rate = if (liveChat == null && width >= with(density) { 270.dp.toPx() }) (if (burst) "50/s" else "2/s") else null,
+                    canDock = canDock, onDock = onDock, onSmaller = { resize(-.1f) }, onLarger = { resize(.1f) }, close = close,
+                    // Slides in from outside, because what is only invisible would still take clicks.
+                    modifier = Modifier.align(Alignment.TopCenter).offset { IntOffset(0, (-ChatBarHeight.toPx() * (1f - bar)).roundToInt()) }
+                        .onFocusChanged { tabbedTo = it.hasFocus && !over },
+                )
+                // On the side towards the middle of the stage, where there is room to grow.
+                var fromLeft by remember { mutableStateOf(true) }
+                if (!dragging) fromLeft = now.x >= .5f
+                ResizeGrip(fromLeft, Modifier.align(if (fromLeft) Alignment.BottomStart else Alignment.BottomEnd)
+                    .offset { IntOffset(0, (16.dp.toPx() * (1f - bar)).roundToInt()) }.pointerInput(placement) {
+                    var before = placement.value
+                    var start = frame
+                    var way = Offset.Zero
+                    try { detectDragGestures(
+                        onDragStart = { before = placement.value; start = frame; way = Offset.Zero; dragging = true },
+                        onDragCancel = { placement.value = before; dragging = false },
+                        onDragEnd = { dragging = false; if (before != placement.value) latestSave?.invoke(placement.value) },
+                    ) { change, delta ->
+                        change.consume()
+                        way += delta
+                        val (base, stage, smallest) = sizes
+                        placement.value = start.resized(way, fromLeft, stage, smallest).layout(before, base, stage)
+                    } } finally { dragging = false }
+                })
             }
+        }
+    }
+}
+
+private val ChatBarHeight = 34.dp
+
+/** What can be done with the floating chat. Only shows while the pointer is on the chat. */
+@Composable
+private fun ChatBar(
+    title: String, rate: String?, canDock: Boolean, onDock: () -> Unit, onSmaller: () -> Unit, onLarger: () -> Unit, close: () -> Unit, modifier: Modifier,
+) {
+    Row(
+        modifier.fillMaxWidth().height(ChatBarHeight)
+            .background(Brush.verticalGradient(listOf(Color(0xF20B0C13), Color(0xD90B0C13))))
+            .semantics { contentDescription = "Drag to move chat" }
+            .padding(start = 11.dp, end = 4.dp),
+        verticalAlignment = Alignment.CenterVertically,
+    ) {
+        val grip = Muted
+        Canvas(Modifier.size(10.dp, 14.dp)) {
+            for (x in 0..1) for (y in 0..2) drawCircle(
+                grip, 1.1.dp.toPx(), Offset(size.width * (.22f + x * .46f), size.height * (.20f + y * .30f)),
+            )
+        }
+        Text(title, Modifier.weight(1f).padding(start = 8.dp), color = Paper, style = ThystType.label, maxLines = 1, overflow = TextOverflow.Ellipsis)
+        rate?.let { Text(it, Modifier.padding(end = 8.dp), color = Accent, style = ThystType.caption) }
+        if (canDock) TIconButton(TIcon.ChatDock, "Dock chat beside video", size = 26.dp, iconSize = 13.dp, onClick = onDock)
+        TIconButton(TIcon.Minus, "Make chat smaller", size = 26.dp, iconSize = 13.dp, onClick = onSmaller)
+        TIconButton(TIcon.Plus, "Make chat larger", size = 26.dp, iconSize = 13.dp, onClick = onLarger)
+        TIconButton(TIcon.Close, "Hide chat", size = 26.dp, iconSize = 13.dp, onClick = close)
+    }
+}
+
+@Composable
+private fun ResizeGrip(left: Boolean, modifier: Modifier) {
+    val color = Accent
+    Canvas(
+        modifier.size(16.dp)
+            .pointerHoverIcon(PointerIcon(java.awt.Cursor(if (left) java.awt.Cursor.SW_RESIZE_CURSOR else java.awt.Cursor.SE_RESIZE_CURSOR)))
+            .semantics { contentDescription = "Drag to resize chat" },
+    ) {
+        for (step in 1..2) {
+            val reach = step * 5.dp.toPx() + 1.dp.toPx()
+            val inset = 3.dp.toPx()
+            val x = if (left) inset else size.width - inset
+            val along = if (left) reach else -reach
+            drawLine(color, Offset(x, size.height - inset - reach), Offset(x + along, size.height - inset), 1.6.dp.toPx(), StrokeCap.Round)
         }
     }
 }

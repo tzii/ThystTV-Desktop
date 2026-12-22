@@ -208,25 +208,41 @@ internal class TwitchMedia(
     /** Something the viewer should know about how this was opened. */
     var notice by mutableStateOf<String?>(null)
         private set
+    /** The ad blocking server this live stream came through, if any. */
+    var server by mutableStateOf<AdServer?>(null)
+        private set
+    private val avoided = mutableSetOf<String>()
     private var resolvedAt = 0L
     private val openedAt = clock()
 
     /** Playlist URLs carry a token that expires, so an old one is replaced instead of reused. */
-    suspend fun source(preferred: String): String {
+    suspend fun source(preferred: String, auto: AutoQuality? = null): String {
         if (qualities.isEmpty() || clock() - resolvedAt > 10 * 60_000L) {
             qualities = when {
-                play.live -> { notice = null; streams.live(play.item.login) { notice = "Your playlist address gave no stream, so this one is from Twitch." } }
+                play.live -> {
+                    notice = null
+                    val found = streams.liveSource(play.item.login, avoided) { notice = "Ads can’t be blocked right now, so this stream is straight from Twitch." }
+                    server = found.server
+                    found.qualities
+                }
                 play.clip -> streams.clip(play.item.id)
                 else -> streams.video(play.item.id)
             }
             resolvedAt = clock()
         }
-        val picked = pickQuality(qualities, preferred.ifBlank { null }) ?: throw PlaybackUnavailable("Twitch returned no playable quality.")
+        val picked = (if (preferred == AUTO_QUALITY && auto != null) auto.pick(qualities) else pickQuality(qualities, preferred.ifBlank { null })) ?: throw PlaybackUnavailable("Twitch returned no playable quality.")
         quality = picked
         return picked.url
     }
 
     fun expire() { qualities = emptyList() }
+
+    /** Whether Twitch shows an ad in what is playing although it came through a server that should prevent it. */
+    suspend fun adGotThrough(): Boolean = server != null && quality?.let { streams.adIn(it) } == true
+
+    /** Asks the other servers from now on. */
+    fun avoidServer() { server?.let { avoided += it.id } }
+    fun forgetAvoided() { avoided.clear() }
 
     fun follow(handle: MPVHandle, positionMillis: Long) {
         window = timeline.update(handle.getPropertyString("demuxer-cache-state"), positionMillis)
@@ -395,6 +411,9 @@ private fun LiveNow(window: LiveWindow, onLiveSeek: (Long) -> Unit) {
     }
 }
 
+/** Lower than Material's rows for fingers, so that all qualities fit in a small window. */
+internal val MenuRow = Modifier.height(34.dp)
+
 /** Consolidated playback settings menu items placed inside the single transport gear button. */
 @Composable
 internal fun ColumnScope.TwitchSettingsMenuItems(
@@ -406,16 +425,38 @@ internal fun ColumnScope.TwitchSettingsMenuItems(
     onEvenSound: () -> Unit = {},
     captions: Boolean = false,
     onCaptions: () -> Unit = {},
+    /** The quality setting, which can be [AUTO_QUALITY] or [BEST_QUALITY]. */
+    chosen: String = AUTO_QUALITY,
+    ads: PlaylistProxy = PlaylistProxy(),
+    onBlockAds: ((Boolean) -> Unit)? = null,
     dismiss: () -> Unit,
 ) {
     val look = LocalLook.current
+    if (onBlockAds != null && media.play.live) {
+        DropdownMenuItem(
+            text = {
+                Column {
+                    Text(if (ads.blocking) "✓ Block ads" else "Block ads", fontWeight = if (ads.blocking) FontWeight.SemiBold else null)
+                    Text(when {
+                        !ads.blocking -> "Its server sees which channels you open"
+                        ads.useAddress -> "Through your own address"
+                        else -> media.server?.let { "Through ${it.name}" } ?: "No server works right now"
+                    }, color = look.quiet, style = ThystType.caption)
+                }
+            },
+            onClick = { dismiss(); onBlockAds(!ads.blocking) },
+        )
+        androidx.compose.material3.HorizontalDivider()
+    }
     Text("Audio & captions", Modifier.padding(horizontal = 12.dp, vertical = 6.dp), color = look.quiet, style = ThystType.caption)
     DropdownMenuItem(
+        modifier = MenuRow,
         text = { Text(if (evenSound) "✓ Even sound (on)" else "Even sound", fontWeight = if (evenSound) FontWeight.SemiBold else null) },
         onClick = { dismiss(); onEvenSound() },
     )
     if (media.captioned) {
         DropdownMenuItem(
+            modifier = MenuRow,
             text = { Text(if (captions) "✓ Captions (CC on)" else "Captions (CC)", fontWeight = if (captions) FontWeight.SemiBold else null) },
             onClick = { dismiss(); onCaptions() },
         )
@@ -424,10 +465,23 @@ internal fun ColumnScope.TwitchSettingsMenuItems(
     if (videoQualities.isNotEmpty()) {
         androidx.compose.material3.HorizontalDivider()
         Text("Video quality", Modifier.padding(horizontal = 12.dp, vertical = 6.dp), color = look.quiet, style = ThystType.caption)
-        DropdownMenuItem(text = { Text("Best available") }, onClick = { dismiss(); onQuality("") })
+        val auto = chosen == AUTO_QUALITY && !media.play.clip
+        val best = chosen == BEST_QUALITY || chosen == AUTO_QUALITY && media.play.clip
+        // A clip is loaded at once, so there is nothing to adapt.
+        if (!media.play.clip) DropdownMenuItem(
+            modifier = MenuRow,
+            text = { Text(if (auto) "✓ Auto · ${media.quality?.name.orEmpty()}" else "Auto", fontWeight = if (auto) FontWeight.SemiBold else null) },
+            onClick = { dismiss(); onQuality(AUTO_QUALITY) },
+        )
+        DropdownMenuItem(
+            modifier = MenuRow,
+            text = { Text(if (best) "✓ Best available" else "Best available", fontWeight = if (best) FontWeight.SemiBold else null) },
+            onClick = { dismiss(); onQuality(BEST_QUALITY) },
+        )
         for (option in videoQualities) {
-            val active = media.quality?.name == option.name
+            val active = !auto && !best && media.quality?.name == option.name
             DropdownMenuItem(
+                modifier = MenuRow,
                 text = { Text((if (active) "✓ " else "") + option.name + if (option.source) " · source" else "", fontWeight = if (active) FontWeight.SemiBold else null) },
                 onClick = { dismiss(); onQuality(option.name) },
             )
@@ -438,6 +492,7 @@ internal fun ColumnScope.TwitchSettingsMenuItems(
         Text("Chapters", Modifier.padding(horizontal = 12.dp, vertical = 6.dp), color = look.quiet, style = ThystType.caption)
         for (chapter in chapters) {
             DropdownMenuItem(
+                modifier = MenuRow,
                 text = { Text("${clockText(chapter.positionMillis)}  ${chapter.title}", style = ThystType.bodySmall) },
                 onClick = { dismiss(); onChapter(chapter.positionMillis) },
             )
@@ -478,7 +533,7 @@ internal fun RowScope.TwitchControls(
         ) { choosing = true }
         DropdownMenu(choosing, { choosing = false }) {
             val video = media.qualities.filterNot { it.audioOnly }
-            DropdownMenuItem(text = { Text("Best available") }, onClick = { choosing = false; onQuality("") })
+            DropdownMenuItem(text = { Text("Best available") }, onClick = { choosing = false; onQuality(BEST_QUALITY) })
             for (option in video) DropdownMenuItem(
                 text = { Text(option.name + if (option.source) "  ·  source" else "") },
                 onClick = { choosing = false; onQuality(option.name) },

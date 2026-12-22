@@ -68,6 +68,7 @@ internal enum class TIcon {
     Filter,
     Heart,
     HeartFilled,
+    Info,
 }
 
 @Composable
@@ -169,6 +170,11 @@ internal fun TIconGlyph(
                 drawCircle(tint, 8.5f * u, Offset(12f * u, 12f * u), style = stroke)
                 line(12f, 7.2f, 12f, 12.2f)
                 line(12f, 12.2f, 15.6f, 14.2f)
+            }
+            TIcon.Info -> {
+                drawCircle(tint, 8.5f * u, Offset(12f * u, 12f * u), style = stroke)
+                line(12f, 11.2f, 12f, 16.2f)
+                drawCircle(tint, 1.15f * u, Offset(12f * u, 8f * u))
             }
             TIcon.Moon -> {
                 path {

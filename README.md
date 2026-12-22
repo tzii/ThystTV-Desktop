@@ -12,10 +12,12 @@ ThystTV for Windows x64. Watch Twitch streams, recordings and clips in a native 
 
 ## What it does
 
-- **Live streams:** quality picker, rewind into what has been loaded, or from the start of the stream's recording if the channel publishes one, and **Go live** to return. Viewer count, title and category stay current. Raids can be followed automatically.
+- **Live streams:** quality that adapts to your connection (**Auto**) or one you pick, rewind into what has been loaded, or from the start of the stream's recording if the channel publishes one, and **Go live** to return. Viewer count, title and category stay current. Raids can be followed automatically.
+- **Ad blocking:** switch on **Block ads** in **Settings** or in the player’s settings menu, and live streams open through a public server in a country where Twitch shows no ads. If one doesn’t work or an ad gets through, the next is asked; if none works, Twitch’s own stream plays. Off by default, see [What leaves your PC](#what-leaves-your-pc).
+- **Channel information:** click the channel’s name in the player for its description, links and panels.
 - **Finding something:** sort and filter streams by language and tag, and keep filters you use often. Search channels, live streams, videos or games. Channel pages have videos, clips, the channel's panels and its team; categories have live streams, videos and clips. **New videos** lists the latest from everyone you follow.
 - **Recordings and clips:** resume where you stopped, chapters, speed, and the recorded chat in time with the video.
-- **Floating chat:** drag and resize it on the video; Clear, Shade or Solid background. Badges, animated emotes, 7TV, BTTV and FFZ, and 7TV name colors. Click a message to see who wrote it. Signed in, you can write, reply and pick emotes from a list. Polls and predictions show above it. To vote or use Channel Points, open **Twitch chat** next to the player.
+- **Floating chat:** drag it anywhere on the video and pull its corner to resize it. Its bar only shows while the pointer is on it. Clear, Shade or Solid background. Badges, animated emotes, 7TV, BTTV and FFZ, and 7TV name colors. Click a message to see who wrote it. Signed in, you can write, reply and pick emotes from a list. Polls and predictions show above it. To vote or use Channel Points, open **Twitch chat** next to the player.
 - **Sound and captions:** **Even sound** makes quiet parts louder and loud parts quieter. **CC** appears when a channel sends captions.
 - **Spoiler Shield:** hides titles, previews, chapters and video length, everywhere or per channel and category, with a time limit if you like.
 - **Downloads:** save a recording, part of one, or a clip, or record a live stream, also by waiting until a channel goes live. Chat is saved next to it and plays back in the app.
@@ -56,11 +58,11 @@ There is no ThystTV server, tracking or telemetry. The app talks to Twitch and, 
 - `7tv.io`, `betterttv.net` and `frankerfacez.com` for their emotes. They can see which channel's emotes are loaded. For name colors, badges and personal emotes, 7TV is also asked about the people writing in that chat, by their Twitch user number, and about you while you can write there.
 - `recent-messages.robotty.de` for messages from before you joined. It can see the channel name.
 
-Each can be turned off in **Settings**, the 7TV name colors also on their own. If you set up a playlist proxy there, whoever runs it can see which channels you open. GitHub is asked for a newer version only when you choose **Check for updates** or turn on the weekly check.
+Each can be turned off in **Settings**, the 7TV name colors also on their own. With **Block ads** on, the server that is asked sees your IP address and which channels you open, but not your account; the video still comes from Twitch. These servers (`luminous.dev`, `nadeko.net` and `cdn-perfprod.com`) are run by others, not by this project. The same goes for a playlist proxy of your own. GitHub is asked for a newer version only when you choose **Check for updates** or turn on the weekly check.
 
 Follows, searches, history, watch stats, progress and settings stay on this PC, in `%LOCALAPPDATA%\ThystTV-Preview`. If you use the window with Twitch's own chat, its browser data is there too. Links you click in it open in your browser.
 
-Browsing and playback use the same undocumented Twitch interface as Twitch's website, without your account even while you are signed in. A change at Twitch can break them. Signing in uses Twitch's official interface for your follows, chat, emotes and clips. Ads play as Twitch sends them.
+Browsing and playback use the same undocumented Twitch interface as Twitch's website, without your account even while you are signed in. A change at Twitch can break them. Signing in uses Twitch's official interface for your follows, chat, emotes and clips. Ads play as Twitch sends them unless you turn on **Block ads**, which Twitch doesn’t want.
 
 ## Build
 

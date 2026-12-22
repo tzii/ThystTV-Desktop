@@ -27,24 +27,22 @@ internal class ChatLayoutStore(
             val value = Files.newInputStream(file).use { it.readNBytes(129) }
             if (value.size > 128) null else {
                 val parts = value.toString(Charsets.UTF_8).trim().split(',')
-                if (parts.size != 3) null else {
-                    val numbers = parts.mapNotNull { it.toFloatOrNull() }
-                    if (numbers.size != 3 || numbers.any { !it.isFinite() }) null
-                    else DesktopChatLayout(numbers[0].coerceIn(0f,1f),
-                        numbers[1].coerceIn(0f,1f), numbers[2].coerceIn(.7f,1.35f))
-                }
+                val numbers = parts.mapNotNull { it.toFloatOrNull() }.filter { it.isFinite() }
+                // Until 0.6.0 the chat couldn't be stretched, so there were three numbers.
+                if (numbers.size != parts.size || (numbers.size != 3 && numbers.size != 5)) null
+                else DesktopChatLayout(numbers[0], numbers[1], numbers[2], numbers.getOrElse(3) { 1f }, numbers.getOrElse(4) { 1f }).bounded()
             }
         }
     } catch (_: IOException) { null } catch (_: IllegalArgumentException) { null }
 
     fun save(channel: String, layout: DesktopChatLayout): Boolean {
-        if (!layout.x.isFinite() || !layout.y.isFinite() || !layout.scale.isFinite()) return false
+        if (listOf(layout.x, layout.y, layout.scale, layout.wide, layout.tall).any { !it.isFinite() }) return false
         return try {
             val destination = path(channel)
             Files.createDirectories(directory)
             val temp = Files.createTempFile(directory, ".chat-", ".tmp")
             try {
-                Files.writeString(temp, "${layout.x.coerceIn(0f,1f)},${layout.y.coerceIn(0f,1f)},${layout.scale.coerceIn(.7f,1.35f)}")
+                Files.writeString(temp, layout.bounded().run { "$x,$y,$scale,$wide,$tall" })
                 try { Files.move(temp, destination, ATOMIC_MOVE, REPLACE_EXISTING) }
                 catch (_: AtomicMoveNotSupportedException) { Files.move(temp, destination, REPLACE_EXISTING) }
                 true

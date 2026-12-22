@@ -172,6 +172,14 @@ internal class TwitchGql(private val post: suspend (String) -> HelixReply = { gq
             query("query(\$ids:[ID!]){users(ids:\$ids){id lastBroadcast{startedAt}}}", "ids" to JsonArray(ids.map(::JsonPrimitive))).users()
         }.mapNotNull { user -> user.obj("lastBroadcast")?.time("startedAt")?.let { (user.text("id") ?: return@mapNotNull null) to it.toEpochMilli() } }.toMap()
 
+    /** Small profile pictures by login. Channels that don't exist are left out. */
+    suspend fun avatars(logins: List<String>): Map<String, String> {
+        val asked = logins.filter(loginName::matches).distinct().take(100)
+        if (asked.isEmpty()) return emptyMap()
+        return query("query(\$l:[String!]){users(logins:\$l){login profileImageURL(width:70)}}", "l" to JsonArray(asked.map(::JsonPrimitive))).users()
+            .mapNotNull { user -> image(user.text("profileImageURL")).ifEmpty { null }?.let { (user.text("login") ?: return@mapNotNull null).lowercase() to it } }.toMap()
+    }
+
     suspend fun about(channelId: String): ChannelAbout? {
         val user = query("query(\$id:ID!){user(id:\$id){$CHANNEL description createdAt followers{totalCount} lastBroadcast{startedAt} " +
             "roles{isAffiliate isPartner} channel{socialMedias{title url}} " +
