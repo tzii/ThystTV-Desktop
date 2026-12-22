@@ -118,6 +118,18 @@ class ChatHighlightsTest {
         assertTrue(pages.get() - before <= 190, "Only the new half: ${pages.get() - before}")
     }
 
+    @Test fun chatThatArrivesLateInAGrowingRecordingIsFound() {
+        val whole = chat(5_400) { if (it in 3_400 until 3_440) 12 else 1 }
+        var there = whole.filter { it.replayPositionMs!! < 3_300_000 }
+        val highlights = ChatHighlights(1, page = { offset ->
+            val from = there.indexOfFirst { it.replayPositionMs!! >= offset * 1_000 }.let { if (it < 0) there.size else it }
+            VodCommentPage(there.drop(from).take(55), (from + 55).takeIf { it < there.size }?.toString())
+        })
+        assertEquals(emptyList(), highlights.found(3_600).moments)
+        there = whole
+        assertEquals(1, highlights.found(5_400).moments.size)
+    }
+
     @Test fun theOrderIsCoarseFirstAndLeavesNothingOut() {
         for (count in listOf(1, 7, 16, 700)) assertEquals((0 until count).toList(), ChatHighlights.coarseFirst(count).sorted())
         assertEquals(listOf(0, 16, 32), ChatHighlights.coarseFirst(40).take(3))
@@ -133,7 +145,8 @@ class ChatHighlightsTest {
         }.use { it.render().encodeToData()!!.bytes }
         val shown = draw(false, highlights)
         System.getenv("THYSTTV_REVIEW")?.let { Files.write(Path.of(it, "highlights.png"), shown) }
-        assertFalse(shown.contentEquals(draw(false, null)))
+        // The button is there in both, so only the curve makes the difference.
+        assertFalse(shown.contentEquals(draw(false, saved(emptyList()))))
         assertContentEquals(draw(true, null), draw(true, highlights))
         System.getenv("THYSTTV_REVIEW")?.let { folder ->
             ImageComposeScene(320, 260, Density(1f)) { MaterialLook { Column { HighlightsList(highlights.state.value, {}) {} } } }

@@ -31,7 +31,7 @@ class ScheduleTest {
                 {"id":"12","login":"anna","displayName":"Anna","channel":{"schedule":{"interruption":null,
                     "a":[${part("over", "2026-12-23T08:00:00Z", "2026-12-23T10:00:00Z")},${part("running", "2026-12-23T11:00:00Z", "2026-12-23T13:00:00Z")},
                         ${part("off", "2026-12-24T08:00:00Z", null).replace("false", "true")},${part("open", "2026-12-24T09:00:00Z", null)}],
-                    "b":[${part("open", "2026-12-24T09:00:00Z", null)},${part("next", "2026-12-30T09:00:00Z", null)}]}}},
+                    "b":[${part("open", "2026-12-24T09:00:00Z", null)}],"c":[${part("next", "2026-12-30T09:00:00Z", null)}]}}},
                 {"id":"13","login":"ben","displayName":"","channel":{"schedule":{"interruption":{"startAt":"2026-12-23T00:00:00Z","endAt":"2026-12-26T00:00:00Z"},
                     "a":[${part("holiday", "2026-12-24T09:00:00Z", null)}],"b":[${part("back", "2026-12-27T09:00:00Z", null)}]}}},
                 {"id":"14","login":"cleo","displayName":"Cleo","channel":{"schedule":null}}, null]}}""")
@@ -40,7 +40,7 @@ class ScheduleTest {
         assertEquals(listOf("running", "open", "back", "next"), found.map { it.id })
         assertEquals("ben", found[2].channel.title)
         assertEquals("Title open" to "Chess", found[1].channel.let { it.subtitle to it.gameName })
-        assertTrue("2026-12-23T12:00:00Z" in asked && "2026-12-30T12:00:00Z" in asked && "\"x\"" !in asked)
+        assertTrue("2026-12-22T12:00:00Z" in asked && "2026-12-23T12:00:00Z" in asked && "2026-12-30T12:00:00Z" in asked && "\"x\"" !in asked)
     }
 
     @Test fun remindsAFewMinutesBeforeUnlessThePlanChanged() = runBlocking {

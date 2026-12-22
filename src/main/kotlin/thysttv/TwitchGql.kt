@@ -175,17 +175,20 @@ internal class TwitchGql(private val post: suspend (String) -> HelixReply = { gq
 
     /** Small profile pictures by login. Channels that don't exist are left out. */
     /**
-     * Streams these channels have announced for this week and the next. Twitch gives a plan out by the week. With [whole],
+     * Streams these channels have announced for this week and the next. Twitch gives a plan out by the week, and what began
+     * yesterday can still be on in a new one. With [whole],
      * an answer that lacks something fails, because a missing plan would look like a cancelled one.
      */
     suspend fun schedule(channelIds: List<String>, now: Long = System.currentTimeMillis(), whole: Boolean = false): List<PlannedStream> =
         channelIds.filter(digits::matches).distinct().chunked(50).flatMap { ids ->
             val segments = "{id startAt endAt title isCancelled categories{id name}}"
-            query("query(\$ids:[ID!],\$a:Time!,\$b:Time!){users(ids:\$ids){id login displayName channel{schedule{interruption{startAt endAt} " +
-                "a:segments(relativeDate:\$a)$segments b:segments(relativeDate:\$b)$segments}}}}", "ids" to JsonArray(ids.map(::JsonPrimitive)),
-                "a" to JsonPrimitive(Instant.ofEpochMilli(now).toString()), "b" to JsonPrimitive(Instant.ofEpochMilli(now + 7 * 86_400_000L).toString()), whole = whole)
+            query("query(\$ids:[ID!],\$a:Time!,\$b:Time!,\$c:Time!){users(ids:\$ids){id login displayName channel{schedule{interruption{startAt endAt} " +
+                "a:segments(relativeDate:\$a)$segments b:segments(relativeDate:\$b)$segments c:segments(relativeDate:\$c)$segments}}}}", "ids" to JsonArray(ids.map(::JsonPrimitive)),
+                "a" to day(now, -1), "b" to day(now, 0), "c" to day(now, 7), whole = whole)
                 .users().flatMap { planned(it, now) }
         }.sortedBy { it.startsAt }
+
+    private fun day(now: Long, after: Int) = JsonPrimitive(Instant.ofEpochMilli(now + after * 86_400_000L).toString())
 
     private fun planned(user: JsonObject, now: Long): List<PlannedStream> {
         val plan = user.obj("channel")?.obj("schedule") ?: return emptyList()
@@ -193,7 +196,7 @@ internal class TwitchGql(private val post: suspend (String) -> HelixReply = { gq
         val login = user.text("login")?.takeIf { it.isNotBlank() } ?: return emptyList()
         // A break the channel announced, such as holidays.
         val away = plan.obj("interruption")?.let { (it.time("startAt")?.toEpochMilli() ?: 0)..(it.time("endAt")?.toEpochMilli() ?: Long.MAX_VALUE) }
-        return listOf("a", "b").flatMap { (plan[it] as? JsonArray).orEmpty() }.filterIsInstance<JsonObject>().mapNotNull { row ->
+        return listOf("a", "b", "c").flatMap { (plan[it] as? JsonArray).orEmpty() }.filterIsInstance<JsonObject>().mapNotNull { row ->
             val start = row.time("startAt")?.toEpochMilli() ?: return@mapNotNull null
             val end = row.time("endAt")?.toEpochMilli()
             if ((row["isCancelled"] as? JsonPrimitive)?.booleanOrNull == true || away != null && start in away) return@mapNotNull null

@@ -796,8 +796,8 @@ private fun SeekOrRewindRow(
     // The curve needs room above the bar, and the times stay next to the bar.
     val extra = if (busy == null) 0.dp else 16.dp
     Row(
-        Modifier.fillMaxWidth().height(32.dp + extra).padding(horizontal = 12.dp, vertical = 4.dp),
-        verticalAlignment = Alignment.Bottom,
+        Modifier.fillMaxWidth().height(32.dp + extra).padding(horizontal = 12.dp).padding(bottom = if (busy == null) 0.dp else 4.dp),
+        verticalAlignment = if (busy == null) Alignment.CenterVertically else Alignment.Bottom,
         horizontalArrangement = Arrangement.spacedBy(8.dp),
     ) {
         if (!spoilerShield && onSeek != null && durationMillis > 0) {

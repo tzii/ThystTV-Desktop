@@ -56,7 +56,11 @@ internal class ChatHighlights private constructor(
         val step = maxOf(LEAST_STEP, length / MOST_PAGES + 1)
         synchronized(lock) {
             val known = seconds.size
-            if (known < length) seconds = seconds.copyOf(length).also { it.fill(-1, known) }
+            if (known < length) {
+                // The chat of a stream that goes on may not have been there up to its end, so the silence there is looked at again.
+                val until = seconds.indexOfLast { it > 0 } + 1
+                seconds = seconds.copyOf(length).also { it.fill(-1, until) }
+            }
             if (saved != null) {
                 seconds.fill(0)
                 for (at in saved()) (at / 1_000).toInt().takeIf { it in seconds.indices }?.let { seconds[it]++ }
