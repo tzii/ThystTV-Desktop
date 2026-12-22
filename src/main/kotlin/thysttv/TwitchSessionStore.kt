@@ -7,6 +7,8 @@ import kotlinx.serialization.json.*
 internal class TwitchSessionStore(private val file: SealedFile) {
     fun exists(): Boolean = file.exists()
     fun load(): TwitchSession? = file.load(MAX_BYTES, ::read)
+    /** After [load]: it is there, but couldn't be read this time. */
+    val held get() = file.held
     fun save(session: TwitchSession): Boolean = file.save { write(session) }
     fun clear(): Boolean = file.clear()
 

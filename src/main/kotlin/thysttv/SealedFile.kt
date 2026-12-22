@@ -17,11 +17,16 @@ internal class SealedFile(
 ) {
     fun exists(): Boolean = Files.isRegularFile(file)
 
+    /** After [load]: the file is there, but something kept it from being read. It can be fine the next time. */
+    @Volatile var held = false
+        private set
+
     /** Null when the file is missing, damaged or [parse] can't use it. */
     @Synchronized
     fun <T> load(limit: Int, parse: (String) -> T?): T? = try {
-        LocalData.read(file, limit)?.let { parse(unprotect(it).toString(Charsets.UTF_8)) }
-    } catch (_: RuntimeException) { null } catch (_: LinkageError) { null }
+        held = false
+        LocalData.readOrFail(file, limit)?.let { parse(unprotect(it).toString(Charsets.UTF_8)) }
+    } catch (_: IOException) { held = true; null } catch (_: SecurityException) { held = true; null } catch (_: RuntimeException) { null } catch (_: LinkageError) { null }
 
     @Synchronized
     fun save(text: () -> String): Boolean = try {

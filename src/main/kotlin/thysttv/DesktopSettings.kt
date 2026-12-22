@@ -33,12 +33,7 @@ import androidx.compose.ui.semantics.semantics
 import androidx.compose.ui.semantics.stateDescription
 import androidx.compose.ui.text.font.FontWeight
 import androidx.compose.ui.unit.dp
-import java.io.IOException
-import java.nio.file.AtomicMoveNotSupportedException
-import java.nio.file.Files
 import java.nio.file.Path
-import java.nio.file.StandardCopyOption.ATOMIC_MOVE
-import java.nio.file.StandardCopyOption.REPLACE_EXISTING
 import kotlin.math.roundToInt
 
 enum class ChatMode { Clear, Shade, Solid, Off;
@@ -137,58 +132,50 @@ data class DesktopSettings(
 class DesktopSettingsStore(private val path: Path = defaultPath()) {
     fun load(): DesktopSettings {
         val defaults = DesktopSettings()
-        return try {
-            if (!Files.isRegularFile(path)) return defaults
-            val bytes = Files.newInputStream(path).use { it.readNBytes(MAX_BYTES + 1) }
-            if (bytes.size > MAX_BYTES) return defaults
-            val lines = bytes.toString(Charsets.UTF_8).lines()
-            if (lines.firstOrNull() != HEADER) return defaults
-            val fields = lines.drop(1).filter { '=' in it }.associate {
-                it.substringBefore('=') to it.substringAfter('=')
-            }
-            DesktopSettings(
-                volume = fields["volume"]?.toIntOrNull() ?: defaults.volume,
-                lastNonZeroVolume = fields["lastNonZeroVolume"]?.toIntOrNull() ?: defaults.lastNonZeroVolume,
-                theme = ThemeChoice.entries.find { it.name == fields["theme"] } ?: defaults.theme,
-                language = AppLanguage.entries.find { it.name == fields["language"] } ?: defaults.language,
-                chatMode = ChatMode.entries.find { it.name == fields["chatMode"] } ?: defaults.chatMode,
-                chatFontSize = ChatFontSize.entries.find { it.name == fields["chatFontSize"] } ?: defaults.chatFontSize,
-                timestamps = fields["timestamps"]?.toBooleanStrictOrNull() ?: defaults.timestamps,
-                spoilerShield = fields["spoilerShield"]?.toBooleanStrictOrNull() ?: defaults.spoilerShield,
-                quality = fields["quality"] ?: defaults.quality,
-                animatedEmotes = fields["animatedEmotes"]?.toBooleanStrictOrNull() ?: defaults.animatedEmotes,
-                emoteServices = fields["emoteServices"]?.split(',')?.let { names -> EmoteService.entries.filter { it.name in names }.toSet() }
-                    ?: if (fields["thirdPartyEmotes"] == "false") emptySet() else defaults.emoteServices,
-                sevenTvStyles = fields["sevenTvStyles"]?.toBooleanStrictOrNull() ?: defaults.sevenTvStyles,
-                recentMessages = fields["recentMessages"]?.toBooleanStrictOrNull() ?: defaults.recentMessages,
-                removedMessages = fields["removedMessages"]?.toBooleanStrictOrNull() ?: defaults.removedMessages,
-                evenSound = fields["evenSound"]?.toBooleanStrictOrNull() ?: defaults.evenSound,
-                captions = fields["captions"]?.toBooleanStrictOrNull() ?: defaults.captions,
-                voteCards = fields["voteCards"]?.toBooleanStrictOrNull() ?: defaults.voteCards,
-                subNotices = fields["subNotices"]?.toBooleanStrictOrNull() ?: defaults.subNotices,
-                chatInput = fields["chatInput"]?.toBooleanStrictOrNull() ?: defaults.chatInput,
-                followRaids = fields["followRaids"]?.toBooleanStrictOrNull() ?: defaults.followRaids,
-                liveNotices = fields["liveNotices"]?.toBooleanStrictOrNull() ?: defaults.liveNotices,
-                keepRunning = fields["keepRunning"]?.toBooleanStrictOrNull() ?: defaults.keepRunning,
-                updateCheck = fields["updateCheck"]?.toBooleanStrictOrNull() ?: defaults.updateCheck,
-                downloadFolder = fields["downloadFolder"] ?: defaults.downloadFolder,
-                pictureFit = PictureFit.entries.find { it.name == fields["pictureFit"] } ?: defaults.pictureFit,
-                chatShade = fields["chatShade"]?.toIntOrNull() ?: defaults.chatShade,
-                chatBold = fields["chatBold"]?.toBooleanStrictOrNull() ?: defaults.chatBold,
-                chatRows = fields["chatRows"]?.toBooleanStrictOrNull() ?: defaults.chatRows,
-                chatFades = fields["chatFades"]?.toBooleanStrictOrNull() ?: defaults.chatFades,
-                emoteSize = EmoteSize.entries.find { it.name == fields["emoteSize"] } ?: defaults.emoteSize,
-                rewindKeep = RewindKeep.entries.find { it.name == fields["rewindKeep"] } ?: defaults.rewindKeep,
-                miniChat = fields["miniChat"]?.toBooleanStrictOrNull() ?: defaults.miniChat,
-                multiLook = MultiLook.entries.find { it.name == fields["multiLook"] } ?: defaults.multiLook,
-                multiMost = fields["multiMost"]?.toIntOrNull() ?: defaults.multiMost,
-                keys = ShortcutKeys.read(fields["keys"]),
-            ).normalized()
-        } catch (_: IOException) {
-            defaults
-        } catch (_: SecurityException) {
-            defaults
+        val bytes = LocalData.read(path, MAX_BYTES) ?: return defaults
+        val lines = bytes.toString(Charsets.UTF_8).lines()
+        if (lines.firstOrNull() != HEADER) return defaults
+        val fields = lines.drop(1).filter { '=' in it }.associate {
+            it.substringBefore('=') to it.substringAfter('=')
         }
+        return DesktopSettings(
+            volume = fields["volume"]?.toIntOrNull() ?: defaults.volume,
+            lastNonZeroVolume = fields["lastNonZeroVolume"]?.toIntOrNull() ?: defaults.lastNonZeroVolume,
+            theme = ThemeChoice.entries.find { it.name == fields["theme"] } ?: defaults.theme,
+            language = AppLanguage.entries.find { it.name == fields["language"] } ?: defaults.language,
+            chatMode = ChatMode.entries.find { it.name == fields["chatMode"] } ?: defaults.chatMode,
+            chatFontSize = ChatFontSize.entries.find { it.name == fields["chatFontSize"] } ?: defaults.chatFontSize,
+            timestamps = fields["timestamps"]?.toBooleanStrictOrNull() ?: defaults.timestamps,
+            spoilerShield = fields["spoilerShield"]?.toBooleanStrictOrNull() ?: defaults.spoilerShield,
+            quality = fields["quality"] ?: defaults.quality,
+            animatedEmotes = fields["animatedEmotes"]?.toBooleanStrictOrNull() ?: defaults.animatedEmotes,
+            emoteServices = fields["emoteServices"]?.split(',')?.let { names -> EmoteService.entries.filter { it.name in names }.toSet() }
+                ?: if (fields["thirdPartyEmotes"] == "false") emptySet() else defaults.emoteServices,
+            sevenTvStyles = fields["sevenTvStyles"]?.toBooleanStrictOrNull() ?: defaults.sevenTvStyles,
+            recentMessages = fields["recentMessages"]?.toBooleanStrictOrNull() ?: defaults.recentMessages,
+            removedMessages = fields["removedMessages"]?.toBooleanStrictOrNull() ?: defaults.removedMessages,
+            evenSound = fields["evenSound"]?.toBooleanStrictOrNull() ?: defaults.evenSound,
+            captions = fields["captions"]?.toBooleanStrictOrNull() ?: defaults.captions,
+            voteCards = fields["voteCards"]?.toBooleanStrictOrNull() ?: defaults.voteCards,
+            subNotices = fields["subNotices"]?.toBooleanStrictOrNull() ?: defaults.subNotices,
+            chatInput = fields["chatInput"]?.toBooleanStrictOrNull() ?: defaults.chatInput,
+            followRaids = fields["followRaids"]?.toBooleanStrictOrNull() ?: defaults.followRaids,
+            liveNotices = fields["liveNotices"]?.toBooleanStrictOrNull() ?: defaults.liveNotices,
+            keepRunning = fields["keepRunning"]?.toBooleanStrictOrNull() ?: defaults.keepRunning,
+            updateCheck = fields["updateCheck"]?.toBooleanStrictOrNull() ?: defaults.updateCheck,
+            downloadFolder = fields["downloadFolder"] ?: defaults.downloadFolder,
+            pictureFit = PictureFit.entries.find { it.name == fields["pictureFit"] } ?: defaults.pictureFit,
+            chatShade = fields["chatShade"]?.toIntOrNull() ?: defaults.chatShade,
+            chatBold = fields["chatBold"]?.toBooleanStrictOrNull() ?: defaults.chatBold,
+            chatRows = fields["chatRows"]?.toBooleanStrictOrNull() ?: defaults.chatRows,
+            chatFades = fields["chatFades"]?.toBooleanStrictOrNull() ?: defaults.chatFades,
+            emoteSize = EmoteSize.entries.find { it.name == fields["emoteSize"] } ?: defaults.emoteSize,
+            rewindKeep = RewindKeep.entries.find { it.name == fields["rewindKeep"] } ?: defaults.rewindKeep,
+            miniChat = fields["miniChat"]?.toBooleanStrictOrNull() ?: defaults.miniChat,
+            multiLook = MultiLook.entries.find { it.name == fields["multiLook"] } ?: defaults.multiLook,
+            multiMost = fields["multiMost"]?.toIntOrNull() ?: defaults.multiMost,
+            keys = ShortcutKeys.read(fields["keys"]),
+        ).normalized()
     }
 
     @Synchronized
@@ -232,26 +219,7 @@ class DesktopSettingsStore(private val path: Path = defaultPath()) {
             "multiMost=" + prefs.multiMost,
             "keys=" + prefs.keys.text(),
         ).joinToString("\n")
-        return try {
-            val parent = path.toAbsolutePath().parent ?: return false
-            Files.createDirectories(parent)
-            val temp = Files.createTempFile(parent, ".settings-", ".tmp")
-            try {
-                Files.writeString(temp, snapshot)
-                try {
-                    Files.move(temp, path, ATOMIC_MOVE, REPLACE_EXISTING)
-                } catch (_: AtomicMoveNotSupportedException) {
-                    Files.move(temp, path, REPLACE_EXISTING)
-                }
-                true
-            } finally {
-                Files.deleteIfExists(temp)
-            }
-        } catch (_: IOException) {
-            false
-        } catch (_: SecurityException) {
-            false
-        }
+        return LocalData.write(path, snapshot.toByteArray())
     }
 
     private companion object {

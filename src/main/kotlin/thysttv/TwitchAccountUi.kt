@@ -385,7 +385,7 @@ internal class TwitchAccountState(
             try {
                 val saved = withContext(Dispatchers.IO) { vault.load() }
                 if (epoch != run) return@launch
-                if (saved == null) { vault.clear(); return@launch }
+                if (saved == null) { if (!vault.held) vault.clear(); return@launch }
                 saved.grant.onRenewed = { if (epoch == run) vault.save(it) }
                 val current = try { gateway.validate(saved) }
                     catch (e: TwitchAuthException) {

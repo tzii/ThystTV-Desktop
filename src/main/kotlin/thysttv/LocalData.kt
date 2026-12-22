@@ -7,6 +7,7 @@ import java.nio.channels.FileChannel
 import java.nio.channels.OverlappingFileLockException
 import java.nio.file.AtomicMoveNotSupportedException
 import java.nio.file.Files
+import java.nio.file.NoSuchFileException
 import java.nio.file.Path
 import java.nio.file.StandardCopyOption.ATOMIC_MOVE
 import java.nio.file.StandardCopyOption.REPLACE_EXISTING
@@ -57,10 +58,20 @@ internal object LocalData {
         return dir.resolve(name)
     }
 
-    fun read(file: Path, limit: Int): ByteArray? = try {
+    fun read(file: Path, limit: Int): ByteArray? = try { readOrFail(file, limit) } catch (_: IOException) { null } catch (_: SecurityException) { null }
+
+    /** Null when it is missing or too large. Fails when it is there but can't be read now, which doesn't mean that it is damaged. */
+    fun readOrFail(file: Path, limit: Int): ByteArray? =
         if (!Files.isRegularFile(file)) null
-        else Files.newInputStream(file).use { it.readNBytes(limit + 1) }.takeIf { it.size <= limit }
-    } catch (_: IOException) { null } catch (_: SecurityException) { null }
+        else patiently { Files.newInputStream(file).use { it.readNBytes(limit + 1) } }.takeIf { it.size <= limit }
+
+    /** Virus scanners and the search index of Windows hold a file for a moment, often one that was just written. */
+    private fun <T> patiently(work: () -> T): T {
+        repeat(10) {
+            try { return work() } catch (e: AtomicMoveNotSupportedException) { throw e } catch (e: NoSuchFileException) { throw e } catch (_: IOException) { Thread.sleep(50) }
+        }
+        return work()
+    }
 
     fun json(file: Path, limit: Int, format: String): JsonObject? = try {
         read(file, limit)?.let { Json.parseToJsonElement(it.toString(Charsets.UTF_8)) as? JsonObject }
@@ -73,8 +84,8 @@ internal object LocalData {
         val temp = Files.createTempFile(parent, ".${file.fileName}-", ".tmp")
         try {
             Files.write(temp, bytes)
-            try { Files.move(temp, file, ATOMIC_MOVE, REPLACE_EXISTING) }
-            catch (_: AtomicMoveNotSupportedException) { Files.move(temp, file, REPLACE_EXISTING) }
+            try { patiently { Files.move(temp, file, ATOMIC_MOVE, REPLACE_EXISTING) } }
+            catch (_: AtomicMoveNotSupportedException) { patiently { Files.move(temp, file, REPLACE_EXISTING) } }
         } finally { Files.deleteIfExists(temp) }
         true
     } catch (_: IOException) { false } catch (_: SecurityException) { false }

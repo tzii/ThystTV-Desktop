@@ -115,6 +115,26 @@ class TwitchAccountUiTest {
         } finally { dir.toFile().deleteRecursively() }
     }
 
+    @Test fun aSignInThatCannotBeReadIsKeptForTheNextLaunch() = runBlocking {
+        org.junit.Assume.assumeTrue(com.sun.jna.Platform.isWindows())
+        val dir = Files.createTempDirectory("thysttv-session")
+        try {
+            assertTrue(vault(dir).save(sampleSession()))
+            java.nio.channels.FileChannel.open(dir.resolve("session.bin"), java.nio.file.StandardOpenOption.WRITE).use {
+                it.lock()
+                val account = TwitchAccountState(scope, backend, vault = vault(dir))
+                withTimeout(5_000) { while (account.restoring) delay(5) }
+                assertNull(account.session)
+            }
+            assertNotNull(vault(dir).load())
+            // A damaged one is of no use any more.
+            Files.writeString(dir.resolve("session.bin"), "damaged")
+            val account = TwitchAccountState(scope, backend, vault = vault(dir))
+            withTimeout(5_000) { while (account.restoring) delay(5) }
+            assertFalse(vault(dir).exists())
+        } finally { dir.toFile().deleteRecursively() }
+    }
+
     @Test fun aLateFailureDoesNotDeleteANewSignIn() = runBlocking {
         val dir = Files.createTempDirectory("thysttv-session")
         try {
