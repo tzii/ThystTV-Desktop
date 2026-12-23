@@ -25,6 +25,14 @@ Use the exact ZIP that will be shared. Note its SHA-256, the Windows version, GP
 
 These name the steps by the numbers above.
 
+**23 December 2026, the ZIP of the 0.8.0 release** (SHA-256 `6faddf870f9a0f9c7823182249813c4c268b2fbddbe6a00a06d7695d04ee055e`), Windows 11 (26300), 150% scale, one monitor:
+
+- Step 10 passes with a copy of an installed build that calls itself 0.6.0 and the files of this release, served on the same PC. The follow, the theme, the volume and a file of the user's own in the folder were kept, 0.8.0 started by itself, and the old version was removed.
+- A live stream plays with chat and the graphics card's decoder. Closing during playback leaves no process behind.
+- The highlights of a recording of over four hours appear while its chat is still being read. They were not read to the end with this ZIP.
+- A reminder of a planned stream is handed to Windows with the channel, the time and the title. The notification itself was not seen, because Do Not Disturb was on. The Schedule page was opened only without planned streams.
+- The other steps were not repeated with this ZIP, several streams at once among them.
+
 **22 December 2026, the ZIP of the 0.7.0 release** (SHA-256 `854addee66a004f0478ab82336513353db77505afd9ba4dcd91855c696155d7a`), Windows 11 (26300), 150% scale, one monitor:
 
 - Step 10 passes with a copy of an installed build that calls itself 0.6.0 and the files of this release, served on the same PC. The follow, the theme and a file of the user's own in the folder were kept, 0.7.0 started by itself, and the old version was removed after a minute.
