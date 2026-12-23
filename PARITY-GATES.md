@@ -2,7 +2,7 @@
 
 A feature counts as working only with the evidence below. A mocked screen, a successful compile or a sample file proves something narrower. [ANDROID-PARITY.md](ANDROID-PARITY.md) has the feature list.
 
-| Feature | Evidence needed | 0.7.0 |
+| Feature | Evidence needed | 0.8.0 |
 | --- | --- | --- |
 | Live rewind | A real Twitch stream rewinds and returns to live without a misleading jump. A channel with a public recording and one without are checked separately. | Met, signed out |
 | Floating chat | Real chat draws over the video inside ThystTV. Drag, resize, opacity, off, keyboard focus and channel identity are confirmed. | Met at 150% display scale. Monitors with different scales are not checked |
