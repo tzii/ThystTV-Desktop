@@ -47,9 +47,19 @@ class TwitchHelixTest {
         assertEquals("user_id=777&first=100&after=cursor%2B%2F%3D%26", seen[1].rawQuery)
     }
 
-    @Test fun followedChannelIsNotClaimedLiveAndPaginationBudgetIsEnforced() = runBlocking {
+    @Test fun everyFollowedChannelIsReadUpToALimit() = runBlocking {
+        fun rows(page: Int) = (1..100).joinToString(",") { """{"broadcaster_id":"${page * 1000 + it}","broadcaster_login":"c${page}_$it","broadcaster_name":"C"}""" }
+        assertEquals(1_250, client(*Array(13) { page(if (it < 12) rows(it) else rows(it).split("},").take(50).joinToString("},") + "}", "p$it".takeIf { _ -> it < 12 }) }).followedChannels().size)
+        assertEquals(13, seen.size)
+        seen.clear()
+        // A list that never ends doesn't keep the app busy for good.
+        assertEquals(4_000, client(*Array(60) { page(rows(it), "p$it") }).followedChannels().size)
+        assertEquals(40, seen.size)
+    }
+
+    @Test fun followedChannelIsNotClaimedLiveAndSeveralPagesAreRead() = runBlocking {
         val row = """{"broadcaster_id":"44","broadcaster_login":"Swift","broadcaster_name":"Swift","is_live":true}"""
-        val account = client(page(row, "one"), page("", "two"), page(row, "three")).followedChannels().single()
+        val account = client(page(row, "one"), page("", "two"), page(row)).followedChannels().single()
         assertEquals(HelixKind.CHANNEL, account.kind)
         assertEquals("swift", account.login)
         assertFalse(account.live)

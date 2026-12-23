@@ -93,6 +93,8 @@ private suspend fun helixGet(uri: URI, clientId: String, accessToken: String): H
 internal class TwitchEmote(val name: String, val emote: ChatEmote, val ownerId: String)
 
 private const val MAX_EMOTE_PAGES = 40
+/** Of 100. Twitch lets an account follow 2,000 channels, and some older ones follow more. */
+private const val MAX_FOLLOW_PAGES = 40
 
 /**
  * What only the account can see, read through Twitch's documented API. Everything public comes from [TwitchGql].
@@ -111,9 +113,9 @@ internal class TwitchHelix(
         }
     }
 
-    suspend fun following() = pages("streams/followed", mapOf("user_id" to userId), parse = ::stream)
+    suspend fun following() = pages("streams/followed", mapOf("user_id" to userId), maxPages = MAX_FOLLOW_PAGES, parse = ::stream)
 
-    suspend fun followedChannels() = pages("channels/followed", mapOf("user_id" to userId), parse = ::channel)
+    suspend fun followedChannels() = pages("channels/followed", mapOf("user_id" to userId), maxPages = MAX_FOLLOW_PAGES, parse = ::channel)
 
     /** A manual check only; associate a public archive by exact stream and broadcaster IDs. */
     suspend fun liveArchive(selection: HelixItem): TwitchLiveArchive? {

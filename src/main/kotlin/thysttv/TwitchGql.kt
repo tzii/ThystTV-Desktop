@@ -2,9 +2,14 @@ package thysttv
 
 import kotlinx.coroutines.CancellationException
 import kotlinx.coroutines.Dispatchers
+import kotlinx.coroutines.async
+import kotlinx.coroutines.awaitAll
+import kotlinx.coroutines.coroutineScope
 import kotlinx.coroutines.currentCoroutineContext
 import kotlinx.coroutines.ensureActive
 import kotlinx.coroutines.runInterruptible
+import kotlinx.coroutines.sync.Semaphore
+import kotlinx.coroutines.sync.withPermit
 import kotlinx.serialization.json.*
 import java.net.URI
 import java.security.SecureRandom
@@ -159,17 +164,21 @@ internal class TwitchGql(private val post: suspend (String) -> HelixReply = { gq
             "clips(first:\$n,after:\$a,criteria:{period:\$p,languages:\$l}){${rows("$CLIP broadcaster{id login displayName}")}}}}", listOf("game", "clips"), after,
             "id" to id(gameId), "p" to JsonPrimitive(options.clips.code), "l" to languages(options)) { node, _ -> clip(node, node.obj("broadcaster")) }
 
+    /** Asks about many channels in groups, a few at a time, and gives the answers in the order of the channels. */
+    private suspend fun <T> inGroups(channelIds: List<String>, size: Int = 100, ask: suspend (List<String>) -> List<T>): List<T> = coroutineScope {
+        val free = Semaphore(4)
+        channelIds.filter(digits::matches).distinct().chunked(size).map { ids -> async { free.withPermit { ask(ids) } } }.awaitAll().flatten()
+    }
+
     /** The newest videos of several channels together. */
-    suspend fun newVideos(channelIds: List<String>): List<HelixItem> = channelIds.filter(digits::matches).distinct().take(300).chunked(100)
-        .flatMap { ids ->
+    suspend fun newVideos(channelIds: List<String>): List<HelixItem> = inGroups(channelIds) { ids ->
             val data = query("query(\$ids:[ID!]){users(ids:\$ids){id login displayName videos(first:3,sort:TIME){edges{node{$VIDEO}}}}}",
                 "ids" to JsonArray(ids.map(::JsonPrimitive)))
             data.users().flatMap { user -> nodes(user.obj("videos")).mapNotNull { video(it, user) } }
         }.sortedByDescending { it.startedAt ?: 0 }.take(150)
 
     /** When each channel was last live. Channels that never were are left out. */
-    suspend fun lastLive(channelIds: List<String>): Map<String, Long> = channelIds.filter(digits::matches).distinct().chunked(100)
-        .flatMap { ids ->
+    suspend fun lastLive(channelIds: List<String>): Map<String, Long> = inGroups(channelIds) { ids ->
             query("query(\$ids:[ID!]){users(ids:\$ids){id lastBroadcast{startedAt}}}", "ids" to JsonArray(ids.map(::JsonPrimitive))).users()
         }.mapNotNull { user -> user.obj("lastBroadcast")?.time("startedAt")?.let { (user.text("id") ?: return@mapNotNull null) to it.toEpochMilli() } }.toMap()
 
@@ -180,7 +189,7 @@ internal class TwitchGql(private val post: suspend (String) -> HelixReply = { gq
      * an answer that lacks something fails, because a missing plan would look like a cancelled one.
      */
     suspend fun schedule(channelIds: List<String>, now: Long = System.currentTimeMillis(), whole: Boolean = false): List<PlannedStream> =
-        channelIds.filter(digits::matches).distinct().chunked(50).flatMap { ids ->
+        inGroups(channelIds, 50) { ids ->
             val segments = "{id startAt endAt title isCancelled categories{id name}}"
             query("query(\$ids:[ID!],\$a:Time!,\$b:Time!,\$c:Time!){users(ids:\$ids){id login displayName channel{schedule{interruption{startAt endAt} " +
                 "a:segments(relativeDate:\$a)$segments b:segments(relativeDate:\$b)$segments c:segments(relativeDate:\$c)$segments}}}}", "ids" to JsonArray(ids.map(::JsonPrimitive)),
@@ -271,8 +280,7 @@ internal class TwitchGql(private val post: suspend (String) -> HelixReply = { gq
         query("query(\$id:ID!){video(id:\$id){seekPreviewsURL}}", "id" to id(videoId)).obj("video")?.text("seekPreviewsURL")?.let { Storyboard.of(it) }
 
     /** The given channels that are live now, with the most watched first. */
-    suspend fun live(channelIds: List<String>): List<HelixItem> = channelIds.filter(digits::matches).distinct().chunked(100)
-        .flatMap { ids ->
+    suspend fun live(channelIds: List<String>): List<HelixItem> = inGroups(channelIds) { ids ->
             val data = query("query(\$ids:[ID!]){users(ids:\$ids){stream{$STREAM}}}",
                 "ids" to JsonArray(ids.map(::JsonPrimitive)))
             data.users().mapNotNull { it.obj("stream")?.let(::stream) }

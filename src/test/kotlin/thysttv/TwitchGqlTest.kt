@@ -1,5 +1,6 @@
 package thysttv
 
+import kotlinx.coroutines.delay
 import kotlinx.coroutines.runBlocking
 import kotlinx.serialization.json.*
 import java.io.IOException
@@ -181,6 +182,28 @@ class TwitchGqlTest {
         val found = gql("""{"data":{"users":[${user(1, "2026-01-01")},null,${user(2, "2026-02-01")},{"id":"3","login":"c3","videos":null}]}}""").newVideos(listOf("1", "2", "3", "bad", "1"))
         assertEquals(listOf("22", "11"), found.map { it.id })
         assertEquals("""["1","2","3"]""", sent()["ids"].toString())
+    }
+
+    @Test fun manyChannelsAreAskedAboutInGroupsAFewAtATime() = runBlocking {
+        var busy = 0
+        var most = 0
+        val asked = mutableListOf<List<String>>()
+        val api = TwitchGql { body ->
+            busy++
+            most = maxOf(most, busy)
+            val ids = Json.parseToJsonElement(body).jsonObject["variables"]!!.jsonObject["ids"]!!.jsonArray.map { it.jsonPrimitive.content }
+            asked += ids
+            delay(20)
+            busy--
+            HelixReply(200, """{"data":{"users":[${ids.joinToString(",") { """{"id":"$it","login":"c$it","displayName":"C","lastBroadcast":{"startedAt":"2026-01-01T00:00:00Z"},
+                "videos":{"edges":[{"node":{"id":"$it","title":"V","createdAt":"2026-01-01T00:00:00Z"}}]}}""" }}]}}""")
+        }
+        val channels = (1..1_050).map(Int::toString)
+        assertEquals(channels.toSet(), api.lastLive(channels).keys)
+        assertEquals(4, most)
+        asked.clear()
+        assertEquals(150, api.newVideos(channels).size)
+        assertEquals(channels, asked.flatten().sortedBy(String::toInt), "Channels after the first 300 count too")
     }
 
     @Test fun aboutPageKeepsOnlySafeAddresses() = runBlocking {
