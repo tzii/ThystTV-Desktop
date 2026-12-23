@@ -3,8 +3,6 @@ package thysttv
 import androidx.compose.foundation.background
 import androidx.compose.foundation.border
 import androidx.compose.foundation.clickable
-import androidx.compose.foundation.gestures.awaitEachGesture
-import androidx.compose.foundation.gestures.awaitFirstDown
 import androidx.compose.foundation.gestures.detectTapGestures
 import androidx.compose.foundation.interaction.MutableInteractionSource
 import androidx.compose.foundation.interaction.collectIsHoveredAsState
@@ -104,8 +102,7 @@ private fun MultiTile(
     Box(
         Modifier.background(Color(0xFF0E0D10))
             // At once and not only after a possible second click.
-            .pointerInput(Unit) { awaitEachGesture { awaitFirstDown(requireUnconsumed = true); activate() } }
-            .pointerInput(Unit) { detectTapGestures(onDoubleTap = { full() }) }
+            .pointerInput(Unit) { detectTapGestures(onPress = { activate() }, onDoubleTap = { full() }) }
             .then(if (several && !active) Modifier.pointerHoverIcon(PointerIcon.Hand) else Modifier)
             .semantics { contentDescription = if (active) tr("{0}, with sound and chat", item.title) else item.title; selected = active },
         contentAlignment = Alignment.Center,

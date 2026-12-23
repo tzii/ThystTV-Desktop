@@ -1,6 +1,12 @@
 package thysttv
 
+import androidx.compose.foundation.layout.Box
 import androidx.compose.runtime.snapshots.Snapshot
+import androidx.compose.ui.ExperimentalComposeUiApi
+import androidx.compose.ui.ImageComposeScene
+import androidx.compose.ui.geometry.Offset
+import androidx.compose.ui.input.pointer.PointerButton
+import androidx.compose.ui.input.pointer.PointerEventType
 import androidx.compose.ui.unit.IntRect
 import androidx.compose.ui.unit.IntSize
 import kotlinx.coroutines.*
@@ -110,6 +116,28 @@ class StreamTileTest {
         assertNull(multi.add(item("A")), "The same channel twice")
         open("c", "d")
         assertNull(multi.add(item("e")), "Too many")
+    }
+
+    @OptIn(ExperimentalComposeUiApi::class)
+    @Test fun aClickOnAPictureMakesItTheOneThatIsHeard() {
+        val (a, b) = open("a", "b")
+        var full = 0
+        val scene = ImageComposeScene(800, 225)
+        var frame = 0L
+        fun draw(times: Int = 4) = repeat(times) { scene.render(frame).close(); frame += 16_000_000 }
+        fun click(x: Float) { for (type in listOf(PointerEventType.Press, PointerEventType.Release)) scene.sendPointerEvent(type, Offset(x, 150f), timeMillis = frame / 1_000_000, button = PointerButton.Primary); draw() }
+        try {
+            scene.setContent { MultiStage(multi, MultiLook.Grid, {}, { full++ }, {}) { _, place -> Box(place) } }
+            draw()
+            click(600f)
+            assertSame(b, multi.active)
+            draw(40)
+            click(200f)
+            assertSame(a, multi.active)
+            assertEquals(0, full)
+            click(200f)
+            assertEquals(1, full, "Two clicks in a row fill the screen")
+        } finally { scene.close() }
     }
 
     @Test fun aStreamThatLostTheGraphicsCardStartsAgain() {
