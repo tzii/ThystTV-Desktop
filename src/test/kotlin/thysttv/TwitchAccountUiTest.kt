@@ -469,6 +469,63 @@ class TwitchAccountUiTest {
         assertEquals(TwitchSection.Streams, state.origin?.section)
     }
 
+    @Test fun channelsTheAccountFollowsShowAsFollowedAndAreUnfollowedOnTwitch() {
+        val opened = mutableListOf<String>()
+        val state = TwitchAccountState(scope, backend, "publicid", openPage = { opened += it })
+        val offline = HelixItem(HelixKind.CHANNEL, "36", "Offline", broadcasterId = "36", login = "offline")
+        var channels = listOf(channelOf(first)!!, offline)
+        backend.fetch = { _, page -> if (page.section == TwitchSection.Following) listOf(first) else channels }
+        assertFalse(state.isFollowing(first))
+        state.toggleFollow(first)
+        state.signIn()
+        assertTrue(state.isFollowing(first))
+        assertTrue(state.isFollowing(offline), "Known without opening Channels")
+        assertFalse(state.isFollowing(first.copy(broadcasterId = "37")))
+
+        state.toggleFollow(offline)
+        assertTrue(state.shelf.follows.none { it.id == "36" }, "Not followed a second time on this PC")
+        state.toggleFollow(first)
+        assertTrue(state.shelf.follows.isEmpty())
+        assertEquals(listOf("https://www.twitch.tv/offline", "https://www.twitch.tv/sample_channel"), opened)
+
+        // Unfollowed on Twitch meanwhile.
+        channels = listOf(channelOf(first)!!)
+        state.load(CatalogPage(TwitchSection.Channels))
+        assertFalse(state.isFollowing(offline))
+        state.disconnect()
+        assertFalse(state.isFollowing(first))
+    }
+
+    @Test fun followsAreReadAgainAfterTwitchWasOpenedOnReloadAndAfterAFailure() = runBlocking {
+        val state = TwitchAccountState(scope, backend, "publicid", openPage = {})
+        val offline = HelixItem(HelixKind.CHANNEL, "36", "Offline", broadcasterId = "36", login = "offline")
+        var channels: List<HelixItem>? = null
+        var reads = 0
+        backend.fetch = { _, page ->
+            if (page.section == TwitchSection.Following) listOf(first)
+            else { reads++; channels ?: throw HelixException("No network") }
+        }
+        state.signIn()
+        assertTrue(state.isFollowing(first))
+        assertFalse(state.isFollowing(offline))
+        channels = listOf(channelOf(first)!!, offline)
+        state.followedLive()
+        assertTrue(state.isFollowing(offline), "Tried again after the failure")
+        state.followedLive()
+        assertEquals(2, reads, "Once is enough")
+        assertTrue(state.isFollowing(offline), "Who is live says nothing about the others")
+
+        state.returned()
+        assertEquals(2, reads, "Only after Twitch was opened")
+        state.toggleFollow(offline)
+        channels = listOf(channelOf(first)!!)
+        state.returned()
+        assertFalse(state.isFollowing(offline))
+        channels = listOf(channelOf(first)!!, offline)
+        state.reload()
+        assertTrue(state.isFollowing(offline), "Followed on Twitch meanwhile")
+    }
+
     @Test fun followedChannelsCanBeSorted() {
         val names = listOf("b" to "1", "C" to "2", "a" to "3").map { (name, id) -> HelixItem(HelixKind.CHANNEL, id, name, broadcasterId = id, login = name.lowercase()) }
         backend.fetch = { _, _ -> names }
@@ -522,8 +579,9 @@ class TwitchAccountUiTest {
     @Test fun invalidatedTokenRevalidatedOnceAndCrossAccountRefreshRejected() {
         var attempts = 0
         var checks = 0
-        backend.fetch = { session, _ ->
-            attempts++
+        backend.fetch = { session, page ->
+            // Every followed channel is read after sign-in too.
+            if (page.section == TwitchSection.Following) attempts++
             if (session.accessToken == "fake-access") throw HelixException("Unauthorized", 401)
             listOf(first)
         }

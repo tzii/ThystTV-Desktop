@@ -52,14 +52,14 @@ internal fun PlayerHeaderActions(
     }
 
     if (item.broadcasterId.isNotBlank()) {
-        val following = account.shelf.isFollowing(item)
+        val following = account.isFollowing(item)
         TButton(
             label = if (following) tr("Following") else tr("Follow"),
             variant = ButtonVariant.Subtle,
             icon = if (following) TIcon.HeartFilled else TIcon.Heart,
             active = following,
             compact = true,
-            description = if (following) tr("Stop following on this PC") else tr("Follow on this PC"),
+            description = if (account.followsOnTwitch(item)) tr("Unfollow on Twitch ↗") else if (following) tr("Stop following on this PC") else tr("Follow on this PC"),
         ) { account.toggleFollow(item) }
     }
 
@@ -168,14 +168,14 @@ internal fun ChannelControls(account: TwitchAccountState, play: TwitchPlay, sett
     if (play.live || play.returnLive != null) LiveSwitcher(account, item, settings)
 
     if (item.broadcasterId.isNotBlank()) {
-        val following = account.shelf.isFollowing(item)
+        val following = account.isFollowing(item)
         TButton(
             label = if (following) tr("Following") else tr("Follow"),
             variant = ButtonVariant.Subtle,
             icon = if (following) TIcon.HeartFilled else TIcon.Heart,
             active = following,
             compact = true,
-            description = if (following) tr("Stop following on this PC") else tr("Follow on this PC"),
+            description = if (account.followsOnTwitch(item)) tr("Unfollow on Twitch ↗") else if (following) tr("Stop following on this PC") else tr("Follow on this PC"),
         ) { account.toggleFollow(item) }
     }
 

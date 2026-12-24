@@ -996,6 +996,8 @@ fun main(args: Array<String>) {
                     frame = window
                 }
                 DisposableEffect(window) { onDispose { if (frame === window) frame = null } }
+                val inFront = androidx.compose.ui.platform.LocalWindowInfo.current.isWindowFocused
+                LaunchedEffect(inFront) { if (inFront) twitchAccount.returned() }
                 // Windows changes size, place and kind one after the other, so only what stays for a moment counts.
                 LaunchedEffect(window) {
                     snapshotFlow { Triple(windowState.size, windowState.position, windowState.placement == WindowPlacement.Floating && !windowState.isMinimized && !wantFull && !mini) }

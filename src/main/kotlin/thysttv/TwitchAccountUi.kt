@@ -168,6 +168,7 @@ internal class TwitchAccountState(
     /** Where the viewer stopped in recordings. */
     val positions: TwitchVodProgressStore = TwitchVodProgressStore(),
     private val clock: () -> Long = { System.nanoTime() / 1_000_000L },
+    private val openPage: (String) -> Unit = ::openInBrowser,
 ) {
     /** What the viewer is about to download or record. The window shows the dialog, over the player or the catalog. */
     var downloading by mutableStateOf<HelixItem?>(null)
@@ -201,7 +202,20 @@ internal class TwitchAccountState(
         else -> null
     }
 
-    fun toggleFollow(item: HelixItem) = updateShelf(shelf.toggleFollow(item))
+    /** Followed on this computer or by the account. */
+    fun isFollowing(item: HelixItem) = shelf.isFollowing(item) || followsOnTwitch(item)
+    /** Followed by the account. Twitch lets only its own apps change that. */
+    fun followsOnTwitch(item: HelixItem) = item.kind != HelixKind.GAME && item.broadcasterId in accountFollows
+
+    fun toggleFollow(item: HelixItem) {
+        val onTwitch = followsOnTwitch(item)
+        if (!onTwitch || shelf.isFollowing(item)) updateShelf(shelf.toggleFollow(item))
+        // The account's own follow can only be ended there.
+        if (onTwitch) {
+            sentToTwitch = true
+            openPage("https://www.twitch.tv/${item.login}")
+        }
+    }
     fun toggleRecorded(item: HelixItem) = updateShelf(shelf.toggleRecorded(item))
     fun toggleNotices(item: HelixItem) = updateShelf(shelf.toggleNotices(item.broadcasterId))
     fun toggleReminder(stream: PlannedStream) = updateShelf(shelf.toggleReminder(stream))
@@ -221,9 +235,36 @@ internal class TwitchAccountState(
         return tell
     }
     /** Whether a channel is announced when it goes live, or null for one that isn't followed. */
-    fun notices(item: HelixItem): Boolean? = if (item.kind != HelixKind.GAME && (shelf.isFollowing(item) || item.broadcasterId in accountFollows)) item.broadcasterId !in shelf.quiet else null
-    /** Those that were seen in the account's own lists so far. */
+    fun notices(item: HelixItem): Boolean? = if (item.kind != HelixKind.GAME && isFollowing(item)) item.broadcasterId !in shelf.quiet else null
+    /** Channels the account follows, by id. */
     private var accountFollows by mutableStateOf(emptySet<String>())
+    private var followsJob: Job? = null
+    /** Whether every channel the account follows was read since signing in. */
+    private var followsRead = false
+    /** Whether the viewer was sent to Twitch, where they can unfollow a channel. */
+    private var sentToTwitch = false
+
+    /** The window is in front again. */
+    fun returned() {
+        if (!sentToTwitch) return
+        sentToTwitch = false
+        readFollows(epoch)
+    }
+
+    /** Follow buttons need all of them, also those that are offline and before Channels is opened. */
+    private fun readFollows(run: Long) {
+        if (session == null) return
+        followsJob?.cancel()
+        followsJob = scope.launch {
+            try {
+                fetch(CatalogPage(TwitchSection.Channels), run)
+            } catch (e: CancellationException) {
+                throw e
+            } catch (_: Exception) {
+                // The next look at who is live tries again.
+            }
+        }
+    }
     fun toggleSaved(item: HelixItem) = updateShelf(shelf.toggleSaved(item))
     fun watched(item: HelixItem) = updateShelf(shelf.watched(item))
     fun clearHistory(forgetPositions: Boolean) {
@@ -420,6 +461,7 @@ internal class TwitchAccountState(
                 session = current
                 startValidation(run, if (current === saved) 60_000L else null)
                 load(CatalogPage())
+                readFollows(run)
             } catch (e: CancellationException) {
                 throw e
             } catch (_: Exception) {
@@ -467,6 +509,7 @@ internal class TwitchAccountState(
                 signedIn.grant.onRenewed = { if (epoch == run && remembered) vault?.save(it) }
                 startValidation(run)
                 load(CatalogPage())
+                readFollows(run)
             } catch (e: CancellationException) {
                 throw e
             } catch (e: Exception) {
@@ -551,8 +594,11 @@ internal class TwitchAccountState(
         loadJob?.cancel()
         validationJob?.cancel()
         liveJob?.cancel()
+        followsJob?.cancel()
         liveNow = emptyList()
         accountFollows = emptySet()
+        followsRead = false
+        sentToTwitch = false
         loadingLive = false
         loginJob = null
         loadJob = null
@@ -649,7 +695,11 @@ internal class TwitchAccountState(
 
     fun openTeam(name: String, label: String) = load(CatalogPage(TwitchSection.Team, name, label), further())
 
-    fun reload() = load(page, trail)
+    fun reload() {
+        load(page, trail)
+        // Channels reads them itself.
+        if (page.section != TwitchSection.Channels) readFollows(epoch)
+    }
 
     /** Live channels offered inside the player: the ones followed, or popular ones when none of those is live. */
     var liveNow by mutableStateOf<List<HelixItem>>(emptyList())
@@ -693,6 +743,7 @@ internal class TwitchAccountState(
         val live = fetch(CatalogPage(TwitchSection.Following), run)?.items?.distinctBy { it.kind to it.id } ?: return null
         if (epoch != run) return null
         followedAt = clock()
+        if (!followsRead && followsJob?.isActive != true) readFollows(run)
         // Not into a list that was opened or loaded again meanwhile.
         if (page.section == TwitchSection.Following && serial == request && !loading) {
             pageError = null
@@ -719,7 +770,11 @@ internal class TwitchAccountState(
         else {
             val videos = target.section == TwitchSection.NewVideos
             val own = fromAccount(if (videos) CatalogPage(TwitchSection.Channels) else target, run) ?: return null
-            accountFollows = accountFollows + own.map { it.broadcasterId }
+            if (epoch != run) return null
+            val ids = own.mapTo(HashSet()) { it.broadcasterId }
+            // Following has only those that are live. The others read every channel, so one unfollowed on Twitch is gone.
+            if (target.section == TwitchSection.Following) accountFollows = accountFollows + ids
+            else { accountFollows = ids; followsRead = true }
             // Channels followed on this computer are listed next to the account's own follows.
             if (videos) gateway.browse(target, own + shelf.follows)
             else if (shelf.follows.isEmpty()) CatalogRows(own)
@@ -1309,13 +1364,14 @@ private fun AmethystTopBar(
             // Context actions for channel/game drill-in pages
             account.page.subject?.let { subject ->
                 if (!isCompact) {
-                    val following = account.shelf.isFollowing(subject)
+                    val following = account.isFollowing(subject)
                     TButton(
                         label = if (following) tr("Following") else tr("Follow"),
                         variant = ButtonVariant.Subtle,
                         icon = if (following) TIcon.HeartFilled else TIcon.Heart,
                         active = following,
                         compact = true,
+                        description = if (account.followsOnTwitch(subject)) tr("Unfollow on Twitch ↗") else null,
                     ) { account.toggleFollow(subject) }
                     if (settings.liveNotices) account.notices(subject)?.let { on ->
                         val says = if (on) tr("Don’t tell me when this channel goes live") else tr("Tell me when this channel goes live")
@@ -1762,7 +1818,7 @@ private fun ColumnScope.Catalog(
                     if (spotlight != null) item("spotlight", { GridItemSpan(maxLineSpan) }) {
                         Spotlight(
                             spotlight, account.shield.view(spotlight, settings.spoilerShield),
-                            following = account.shelf.isFollowing(spotlight),
+                            following = account.isFollowing(spotlight), onTwitch = account.followsOnTwitch(spotlight),
                             onWatch = { account.play(spotlight) },
                             onFollow = { account.toggleFollow(spotlight) },
                             onAbout = { account.drill(TwitchSection.About, spotlight) },
@@ -1780,7 +1836,8 @@ private fun ColumnScope.Catalog(
                             onWatch = if (TwitchPlay.from(item) != null) { { account.play(item); Unit } } else null,
                             drill = { account.drill(it, item) },
                             chat = { account.chatRoom = item },
-                            following = account.shelf.isFollowing(item),
+                            following = account.isFollowing(item),
+                            onTwitch = account.followsOnTwitch(item),
                             onFollow = if (item.broadcasterId.isNotBlank() || item.kind == HelixKind.GAME) { { account.toggleFollow(item) } } else null,
                             notices = if (settings.liveNotices && (item.kind == HelixKind.CHANNEL || item.kind == HelixKind.STREAM)) account.notices(item) else null,
                             onNotices = { account.toggleNotices(item) },
@@ -1831,6 +1888,7 @@ private fun CatalogCard(
     drill: (TwitchSection) -> Unit,
     chat: () -> Unit,
     following: Boolean,
+    onTwitch: Boolean,
     onFollow: (() -> Unit)?,
     /** Whether this channel is announced when it goes live. Null where that isn't a question. */
     notices: Boolean?,
@@ -2008,7 +2066,7 @@ private fun CatalogCard(
                     )
                     onFollow?.let { follow ->
                         DropdownMenuItem(
-                            text = { Text(if (following) tr("Unfollow") else tr("Follow")) },
+                            text = { Text(if (onTwitch) tr("Unfollow on Twitch ↗") else if (following) tr("Unfollow") else tr("Follow")) },
                             onClick = { menuOpen = false; follow() },
                         )
                     }
@@ -2048,7 +2106,7 @@ private fun CatalogCard(
 
 /** The first live channel, shown large at the top of Following and Popular. */
 @Composable
-private fun Spotlight(item: HelixItem, spoilers: SpoilerView, following: Boolean, onWatch: () -> Unit, onFollow: () -> Unit, onAbout: () -> Unit) {
+private fun Spotlight(item: HelixItem, spoilers: SpoilerView, following: Boolean, onTwitch: Boolean, onWatch: () -> Unit, onFollow: () -> Unit, onAbout: () -> Unit) {
     val look = LocalLook.current
     val picture = rememberPicture(if (spoilers.thumbnail) "" else item.thumbnail)
     val source = remember { MutableInteractionSource() }
@@ -2080,7 +2138,8 @@ private fun Spotlight(item: HelixItem, spoilers: SpoilerView, following: Boolean
             if (!spoilers.title) Text(streamHeadline(item), color = look.text, style = ThystType.display, maxLines = 3, overflow = TextOverflow.Ellipsis)
             Row(verticalAlignment = Alignment.CenterVertically, horizontalArrangement = Arrangement.spacedBy(8.dp)) {
                 TButton(tr("Watch"), ButtonVariant.Primary, icon = TIcon.Play, onClick = onWatch)
-                TButton(if (following) tr("Following") else tr("Follow"), ButtonVariant.Secondary, icon = if (following) TIcon.HeartFilled else TIcon.Heart, onClick = onFollow)
+                TButton(if (following) tr("Following") else tr("Follow"), ButtonVariant.Secondary, icon = if (following) TIcon.HeartFilled else TIcon.Heart,
+                    description = if (onTwitch) tr("Unfollow on Twitch ↗") else null, onClick = onFollow)
                 TIconButton(TIcon.Info, tr("About {0}", item.title), size = 32.dp, tint = look.quiet, onClick = onAbout)
             }
         }

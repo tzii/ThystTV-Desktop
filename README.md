@@ -8,7 +8,7 @@ ThystTV for Windows x64. Watch Twitch streams, recordings and clips in a native 
    Windows warns that the publisher is unknown, because the app isn't signed. Untick **Always ask before opening this file** and choose **Run**; otherwise it asks every time.
 2. Pick a stream from **Popular** or **Games**, search, or paste a Twitch link into the search box.
 
-**Follow** saves a channel or a category on this PC, so **Following** works without an account.
+**Follow** saves a channel or a category on this PC, so **Following** works without an account. Channels your Twitch account follows show **Following** too; clicking that opens the channel on Twitch, where you can unfollow it.
 
 ## What it does
 
