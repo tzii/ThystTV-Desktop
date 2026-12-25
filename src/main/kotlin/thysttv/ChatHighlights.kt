@@ -11,6 +11,8 @@ import androidx.compose.ui.Modifier
 import androidx.compose.ui.unit.dp
 import kotlinx.coroutines.*
 import kotlinx.coroutines.flow.MutableStateFlow
+import kotlinx.coroutines.sync.Mutex
+import kotlinx.coroutines.sync.withLock
 import java.util.concurrent.atomic.AtomicInteger
 import kotlin.math.abs
 import kotlin.math.sqrt
@@ -22,11 +24,14 @@ import kotlin.math.sqrt
  */
 @Stable
 internal class ChatHighlights private constructor(
-    private val saved: (() -> Sequence<Long>)?, private val retryMillis: Long, private val page: suspend (Long) -> VodCommentPage,
+    private val saved: (() -> Sequence<Long>)?, private val retryMillis: Long, private val pace: ChatPace,
+    private val pages: suspend (List<Long>) -> List<VodCommentPage?>,
 ) {
     /** A chat that is on this PC: when its messages were written. */
-    constructor(saved: () -> Sequence<Long>) : this(saved, 0, { VodCommentPage(emptyList(), null) })
-    constructor(retryMillis: Long = 1_000, page: suspend (offsetSeconds: Long) -> VodCommentPage) : this(null, retryMillis, page)
+    constructor(saved: () -> Sequence<Long>) : this(saved, 0, ChatPace.shared, { emptyList() })
+    /** [pages] gives the pages at these offsets in the same order, with null for one that couldn't be read. */
+    constructor(retryMillis: Long = 3_000, pace: ChatPace = ChatPace.shared, pages: suspend (offsetSeconds: List<Long>) -> List<VodCommentPage?>) :
+        this(null, retryMillis, pace, pages)
 
     /** [positionMillis] is a little before people reacted at [busiestMillis]. They wrote [times] as much as around then. */
     data class Moment(val positionMillis: Long, val times: Float, val busiestMillis: Long)
@@ -67,32 +72,52 @@ internal class ChatHighlights private constructor(
             }
         }
         state.value = look(length, step)
-        val next = AtomicInteger()
-        val order = coarseFirst((length + step - 1) / step)
-        val failures = AtomicInteger()
-        coroutineScope {
-            repeat(AT_ONCE) {
-                launch {
-                    while (failures.get() < MOST_FAILURES) {
-                        val from = (order.getOrNull(next.getAndIncrement()) ?: break) * step
-                        if (synchronized(lock) { rate(from, minOf(from + step, length)) } != null) continue
-                        val found = try { retry { page(from.toLong()) } } catch (_: HelixException) { failures.incrementAndGet(); continue }
-                        failures.set(0)
-                        synchronized(lock) {
-                            add(from, found)
-                            state.value = look(length, step)
-                        }
-                    }
+        val order = coarseFirst((length + step - 1) / step).iterator()
+        var asked = 0
+        /** What to ask for next. The first few are single pages, because those may already hold all of a quiet chat. */
+        fun claim(): List<Int> = synchronized(lock) {
+            val most = (1 + asked / AT_ONCE).coerceAtMost(TOGETHER)
+            buildList {
+                while (size < most && order.hasNext()) {
+                    val from = order.next() * step
+                    if (rate(from, minOf(from + step, length)) == null) add(from)
                 }
-            }
+            }.also { asked += it.size }
         }
+        val failures = AtomicInteger()
+        suspend fun next(): Boolean {
+            val wanted = claim().ifEmpty { return false }
+            if (read(wanted) { state.value = look(length, step) }) failures.set(0) else failures.incrementAndGet()
+            return failures.get() < MOST_FAILURES
+        }
+        // The first page alone, because it tells whether there is a chat at all.
+        if (next()) coroutineScope { repeat(AT_ONCE) { launch { while (failures.get() < MOST_FAILURES && next()) {} } } }
         // A few gaps don't matter, because the curve goes on between its neighbours.
         state.value = look(length, step).let { if (failures.get() >= MOST_FAILURES) it.copy(failed = true) else it.copy(done = 1f) }
     }
 
-    private suspend fun <T> retry(block: suspend () -> T): T {
-        repeat(2) { attempt -> try { return block() } catch (_: HelixException) { delay(retryMillis shl attempt) } }
-        return block()
+    /** Asks up to three times for what is missing. Returns whether any of it came. */
+    private suspend fun read(wanted: List<Int>, changed: () -> Unit): Boolean {
+        var missing = wanted
+        for (attempt in 0..2) {
+            if (attempt > 0) delay(retryMillis shl (attempt - 1))
+            pace.take(missing.size)
+            val pages = try { pages(missing.map { it.toLong() }) } catch (_: HelixException) { continue }
+            missing = synchronized(lock) { missing.filterIndexed { i, from -> !take(from, pages.getOrNull(i)) } }
+            changed()
+            if (missing.isEmpty()) break
+        }
+        return missing.size < wanted.size
+    }
+
+    /**
+     * Whether this is an answer. Twitch gives the last messages even for a time after them, so where a chat has any, an
+     * empty page is no silence: Twitch was asked too much, which it doesn't say.
+     */
+    private fun take(from: Int, page: VodCommentPage?): Boolean {
+        if (page == null || page.lines.isEmpty() && seconds.any { it > 0 }) return false
+        add(from, page)
+        return true
     }
 
     /** A page starts at or before what was asked for. Its first and last second can go on in other pages. */
@@ -177,8 +202,10 @@ internal class ChatHighlights private constructor(
         (from..maxOf(from, until - LEAST_KNOWN)).maxBy { start -> (start until minOf(start + LEAST_KNOWN, until)).sumOf { seconds[it].coerceAtLeast(0) } }
 
     companion object {
-        /** Twitch answers this many without a pause. */
+        /** Requests at once. */
         private const val AT_ONCE = 4
+        /** Pages in one request. Twitch refuses 40. */
+        private const val TOGETHER = 10
         private const val MOST_FAILURES = 4
         private const val MOST_PAGES = 700
         private const val MOST_MOMENTS = 10
@@ -199,6 +226,29 @@ internal class ChatHighlights private constructor(
             for (gap in listOf(8, 4, 2, 1)) addAll(gap until count step gap * 2)
         }
     }
+}
+
+/**
+ * Twitch gives out about 70 to 100 pages of recorded chat in ten seconds. After that they are empty for a while, for the
+ * chat next to the video too, so this stays below it and leaves some for that one.
+ */
+internal class ChatPace(private val most: Int = 60, private val withinMillis: Long = 10_000, private val clock: () -> Long = { System.nanoTime() / 1_000_000 }) {
+    private val turn = Mutex()
+    private val taken = ArrayDeque<Long>()
+
+    /** Waits until [pages] more may be asked for. */
+    suspend fun take(pages: Int) = turn.withLock {
+        repeat(pages) {
+            while (true) {
+                val now = clock()
+                while (taken.isNotEmpty() && now - taken.first() >= withinMillis) taken.removeFirst()
+                if (taken.size < most) { taken.addLast(now); break }
+                delay(withinMillis - (now - taken.first()))
+            }
+        }
+    }
+
+    companion object { val shared = ChatPace() }
 }
 
 /** Asks for the highlights when it is first opened, and lists them. */

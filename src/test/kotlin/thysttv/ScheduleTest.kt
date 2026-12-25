@@ -59,7 +59,6 @@ class ScheduleTest {
         assertEquals(emptyList(), gql.schedule(listOf("12"), now))
         assertFailsWith<HelixException> { gql.schedule(listOf("12"), now, whole = true) }
         assertEquals(emptyList(), gql.comments("42", 0).lines)
-        assertFailsWith<HelixException> { gql.comments("42", 0, whole = true) }
         assertNull(assertFailsWith<HelixException> { TwitchGql { HelixReply(401) }.schedule(listOf("12"), now) }.status)
     }
 

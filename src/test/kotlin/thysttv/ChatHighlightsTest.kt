@@ -17,6 +17,7 @@ import kotlin.test.*
 
 class ChatHighlightsTest {
     private val pages = AtomicInteger()
+    private val requests = AtomicInteger()
     private var broken = false
     private fun line(id: Int, second: Int) = TwitchChatLine("m$id", "1", "bob", "x", null, null, null, replayPositionMs = second * 1_000L, login = "bob")
 
@@ -25,11 +26,15 @@ class ChatHighlightsTest {
         var id = 0
         return (0 until length).flatMap { second -> List(rate(second)) { line(id++, second) } }
     }
-    private fun highlights(chat: List<TwitchChatLine>) = ChatHighlights(1, page = { offset ->
-        pages.incrementAndGet()
-        if (broken) throw HelixException("gone")
+    private fun highlights(chat: List<TwitchChatLine>) = highlights { offset ->
         val from = (chat.indexOfFirst { it.replayPositionMs!! >= offset * 1_000 }.let { if (it < 0) chat.size else it } - 3).coerceAtLeast(0)
         VodCommentPage(chat.drop(from).take(55), (from + 55).takeIf { it < chat.size }?.toString())
+    }
+    private fun highlights(page: (Long) -> VodCommentPage?) = ChatHighlights(1, ChatPace(most = 100_000), pages = { offsets ->
+        requests.incrementAndGet()
+        pages.addAndGet(offsets.size)
+        if (broken) throw HelixException("gone")
+        offsets.map(page)
     })
     private fun saved(chat: List<TwitchChatLine>) = ChatHighlights(saved = { chat.asSequence().map { it.replayPositionMs!! } })
     private fun ChatHighlights.found(length: Int) = runBlocking { load(length * 1_000L); state.value }
@@ -49,6 +54,7 @@ class ChatHighlightsTest {
         assertEquals(240, found.curve.size)
         assertTrue(found.curve.all { it in 0f..1f })
         assertTrue(pages.get() <= 701, "${pages.get()} pages, all of it would be ${chat.size / 55}")
+        assertTrue(requests.get() <= 90, "${requests.get()} requests")
     }
 
     @Test fun aQuietChatIsReadWhole() {
@@ -81,7 +87,7 @@ class ChatHighlightsTest {
         broken = true
         val highlights = highlights(chat(7_200) { 3 })
         assertTrue(highlights.found(7_200).failed)
-        assertTrue(pages.get() <= 24, "${pages.get()}")
+        assertTrue(requests.get() <= 24, "${requests.get()}")
         broken = false
         val found = highlights.found(7_200)
         assertFalse(found.failed)
@@ -89,6 +95,38 @@ class ChatHighlightsTest {
         val asked = pages.get()
         highlights.found(7_200)
         assertEquals(asked, pages.get(), "Nothing is read twice")
+    }
+
+    @Test fun aPageThatIsMissingInAnAnswerIsAskedForAgain() {
+        val chat = chat(3_600) { if (it in 2_000 until 2_040) 12 else 3 }
+        val refused = java.util.concurrent.ConcurrentHashMap.newKeySet<Long>()
+        val found = highlights { offset ->
+            // Every page fails once, and one of them always.
+            if (offset == 1_000L || refused.add(offset)) null
+            else VodCommentPage(chat.dropWhile { it.replayPositionMs!! < offset * 1_000 }.take(55), "more")
+        }.found(3_600)
+        assertFalse(found.failed)
+        assertEquals(1f, found.done, "One gap doesn't matter")
+        assertTrue(found.moments.single().positionMillis in 1_940_000..2_010_000, "${found.moments}")
+    }
+
+    @Test fun emptyPagesOfABusyTwitchAreNoSilence() {
+        val chat = chat(3_600) { if (it in 2_000 until 2_040) 12 else 3 }
+        val whole = highlights(chat).found(3_600)
+        val refused = java.util.concurrent.ConcurrentHashMap.newKeySet<Long>()
+        val found = highlights { offset ->
+            if (offset % 60 != 0L && refused.add(offset)) VodCommentPage(emptyList(), null)
+            else (chat.indexOfFirst { it.replayPositionMs!! >= offset * 1_000 } - 3).coerceAtLeast(0).let { VodCommentPage(chat.drop(it).take(55), "more") }
+        }.found(3_600)
+        assertTrue(refused.size > 20, "${refused.size}")
+        assertEquals(whole, found)
+    }
+
+    @Test fun onlySoManyPagesAreAskedForInAWhile() = runBlocking {
+        val pace = ChatPace(most = 6, withinMillis = 200)
+        val began = System.nanoTime()
+        repeat(3) { pace.take(4) }
+        assertTrue((System.nanoTime() - began) / 1_000_000 in 199..5_000)
     }
 
     @Test fun aSavedChatIsThereAtOnce() {
@@ -121,10 +159,10 @@ class ChatHighlightsTest {
     @Test fun chatThatArrivesLateInAGrowingRecordingIsFound() {
         val whole = chat(5_400) { if (it in 3_400 until 3_440) 12 else 1 }
         var there = whole.filter { it.replayPositionMs!! < 3_300_000 }
-        val highlights = ChatHighlights(1, page = { offset ->
-            val from = there.indexOfFirst { it.replayPositionMs!! >= offset * 1_000 }.let { if (it < 0) there.size else it }
+        val highlights = highlights { offset ->
+            val from = (there.indexOfFirst { it.replayPositionMs!! >= offset * 1_000 }.let { if (it < 0) there.size else it } - 3).coerceAtLeast(0)
             VodCommentPage(there.drop(from).take(55), (from + 55).takeIf { it < there.size }?.toString())
-        })
+        }
         assertEquals(emptyList(), highlights.found(3_600).moments)
         there = whole
         assertEquals(1, highlights.found(5_400).moments.size)
