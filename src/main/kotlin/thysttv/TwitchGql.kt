@@ -366,15 +366,24 @@ internal class TwitchGql(private val post: suspend (String) -> HelixReply = { gq
             .ifEmpty { throw PlaybackUnavailable(tr("This clip isn’t available.")) }
     }
 
-    /**
-     * One page of recorded chat, from a position in the video or a previous page's cursor. With [whole], an answer that
-     * lacks something fails instead of looking like a video without chat.
-     */
-    suspend fun comments(videoId: String, offsetSeconds: Long? = null, cursor: String? = null, whole: Boolean = false): VodCommentPage {
-        val data = persisted("VideoCommentsByOffsetOrCursor", "b70a3591ff0f4e0313d126c6a1502d79a1c02baebb288227c582044aa76adf6a", whole) {
+    /** One page of recorded chat, from a position in the video or a previous page's cursor. */
+    suspend fun comments(videoId: String, offsetSeconds: Long? = null, cursor: String? = null): VodCommentPage =
+        commentPage(send(askComments(videoId, offsetSeconds, cursor)))
+
+    /** Pages of recorded chat in one request, in the order of [offsets]. One that is incomplete is null. */
+    suspend fun commentPages(videoId: String, offsets: List<Long>): List<VodCommentPage?> {
+        val answers = read(JsonArray(offsets.map { askComments(videoId, it, null) }).toString()) as? JsonArray ?: unreadable()
+        if (answers.size != offsets.size) unreadable()
+        return answers.map { try { commentPage(data(it as? JsonObject ?: unreadable(), whole = true)) } catch (_: HelixException) { null } }
+    }
+
+    private fun askComments(videoId: String, offsetSeconds: Long?, cursor: String?) =
+        stored("VideoCommentsByOffsetOrCursor", "b70a3591ff0f4e0313d126c6a1502d79a1c02baebb288227c582044aa76adf6a") {
             put("videoID", id(videoId))
             if (cursor != null) put("cursor", cursor) else put("contentOffsetSeconds", offsetSeconds ?: 0)
         }
+
+    private fun commentPage(data: JsonObject): VodCommentPage {
         // A video without recorded chat, or one whose chat was removed, has no comments object.
         val comments = data.obj("video")?.obj("comments") ?: return VodCommentPage(emptyList(), null)
         val edges = (comments["edges"] as? JsonArray).orEmpty().filterIsInstance<JsonObject>()
@@ -454,23 +463,28 @@ internal class TwitchGql(private val post: suspend (String) -> HelixReply = { gq
 
     private suspend fun query(text: String, vararg variables: Pair<String, JsonElement>, whole: Boolean = false): JsonObject = send(question(text, *variables), whole)
 
-    private suspend fun persisted(name: String, hash: String, whole: Boolean = false, variables: JsonObjectBuilder.() -> Unit): JsonObject =
-        send(buildJsonObject {
-            put("operationName", name)
-            putJsonObject("extensions") { putJsonObject("persistedQuery") { put("version", 1); put("sha256Hash", hash) } }
-            putJsonObject("variables", variables)
-        }, whole)
+    private suspend fun persisted(name: String, hash: String, variables: JsonObjectBuilder.() -> Unit): JsonObject = send(stored(name, hash, variables))
+
+    /** A question that Twitch already knows by its hash. */
+    private fun stored(name: String, hash: String, variables: JsonObjectBuilder.() -> Unit): JsonObject = buildJsonObject {
+        put("operationName", name)
+        putJsonObject("extensions") { putJsonObject("persistedQuery") { put("version", 1); put("sha256Hash", hash) } }
+        putJsonObject("variables", variables)
+    }
+
+    private suspend fun send(body: JsonObject, whole: Boolean = false): JsonObject = data(answer(body), whole)
 
     // Twitch can return usable data next to an error about one field.
-    private suspend fun send(body: JsonObject, whole: Boolean = false): JsonObject {
-        val answer = answer(body)
+    private fun data(answer: JsonObject, whole: Boolean): JsonObject {
         if (whole && !(answer["errors"] as? JsonArray).isNullOrEmpty()) unreadable()
         return answer.obj("data") ?: unreadable()
     }
 
-    private suspend fun answer(body: JsonObject): JsonObject {
+    private suspend fun answer(body: JsonObject): JsonObject = read(body.toString()) as? JsonObject ?: unreadable()
+
+    private suspend fun read(body: String): JsonElement {
         val reply = try {
-            post(body.toString())
+            post(body)
         } catch (e: CancellationException) {
             throw e
         } catch (e: HelixException) {
@@ -483,7 +497,7 @@ internal class TwitchGql(private val post: suspend (String) -> HelixReply = { gq
         if (reply.status !in 200..299) throw HelixException(tr("Twitch is temporarily unavailable. Try again shortly."),
             // These requests are signed out, so a refusal says nothing about the viewer's sign-in.
             reply.status.takeIf { it != 401 })
-        return try { Json.parseToJsonElement(reply.body) as? JsonObject } catch (_: IllegalArgumentException) { null } ?: unreadable()
+        return try { Json.parseToJsonElement(reply.body) } catch (_: IllegalArgumentException) { unreadable() }
     }
 
     private fun nodes(connection: JsonObject?) = (connection?.get("edges") as? JsonArray).orEmpty()

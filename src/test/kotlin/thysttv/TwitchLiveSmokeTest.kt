@@ -301,11 +301,12 @@ class TwitchLiveDataTest {
         // Pages have to start at or before what was asked for, or silence would be taken for granted.
         val first = gql.comments(video.id, 1_800).lines.mapNotNull { it.replayPositionMs }.min()
         val requests = java.util.concurrent.atomic.AtomicInteger()
-        val highlights = ChatHighlights(page = { requests.incrementAndGet(); gql.comments(video.id, it, whole = true) })
+        val pages = java.util.concurrent.atomic.AtomicInteger()
+        val highlights = ChatHighlights(pages = { requests.incrementAndGet(); pages.addAndGet(it.size); gql.commentPages(video.id, it) })
         val began = System.nanoTime()
         withTimeoutOrNull(30_000) { highlights.load(video.vodDurationMillis!!) }
         val found = highlights.state.value
-        println("[smoke] highlights of ${video.vodDurationMillis!! / 60_000} min: ${(found.done * 100).toInt()}% with $requests pages in ${(System.nanoTime() - began) / 1_000_000_000} s, page at 1800 s starts at ${first / 1000} s, ${found.moments.map { "${it.positionMillis / 1000} s ${it.times}x" }}")
+        println("[smoke] highlights of ${video.vodDurationMillis!! / 60_000} min: ${(found.done * 100).toInt()}% with $pages pages in $requests requests in ${(System.nanoTime() - began) / 1_000_000} ms, page at 1800 s starts at ${first / 1000} s, ${found.moments.map { "${it.positionMillis / 1000} s ${it.times}x" }}")
         assertFalse(found.failed)
         assertTrue(found.done > .3f && found.curve.isNotEmpty())
     }

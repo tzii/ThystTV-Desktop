@@ -102,6 +102,20 @@ class TwitchGqlTest {
         assertEquals(VodCommentPage(emptyList(), null), gql("""{"data":{"video":{"comments":null}}}""").comments("42", 0))
     }
 
+    @Test fun severalPagesOfChatComeInOneRequest(): Unit = runBlocking {
+        fun page(id: Int) = """{"data":{"video":{"comments":{"edges":[{"node":{"id":"$id","contentOffsetSeconds":$id,"message":{"fragments":[{"text":"x"}]}}}]}}}}"""
+        val asked = mutableListOf<JsonArray>()
+        var reply = """[${page(20)},{"errors":[{"message":"service timeout"}],"data":{"video":{"comments":null}}},${page(60)}]"""
+        val gql = TwitchGql { body -> asked += Json.parseToJsonElement(body).jsonArray; HelixReply(200, reply) }
+        val pages = gql.commentPages("42", listOf(20, 40, 60))
+        assertEquals(listOf("20", null, "60"), pages.map { it?.lines?.single()?.id }, "What couldn't be read must not look like silence")
+        assertEquals(listOf("20", "40", "60"), asked.single().map { it.jsonObject["variables"]!!.jsonObject["contentOffsetSeconds"]!!.jsonPrimitive.content })
+        reply = "[${page(20)}]"
+        assertFailsWith<HelixException> { gql.commentPages("42", listOf(20, 40)) }
+        reply = """{"error":"Bad Request"}"""
+        assertFailsWith<HelixException> { gql.commentPages("42", listOf(20)) }
+    }
+
     @Test fun chaptersAreNamedAndOrderedAndASingleOneIsLeftOut() = runBlocking {
         fun moments(vararg nodes: String) = """{"data":{"video":{"moments":{"edges":[${nodes.joinToString(",") { """{"node":$it}""" }}]}}}}"""
         val chess = """{"positionMilliseconds":60000,"description":"x","details":{"game":{"displayName":"Chess"}}}"""

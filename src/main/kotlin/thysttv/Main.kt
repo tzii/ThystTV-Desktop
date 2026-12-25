@@ -1394,7 +1394,7 @@ fun main(args: Array<String>) {
                                 twitch != null -> if (twitch.play.live || twitch.play.clip) null else twitch.play.item.id.let { id -> highlighted.getOrPut(id) {
                                     val gql = TwitchGql()
                                     // Only the id, or the closed player with all its pictures would be kept as well.
-                                    ChatHighlights(page = { offset -> gql.comments(id, offset, whole = true) })
+                                    ChatHighlights(pages = { offsets -> gql.commentPages(id, offsets) })
                                 } }
                                 else -> remember(replay) { replay?.highlights }
                             }
