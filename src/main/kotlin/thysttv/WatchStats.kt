@@ -473,8 +473,7 @@ private fun WatchStatsDashboardBody(
                                 Box(
                                     Modifier
                                         .weight(1f)
-                                        .fillMaxHeight(if (elapsed == 0L) 0.06f else (0.10f + 0.90f * fraction))
-                                        .clip(ThystShape.xs)
+                                        .fillMaxHeight(if (elapsed == 0L) 0.02f else (0.08f + 0.92f * fraction))
                                         .background(barColor)
                                         .semantics { contentDescription = label },
                                 )

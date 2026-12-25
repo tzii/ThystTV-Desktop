@@ -8,12 +8,8 @@ import androidx.compose.material3.*
 import androidx.compose.runtime.*
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
-import androidx.compose.ui.semantics.contentDescription
-import androidx.compose.ui.semantics.semantics
-import androidx.compose.ui.text.font.FontWeight
 import androidx.compose.ui.text.style.TextOverflow
 import androidx.compose.ui.unit.dp
-import androidx.compose.ui.unit.sp
 import com.sun.jna.platform.win32.KnownFolders
 import com.sun.jna.platform.win32.Shell32Util
 import kotlinx.coroutines.CancellationException
@@ -103,20 +99,20 @@ internal fun DownloadDialog(
         title = { Text(if (live) tr("Record @{0}", item.login) else tr("Download")) },
         text = {
             Column(Modifier.fillMaxWidth().verticalScroll(rememberScrollState()), verticalArrangement = Arrangement.spacedBy(12.dp)) {
-                if (offline) Text(tr("@{0} is offline. ThystTV can wait and start recording once the channel goes live. Keep ThystTV open and the PC on until then.", item.login), fontSize = 13.sp)
-                else if (live) Text(tr("Records from now until the stream ends or you stop it. Ads aren’t saved. Keep ThystTV open while it records."), fontSize = 13.sp)
-                else Text(if (hideTitle) "@${item.login}" else item.title, maxLines = 2, overflow = TextOverflow.Ellipsis, fontWeight = FontWeight.SemiBold)
-                if (qualities == null && problem == null && !offline) { LinearProgressIndicator(Modifier.fillMaxWidth()); Text(tr("Loading qualities…"), fontSize = 13.sp) }
-                problem?.let { Text(it, color = MaterialTheme.colorScheme.error) }
+                if (offline) Text(tr("@{0} is offline. ThystTV can wait and start recording once the channel goes live. Keep ThystTV open and the PC on until then.", item.login), style = ThystType.bodySmall)
+                else if (live) Text(tr("Records from now until the stream ends or you stop it. Ads aren’t saved. Keep ThystTV open while it records."), style = ThystType.bodySmall)
+                else Text(if (hideTitle) "@${item.login}" else item.title, maxLines = 2, overflow = TextOverflow.Ellipsis, style = ThystType.cardTitle)
+                if (qualities == null && problem == null && !offline) { LinearProgressIndicator(Modifier.fillMaxWidth()); Text(tr("Loading qualities…"), style = ThystType.bodySmall) }
+                problem?.let { Text(it, color = MaterialTheme.colorScheme.error, style = ThystType.bodySmall) }
                 if (offline) {
-                    Text(tr("Quality: {0}", settings.quality.takeUnless { it == AUTO_QUALITY || it == BEST_QUALITY } ?: tr("the best available")), fontSize = 13.sp)
+                    Text(tr("Quality: {0}", settings.quality.takeUnless { it == AUTO_QUALITY || it == BEST_QUALITY } ?: tr("the best available")), style = ThystType.bodySmall)
                     SettingSwitch(tr("Save the chat with it"), chat) { chat = it }
                 }
                 quality?.let { chosen ->
                     Row(verticalAlignment = Alignment.CenterVertically) {
-                        Text(tr("Quality"), Modifier.weight(1f))
+                        Text(tr("Quality"), Modifier.weight(1f), style = ThystType.body)
                         Box {
-                            OutlinedButton({ choosing = true }, Modifier.semantics { contentDescription = tr("Download quality") }) { Text(chosen.name) }
+                            TButton(chosen.name, ButtonVariant.Secondary, trailingIcon = TIcon.ChevronDown, compact = true, description = tr("Download quality")) { choosing = true }
                             DropdownMenu(choosing, { choosing = false }) {
                                 for (option in qualities.orEmpty()) DropdownMenuItem({ Text(option.name) }, { quality = option; choosing = false })
                             }
@@ -126,17 +122,20 @@ internal fun DownloadDialog(
                         OutlinedTextField(from, { from = it.take(10) }, Modifier.weight(1f).keepTyping(), singleLine = true, label = { Text(tr("From")) }, isError = rangeProblem != null)
                         OutlinedTextField(to, { to = it.take(10) }, Modifier.weight(1f).keepTyping(), singleLine = true, label = { Text(tr("To")) }, isError = rangeProblem != null)
                     }
-                    rangeProblem?.let { Text(it, color = MaterialTheme.colorScheme.error, fontSize = 13.sp) }
+                    rangeProblem?.let { Text(it, color = MaterialTheme.colorScheme.error, style = ThystType.bodySmall) }
                     if (item.kind != HelixKind.CLIP || item.sourceVodId.isNotEmpty()) SettingSwitch(tr("Save the chat with it"), chat) { chat = it }
                     val span = if (video && start != null) (end ?: length)?.minus(start)?.takeIf { it > 0 } else null
                     val size = span?.let { time -> chosen.bitrate?.let { it / 8 * (time / 1000) } }
-                    Text(listOfNotNull(size?.let { tr("Up to {0}", sizeText(it)) }, free?.let { tr("{0} free", sizeText(it)) }).joinToString(" · "), fontSize = 13.sp,
-                        color = if (size != null && free != null && size > free!!) MaterialTheme.colorScheme.error else MaterialTheme.colorScheme.onSurfaceVariant)
+                    val sizeColor = if (size != null && free != null && size > free!!) MaterialTheme.colorScheme.error else MaterialTheme.colorScheme.onSurfaceVariant
+                    if (size != null || free != null) Row(horizontalArrangement = Arrangement.spacedBy(12.dp)) {
+                        size?.let { Text(tr("Up to {0}", sizeText(it)), style = ThystType.bodySmall, color = sizeColor) }
+                        free?.let { Text(tr("{0} free", sizeText(it)), style = ThystType.bodySmall, color = sizeColor) }
+                    }
                 }
                 if (live && item.broadcasterId.isNotBlank())
                     SettingSwitch(tr("Record every stream of this channel"), always, tr("From now on, while ThystTV is open or next to the clock")) { onAlways() }
                 Row(verticalAlignment = Alignment.CenterVertically) {
-                    Text(tr("Saved in {0}", folder), Modifier.weight(1f), fontSize = 13.sp, maxLines = 2, overflow = TextOverflow.Ellipsis)
+                    Text(tr("Saved in {0}", folder), Modifier.weight(1f), style = ThystType.bodySmall, maxLines = 2, overflow = TextOverflow.Ellipsis)
                     TextButton(onFolder) { Text(tr("Change")) }
                 }
             }

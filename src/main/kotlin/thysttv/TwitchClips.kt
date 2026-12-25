@@ -9,7 +9,6 @@ import androidx.compose.ui.semantics.contentDescription
 import androidx.compose.ui.semantics.semantics
 import androidx.compose.ui.text.AnnotatedString
 import androidx.compose.ui.unit.dp
-import androidx.compose.ui.unit.sp
 import kotlinx.coroutines.CancellationException
 import kotlinx.coroutines.delay
 import kotlinx.coroutines.launch
@@ -96,18 +95,18 @@ internal fun ClipDialog(session: TwitchSession, item: HelixItem, clips: TwitchCl
         text = {
             Column(verticalArrangement = Arrangement.spacedBy(12.dp)) {
                 if (created != null) {
-                    Text(created.link)
-                    if (!created.confirmed) Text(tr("Twitch is still processing it. The link works once it’s done."), fontSize = 13.sp)
+                    Text(created.link, style = ThystType.bodySmall)
+                    if (!created.confirmed) Text(tr("Twitch is still processing it. The link works once it’s done."), style = ThystType.bodySmall)
                 } else {
-                    Text(tr("Twitch clips the live broadcast as it is now, even if you have rewound."), fontSize = 13.sp)
+                    Text(tr("Twitch clips the live broadcast as it is now, even if you have rewound."), style = ThystType.bodySmall)
                     OutlinedTextField(title, { title = it.take(TwitchClips.MAX_TITLE) }, Modifier.fillMaxWidth().keepTyping(), enabled = !working,
                         singleLine = true, label = { Text(tr("Title (optional)")) })
-                    Text(tr("Length  {0} seconds", seconds))
+                    Text(tr("Length  {0} seconds", seconds), style = ThystType.body)
                     Slider(seconds.toFloat(), { seconds = it.roundToInt() }, enabled = !working,
                         valueRange = TwitchClips.MIN_SECONDS.toFloat()..TwitchClips.MAX_SECONDS.toFloat(),
                         modifier = Modifier.semantics { contentDescription = tr("Clip length") })
-                    if (working) { LinearProgressIndicator(Modifier.fillMaxWidth()); Text(tr("Creating the clip…"), fontSize = 13.sp) }
-                    (result as? ClipResult.Refused)?.let { Text(it.message, color = MaterialTheme.colorScheme.error) }
+                    if (working) { LinearProgressIndicator(Modifier.fillMaxWidth()); Text(tr("Creating the clip…"), style = ThystType.bodySmall) }
+                    (result as? ClipResult.Refused)?.let { Text(it.message, color = MaterialTheme.colorScheme.error, style = ThystType.bodySmall) }
                 }
             }
         },

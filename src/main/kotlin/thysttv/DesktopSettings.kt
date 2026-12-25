@@ -319,7 +319,7 @@ private fun GroupTab(label: String, selected: Boolean, onClick: () -> Unit) {
             .padding(horizontal = 10.dp),
         contentAlignment = Alignment.CenterStart,
     ) {
-        Text(label, color = if (selected || hover) look.text else look.quiet, style = ThystType.body.copy(fontWeight = if (selected) FontWeight.Medium else FontWeight.Normal), maxLines = 1)
+        Text(label, color = if (selected || hover) look.text else look.quiet, style = ThystType.body.copy(fontWeight = FontWeight.Medium), maxLines = 1)
     }
 }
 
@@ -328,7 +328,6 @@ private fun WindowsStartSetting() {
     val start = remember { WindowsStart() }
     if (!start.possible) return
     var on by remember { mutableStateOf(start.on) }
-    SettingLine()
     SettingSwitch(tr("Start with Windows"), on, tr("Next to the clock, without a window")) { start.set(it); on = start.on }
 }
 
@@ -348,11 +347,9 @@ private fun ColumnScope.SettingsRows(
                 ThemePicker(settings.theme) { change(settings.copy(theme = it)) }
                 Spacer(Modifier.height(14.dp))
             }
-            SettingLine()
             LanguageSetting(settings.language) { change(settings.copy(language = it)) }
             SettingLine()
-            SettingSwitch(tr("Hide spoilers"), settings.spoilerShield, tr("Covers titles, previews and lengths everywhere")) { change(settings.copy(spoilerShield = it)) }
-            SettingLine()
+            SettingSwitch(tr("Hide spoilers"), settings.spoilerShield, tr("Covers titles, previews and lengths everywhere"), inlineDetail = false) { change(settings.copy(spoilerShield = it)) }
             SettingSwitch(tr("Tell me when a channel goes live"), settings.liveNotices, tr("A Windows notification for channels you follow, while ThystTV is open. Single channels can be left out in their menu")) { change(settings.copy(liveNotices = it)) }
             if (java.awt.SystemTray.isSupported()) {
                 SettingLine()
@@ -362,52 +359,38 @@ private fun ColumnScope.SettingsRows(
         }
         SettingsGroup.Playback -> {
             VolumeSetting(settings, change)
-            SettingLine()
             QualitySetting(settings.quality) { change(settings.copy(quality = it)) }
-            SettingLine()
-            SettingRow(tr("Picture"), tr("Fill cuts off the edges, and Stretch changes the shape")) {
+            SettingRow(tr("Picture"), tr("Fill cuts off the edges, and Stretch changes the shape"), inlineDetail = false) {
                 TSegmentedControl(PictureFit.entries, settings.pictureFit, { it.shown }, compact = true) { change(settings.copy(pictureFit = it)) }
             }
-            SettingLine()
             RewindSetting(settings.rewindKeep) { change(settings.copy(rewindKeep = it)) }
             SettingLine()
-            SettingSwitch(tr("Even sound"), settings.evenSound, tr("Quiet voices get louder and sudden noise quieter")) { change(settings.copy(evenSound = it)) }
-            SettingLine()
-            SettingSwitch(tr("Captions"), settings.captions, tr("When a stream or video has them")) { change(settings.copy(captions = it)) }
-            SettingLine()
-            SettingSwitch(tr("Follow raids"), settings.followRaids, tr("Moves on with everyone when a stream ends in a raid")) { change(settings.copy(followRaids = it)) }
+            SettingSwitch(tr("Even sound"), settings.evenSound, tr("Quiet voices get louder and sudden noise quieter"), inlineDetail = false) { change(settings.copy(evenSound = it)) }
+            SettingSwitch(tr("Captions"), settings.captions, tr("When a stream or video has them"), inlineDetail = false) { change(settings.copy(captions = it)) }
+            SettingSwitch(tr("Follow raids"), settings.followRaids, tr("Moves on with everyone when a stream ends in a raid"), inlineDetail = false) { change(settings.copy(followRaids = it)) }
         }
         SettingsGroup.Keys -> ShortcutSettings(settings.keys) { change(settings.copy(keys = it)) }
         SettingsGroup.Ads -> ads?.invoke(this)
         SettingsGroup.Chat -> {
-            SettingRow(tr("Chat over the video"), tr("How much of the picture shows behind it")) {
+            SettingRow(tr("Chat over the video"), tr("How much of the picture shows behind it"), inlineDetail = false) {
                 TSegmentedControl(ChatMode.entries, settings.chatMode, { it.shown }, compact = true) { change(settings.copy(chatMode = it)) }
             }
             if (settings.chatMode == ChatMode.Shade) {
-                SettingLine()
                 SettingRow(tr("Shade behind the chat")) { ShadeSlider(settings, 170.dp, change) }
             }
-            SettingLine()
-            SettingSwitch(tr("Fade messages"), settings.chatFades, tr("Over the video, they go after 10 seconds and come back with the controls")) { change(settings.copy(chatFades = it)) }
+            SettingSwitch(tr("Fade messages"), settings.chatFades, tr("Over the video, they go after 10 seconds and come back with the controls"), inlineDetail = false) { change(settings.copy(chatFades = it)) }
             SettingLine()
             SettingRow(tr("Text size")) {
                 TSegmentedControl(ChatFontSize.entries, settings.chatFontSize, { it.shown }, compact = true) { change(settings.copy(chatFontSize = it)) }
             }
-            SettingLine()
             SettingSwitch(tr("Bold text"), settings.chatBold) { change(settings.copy(chatBold = it)) }
-            SettingLine()
-            SettingSwitch(tr("Shade every other message"), settings.chatRows, tr("Beside the video, not over it")) { change(settings.copy(chatRows = it)) }
-            SettingLine()
+            SettingSwitch(tr("Shade every other message"), settings.chatRows, tr("Beside the video, not over it"), inlineDetail = false) { change(settings.copy(chatRows = it)) }
             SettingSwitch(tr("Message box"), settings.chatInput, tr("Where you write once you’re signed in. When it’s off, Reply and Mention still open it")) { change(settings.copy(chatInput = it)) }
-            SettingLine()
             SettingSwitch(tr("Timestamps"), settings.timestamps) { change(settings.copy(timestamps = it)) }
             SettingLine()
-            SettingSwitch(tr("Earlier messages"), settings.recentMessages, tr("Fills the chat with what was written just before you joined")) { change(settings.copy(recentMessages = it)) }
-            SettingLine()
-            SettingSwitch(tr("Removed messages"), settings.removedMessages, tr("Keeps what moderators take away, crossed out")) { change(settings.copy(removedMessages = it)) }
-            SettingLine()
-            SettingSwitch(tr("Subs and raids"), settings.subNotices, tr("Says who subscribed, gave a sub or came with a raid")) { change(settings.copy(subNotices = it)) }
-            SettingLine()
+            SettingSwitch(tr("Earlier messages"), settings.recentMessages, tr("Fills the chat with what was written just before you joined"), inlineDetail = false) { change(settings.copy(recentMessages = it)) }
+            SettingSwitch(tr("Removed messages"), settings.removedMessages, tr("Keeps what moderators take away, crossed out"), inlineDetail = false) { change(settings.copy(removedMessages = it)) }
+            SettingSwitch(tr("Subs and raids"), settings.subNotices, tr("Says who subscribed, gave a sub or came with a raid"), inlineDetail = false) { change(settings.copy(subNotices = it)) }
             SettingSwitch(tr("Polls and predictions"), settings.voteCards) { change(settings.copy(voteCards = it)) }
             SettingLine()
             ChatRulesSetting()
@@ -416,19 +399,17 @@ private fun ColumnScope.SettingsRows(
             SettingRow(tr("Emote size")) {
                 TSegmentedControl(EmoteSize.entries, settings.emoteSize, { it.shown }, compact = true) { change(settings.copy(emoteSize = it)) }
             }
-            SettingLine()
             SettingSwitch(tr("Animated emotes"), settings.animatedEmotes) { change(settings.copy(animatedEmotes = it)) }
+            SettingLine()
             for (service in EmoteService.entries) {
-                SettingLine()
                 SettingSwitch(tr("{0} emotes", service.label), service in settings.emoteServices) { on ->
                     change(settings.copy(emoteServices = if (on) settings.emoteServices + service else settings.emoteServices - service))
                 }
             }
-            SettingLine()
-            SettingSwitch(tr("7TV name colors and badges"), settings.sevenTvStyles, tr("Also the emotes people brought along themselves")) { change(settings.copy(sevenTvStyles = it)) }
+            SettingSwitch(tr("7TV name colors and badges"), settings.sevenTvStyles, tr("Also the emotes people brought along themselves"), inlineDetail = false) { change(settings.copy(sevenTvStyles = it)) }
         }
         SettingsGroup.Data -> {
-            SettingSwitch(tr("Look for updates every week"), settings.updateCheck, tr("Asks GitHub whether there is a new version")) { change(settings.copy(updateCheck = it)) }
+            SettingSwitch(tr("Look for updates every week"), settings.updateCheck, tr("Asks GitHub whether there is a new version"), inlineDetail = false) { change(settings.copy(updateCheck = it)) }
             more()
         }
     }
@@ -477,7 +458,7 @@ private fun ShadeSlider(settings: DesktopSettings, width: androidx.compose.ui.un
 @Composable
 private fun QualitySetting(quality: String, change: (String) -> Unit) {
     var choosing by remember { mutableStateOf(false) }
-    SettingRow(tr("Video quality"), if (quality == AUTO_QUALITY) tr("As good as your connection can keep up with") else tr("The same for every stream and video")) {
+    SettingRow(tr("Video quality"), if (quality == AUTO_QUALITY) tr("As good as your connection can keep up with") else tr("The same for every stream and video"), inlineDetail = false) {
         Box {
             val label = tr(QualityChoices.firstOrNull { it.first == quality }?.second ?: quality)
             TButton(label, ButtonVariant.Secondary, trailingIcon = TIcon.ChevronDown, compact = true, description = tr("Video quality, {0}", label)) { choosing = true }
@@ -531,11 +512,17 @@ private fun ThemePicker(chosen: ThemeChoice, choose: (ThemeChoice) -> Unit) {
             val hover by source.collectIsHoveredAsState()
             val focus by source.collectIsFocusedAsState()
             Column(
-                Modifier.clip(ThystShape.xl).pointerHoverIcon(PointerIcon.Hand).selectable(selected, source, null, role = Role.RadioButton) { choose(theme) },
+                Modifier.clip(ThystShape.lg).pointerHoverIcon(PointerIcon.Hand).selectable(selected, source, null, role = Role.RadioButton) { choose(theme) },
                 verticalArrangement = Arrangement.spacedBy(6.dp), horizontalAlignment = Alignment.CenterHorizontally,
             ) {
-                val ring = if (selected || focus) look.accent else if (hover) look.outline else look.line
-                Box(Modifier.size(112.dp, 72.dp).border(if (selected || focus) 2.dp else 1.dp, ring, ThystShape.xl).padding(4.dp).clip(ThystShape.sm)) {
+                Box(
+                    Modifier.size(112.dp, 72.dp).clip(ThystShape.lg)
+                        .then(when {
+                            selected || focus -> Modifier.border(2.dp, look.accent, ThystShape.lg)
+                            hover -> Modifier.border(1.dp, look.outline, ThystShape.lg)
+                            else -> Modifier
+                        }),
+                ) {
                     if (theme == ThemeChoice.System) Row { ThemeSketch(Look.Light, Modifier.weight(1f)); ThemeSketch(Look.Dark, Modifier.weight(1f)) }
                     else ThemeSketch(Look.of(theme, false), Modifier.fillMaxWidth())
                 }
@@ -567,13 +554,20 @@ internal fun ChatAppearance(
     background: ChatMode, onBackground: (ChatMode) -> Unit, change: (DesktopSettings) -> Unit,
 ) {
     val look = LocalLook.current
-    Text(tr("Background over the video"), color = look.quiet, style = ThystType.overline)
-    TSegmentedControl(ChatMode.entries - ChatMode.Off, background, { it.shown }, compact = true, fillWidth = true, onSelect = onBackground)
-    if (background == ChatMode.Shade) ShadeSlider(settings, null, change)
-    Text(tr("Text size"), color = look.quiet, style = ThystType.overline)
-    TSegmentedControl(ChatFontSize.entries, settings.chatFontSize, { it.shown }, compact = true, fillWidth = true) { change(settings.copy(chatFontSize = it)) }
-    Text(tr("Emote size"), color = look.quiet, style = ThystType.overline)
-    TSegmentedControl(EmoteSize.entries, settings.emoteSize, { it.shown }, compact = true, fillWidth = true) { change(settings.copy(emoteSize = it)) }
+    Column(verticalArrangement = Arrangement.spacedBy(5.dp)) {
+        Text(tr("Background over the video"), color = look.quiet, style = ThystType.caption)
+        TSegmentedControl(ChatMode.entries - ChatMode.Off, background, { it.shown }, compact = true, fillWidth = true, onSelect = onBackground)
+        if (background == ChatMode.Shade) ShadeSlider(settings, null, change)
+    }
+    Column(verticalArrangement = Arrangement.spacedBy(5.dp)) {
+        Text(tr("Text size"), color = look.quiet, style = ThystType.caption)
+        TSegmentedControl(ChatFontSize.entries, settings.chatFontSize, { it.shown }, compact = true, fillWidth = true) { change(settings.copy(chatFontSize = it)) }
+    }
+    Column(verticalArrangement = Arrangement.spacedBy(5.dp)) {
+        Text(tr("Emote size"), color = look.quiet, style = ThystType.caption)
+        TSegmentedControl(EmoteSize.entries, settings.emoteSize, { it.shown }, compact = true, fillWidth = true) { change(settings.copy(emoteSize = it)) }
+    }
+    HorizontalDivider(color = look.line)
     Column {
         if (canWrite) SettingSwitch(tr("Message box"), settings.chatInput, null, dense = true) { change(settings.copy(chatInput = it)) }
         SettingSwitch(tr("Bold text"), settings.chatBold, null, dense = true) { change(settings.copy(chatBold = it)) }
@@ -632,25 +626,36 @@ internal fun FoundSetting(label: String, detail: String? = null, content: @Compo
     }
 }
 
-/** Between two settings. */
+/** Between two settings groups. */
 @Composable
-internal fun SettingLine() { if (LocalSettingSearch.current == null) HorizontalDivider(color = LocalLook.current.line) }
+internal fun SettingLine() { if (LocalSettingSearch.current == null) HorizontalDivider(Modifier.padding(vertical = 8.dp), color = LocalLook.current.line) }
 
 /** What a setting is called, and at the right what it can be. */
 @Composable
-internal fun SettingRow(label: String, detail: String? = null, modifier: Modifier = Modifier, dense: Boolean = false, control: @Composable () -> Unit) = FoundSetting(label, detail) {
+internal fun SettingRow(
+    label: String,
+    detail: String? = null,
+    modifier: Modifier = Modifier,
+    dense: Boolean = false,
+    inlineDetail: Boolean = true,
+    control: @Composable () -> Unit,
+) = FoundSetting(label, detail) {
     val look = LocalLook.current
-    Row(
-        modifier.fillMaxWidth().heightIn(min = if (dense) 34.dp else 50.dp).padding(vertical = if (dense) 2.dp else 10.dp),
-        verticalAlignment = Alignment.CenterVertically,
-        horizontalArrangement = Arrangement.spacedBy(20.dp),
-    ) {
-        Column(Modifier.weight(1f), verticalArrangement = Arrangement.spacedBy(2.dp)) {
-            Text(text = label, color = look.text, style = ThystType.body)
-            detail?.let { Text(text = it, color = look.quiet, style = ThystType.bodySmall) }
+    val showInline = inlineDetail || LocalSettingSearch.current != null
+    val row: @Composable () -> Unit = {
+        Row(
+            modifier.fillMaxWidth().heightIn(min = if (dense) 34.dp else 44.dp).padding(vertical = if (dense) 2.dp else 6.dp),
+            verticalAlignment = Alignment.CenterVertically,
+            horizontalArrangement = Arrangement.spacedBy(20.dp),
+        ) {
+            Column(Modifier.weight(1f), verticalArrangement = Arrangement.spacedBy(2.dp)) {
+                Text(text = label, color = look.text, style = ThystType.body)
+                if (showInline) detail?.let { Text(text = it, color = look.quiet, style = ThystType.bodySmall) }
+            }
+            control()
         }
-        control()
     }
+    if (!showInline && !detail.isNullOrBlank()) THint(detail) { row() } else row()
 }
 
 @Composable
@@ -658,12 +663,12 @@ internal fun SettingSwitch(label: String, enabled: Boolean, change: (Boolean) ->
     SettingSwitch(label, enabled, detail = null, change = change)
 
 @Composable
-internal fun SettingSwitch(label: String, enabled: Boolean, detail: String?, dense: Boolean = false, change: (Boolean) -> Unit) {
+internal fun SettingSwitch(label: String, enabled: Boolean, detail: String?, dense: Boolean = false, inlineDetail: Boolean = true, change: (Boolean) -> Unit) {
     val look = LocalLook.current
     val source = remember { MutableInteractionSource() }
     val focus by source.collectIsFocusedAsState()
     SettingRow(
-        label, detail, dense = dense,
+        label, detail, dense = dense, inlineDetail = inlineDetail,
         modifier = Modifier.clip(ThystShape.sm).then(if (focus) Modifier.border(1.5.dp, look.accent, ThystShape.sm) else Modifier)
             .pointerHoverIcon(PointerIcon.Hand)
             .toggleable(value = enabled, interactionSource = source, indication = null, role = Role.Switch, onValueChange = change),

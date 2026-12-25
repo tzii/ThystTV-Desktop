@@ -112,9 +112,8 @@ internal fun AdBlockSection(proxy: PlaylistProxy, save: (PlaylistProxy) -> Boole
     var problem by remember { mutableStateOf<String?>(null) }
     fun onChange(next: PlaylistProxy) { problem = if (save(next)) null else tr("Couldn’t save this on your PC.") }
 
-    SettingSwitch(tr("Block ads on live streams"), proxy.blocking, tr("Opens them through a server in a country where Twitch shows no ads")) { onChange(proxy.withBlocking(it)) }
+    SettingSwitch(tr("Block ads on live streams"), proxy.blocking, tr("Opens them through a server in a country where Twitch shows no ads"), inlineDetail = false) { onChange(proxy.withBlocking(it)) }
     if (proxy.blocking) {
-        SettingLine()
         SettingRow(tr("Server"), if (proxy.useAddress) tr("Set under Advanced") else if (proxy.server.isBlank()) tr("The first one that works, and another when an ad gets through")
             else tr("Only this one. Without it, Twitch’s own stream plays")) {
         Box {

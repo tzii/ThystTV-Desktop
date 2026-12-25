@@ -100,7 +100,7 @@ private fun MultiTile(
     val activate by rememberUpdatedState(onActivate)
     val full by rememberUpdatedState(onFullscreen)
     Box(
-        Modifier.background(Color(0xFF0E0D10))
+        Modifier.background(look.page)
             // At once and not only after a possible second click.
             .pointerInput(Unit) { detectTapGestures(onPress = { activate() }, onDoubleTap = { full() }) }
             .then(if (several && !active) Modifier.pointerHoverIcon(PointerIcon.Hand) else Modifier)
@@ -110,7 +110,7 @@ private fun MultiTile(
         // The next player is behind the one that still shows its picture.
         for (deck in listOfNotNull(tile.coming, tile.shown)) key(deck) { picture(deck, Modifier.fillMaxSize()) }
         if (tile.shown == null) Column(
-            Modifier.fillMaxSize().background(Color(0xFF0E0D10)).padding(12.dp),
+            Modifier.fillMaxSize().background(look.page).padding(12.dp),
             verticalArrangement = Arrangement.spacedBy(10.dp, Alignment.CenterVertically), horizontalAlignment = Alignment.CenterHorizontally,
         ) {
             Text(item.title, color = Color.White, style = ThystType.title, maxLines = 1, overflow = TextOverflow.Ellipsis)
@@ -124,7 +124,7 @@ private fun MultiTile(
         if (several && (awake || tile.shown == null)) {
             if (active) Box(Modifier.matchParentSize().border(2.dp, look.accent))
             Row(
-                Modifier.align(Alignment.TopStart).fillMaxWidth().background(Brush.verticalGradient(listOf(Color(0xB80E0D10), Color.Transparent)))
+                Modifier.align(Alignment.TopStart).fillMaxWidth().background(Brush.verticalGradient(listOf(look.scrim, Color.Transparent)))
                     .padding(start = 10.dp, end = 6.dp, top = 6.dp, bottom = 14.dp),
                 verticalAlignment = Alignment.CenterVertically, horizontalArrangement = Arrangement.spacedBy(6.dp),
             ) {
@@ -287,8 +287,11 @@ private fun MultiChoice(item: HelixItem, added: Boolean, covered: Boolean, add: 
         TChannelAvatar(item.title, size = 30.dp, login = item.login)
         Column(Modifier.weight(1f)) {
             Text(item.title, color = look.text, style = ThystType.cardTitle, maxLines = 1, overflow = TextOverflow.Ellipsis)
-            Text(listOfNotNull(item.gameName.ifBlank { null }, item.viewers?.takeUnless { covered }?.let { tr("{0} viewers", compactCount(it)) }).joinToString(" · "),
-                color = look.quiet, style = ThystType.caption, maxLines = 1, overflow = TextOverflow.Ellipsis)
+            val viewers = item.viewers?.takeUnless { covered }?.let { tr("{0} viewers", compactCount(it)) }
+            if (item.gameName.isNotBlank() || viewers != null) Row(horizontalArrangement = Arrangement.spacedBy(8.dp)) {
+                if (item.gameName.isNotBlank()) Text(item.gameName, Modifier.weight(1f, fill = false), color = look.quiet, style = ThystType.caption, maxLines = 1, overflow = TextOverflow.Ellipsis)
+                viewers?.let { Text(it, color = look.quiet, style = ThystType.caption, maxLines = 1) }
+            }
         }
         TIconGlyph(if (added) TIcon.Check else TIcon.Plus, if (added) look.good else look.quiet, size = 15.dp)
     }

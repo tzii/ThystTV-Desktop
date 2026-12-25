@@ -648,36 +648,42 @@ private fun PlayerHeaderBar(
         if (hasStructured) {
             val source = remember { MutableInteractionSource() }
             val hover by source.collectIsHoveredAsState()
-            Row(
-                Modifier.weight(1f).then(
-                    if (onInfo == null) Modifier else Modifier.clip(ThystShape.sm)
-                        .background(if (hover) look.control.copy(alpha = .7f) else Color.Transparent)
-                        .pointerHoverIcon(PointerIcon.Hand)
-                        .clickable(source, null, role = Role.Button, onClickLabel = tr("About this channel"), onClick = onInfo),
-                ).padding(horizontal = 4.dp, vertical = 2.dp),
-                verticalAlignment = Alignment.CenterVertically,
-                horizontalArrangement = Arrangement.spacedBy(10.dp),
-            ) {
-                TChannelAvatar(channelName!!, size = 32.dp, login = login)
-                Column(Modifier.weight(1f), verticalArrangement = Arrangement.spacedBy(1.dp)) {
-                    Row(
-                        verticalAlignment = Alignment.CenterVertically,
-                        horizontalArrangement = Arrangement.spacedBy(8.dp),
-                    ) {
-                        Text(channelName, color = Paper, style = ThystType.title, maxLines = 1, overflow = TextOverflow.Ellipsis)
-                        when {
-                            isLive -> TLiveBadge()
-                            !isVod && sourceName != null -> TMediaPill(sourceName)
+            val headerRow: @Composable () -> Unit = {
+                Row(
+                    Modifier.then(
+                        if (onInfo == null) Modifier else Modifier.clip(ThystShape.sm)
+                            .background(if (hover) look.control.copy(alpha = .7f) else Color.Transparent)
+                            .pointerHoverIcon(PointerIcon.Hand)
+                            .clickable(source, null, role = Role.Button, onClickLabel = tr("About this channel"), onClick = onInfo),
+                    ).padding(horizontal = 6.dp, vertical = 2.dp),
+                    verticalAlignment = Alignment.CenterVertically,
+                    horizontalArrangement = Arrangement.spacedBy(10.dp),
+                ) {
+                    TChannelAvatar(channelName!!, size = 32.dp, login = login)
+                    Column(Modifier.weight(1f, fill = false), verticalArrangement = Arrangement.spacedBy(1.dp)) {
+                        Row(
+                            verticalAlignment = Alignment.CenterVertically,
+                            horizontalArrangement = Arrangement.spacedBy(8.dp),
+                        ) {
+                            Text(channelName, color = Paper, style = ThystType.title, maxLines = 1, overflow = TextOverflow.Ellipsis)
+                            when {
+                                isLive -> TLiveBadge()
+                                !isVod && sourceName != null -> TMediaPill(sourceName)
+                            }
+                            if (wide && !mediaMeta.isNullOrBlank()) {
+                                Text(mediaMeta.replace(" · ", "   "), color = Muted, style = ThystType.caption, maxLines = 1, overflow = TextOverflow.Ellipsis)
+                            }
                         }
-                        if (wide && !mediaMeta.isNullOrBlank()) {
-                            Text(mediaMeta, color = Muted, style = ThystType.caption, maxLines = 1, overflow = TextOverflow.Ellipsis)
+                        if (!mediaTitle.isNullOrBlank()) {
+                            Text(mediaTitle, color = Muted, style = ThystType.bodySmall, maxLines = 1, overflow = TextOverflow.Ellipsis)
                         }
                     }
-                    if (!mediaTitle.isNullOrBlank()) {
-                        Text(mediaTitle, color = Muted, style = ThystType.bodySmall, maxLines = 1, overflow = TextOverflow.Ellipsis)
-                    }
+                    if (onInfo != null && wide) TIconGlyph(TIcon.Info, if (hover) look.text else look.quiet, size = 15.dp)
                 }
-                if (onInfo != null && wide) TIconGlyph(TIcon.Info, if (hover) look.accent else look.quiet, size = 16.dp)
+            }
+            Box(Modifier.weight(1f), contentAlignment = Alignment.CenterStart) {
+                if (onInfo != null) THint(tr("About this channel"), below = true) { headerRow() }
+                else headerRow()
             }
         } else {
             ThystLogo(size = 18.dp)
@@ -866,10 +872,10 @@ private fun ChapterPickerButton(currentChapter: String, chapters: List<Pair<Stri
 private fun SpeedMenuButton(speed: Float, onSpeed: (Float) -> Unit) {
     var choosing by remember { mutableStateOf(false) }
     Box {
-        // Neutral subtle styling so configuration pills don't compete with the primary Play/Pause button
+        // Restrained ghost control so secondary transport actions don't form a pill wall
         TButton(
             label = speedLabel(speed),
-            variant = ButtonVariant.Subtle,
+            variant = ButtonVariant.Ghost,
             active = false,
             compact = true,
             description = tr("Playback speed, {0}", speedLabel(speed)),
@@ -900,7 +906,7 @@ private fun PlayerSettingsGearMenu(
         if (qualityLabel != null || playbackMode != "Video") {
             TButton(
                 label = if (playbackMode != "Video") tr(playbackMode) else qualityLabel!!,
-                variant = ButtonVariant.Subtle,
+                variant = ButtonVariant.Ghost,
                 icon = TIcon.Settings,
                 active = false,
                 compact = true,
@@ -943,10 +949,10 @@ private fun ChatModeMenuButton(mode: ChatStyle, canDock: Boolean, onChange: (Cha
         else -> TIcon.ChatFloat
     }
     Box {
-        // Restrained neutral pill (never a competing filled/outlined lilac accent box)
+        // Restrained ghost control (never a competing filled/outlined box)
         TButton(
             label = if (active) mode.label else tr("Chat off"),
-            variant = ButtonVariant.Subtle,
+            variant = ButtonVariant.Ghost,
             icon = icon,
             active = false,
             compact = true,
@@ -1008,7 +1014,7 @@ private fun SleepTimer(label: String?, set: (Int) -> Unit) {
         if (active) {
             TButton(
                 label = label!!,
-                variant = ButtonVariant.Subtle,
+                variant = ButtonVariant.Ghost,
                 icon = TIcon.Moon,
                 active = false,
                 compact = true,
@@ -1058,19 +1064,6 @@ internal fun timeLabel(millis: Long): String {
     val remainder = (seconds % 60L).toString().padStart(2, '0')
     return if (seconds < 3_600L) "${seconds / 60L}:$remainder"
     else "${seconds / 3_600L}:${((seconds / 60L) % 60L).toString().padStart(2, '0')}:$remainder"
-}
-
-/** Compatibility wrapper delegating to [TButton] so remaining callers inherit the unified design system. */
-@Composable
-internal fun Choice(label: String, active: Boolean, description: String? = null, click: () -> Unit) {
-    TButton(
-        label = label,
-        variant = if (active) ButtonVariant.Primary else ButtonVariant.Subtle,
-        active = active,
-        compact = true,
-        description = description,
-        onClick = click,
-    )
 }
 
 @Composable
@@ -1168,7 +1161,7 @@ private fun ChatOverlay(
                     } } finally { dragging = false }
                 })
                 .clip(shape).background(background)
-                .border(1.dp, Color.White.copy(alpha = if (wholePane) 0f else if (mode == ChatStyle.Clear) .30f * bar else .12f * surface + .14f * bar), shape),
+                .then(if (!wholePane && bar > 0f) Modifier.border(1.dp, Color.White.copy(alpha = .24f * bar), shape) else Modifier),
         ) {
             // Votes at the top make room for the bar. The messages stay where they are, as they are laid out from the bottom.
             Column(Modifier.fillMaxSize().padding(top = if (wholePane) 0.dp else ChatBarHeight * bar)) {
@@ -1232,7 +1225,7 @@ private val ChatBarHeight = 34.dp
 private fun AppearanceButton(open: Boolean, onOpen: (Boolean) -> Unit, size: Dp, tint: Color?, content: @Composable ColumnScope.() -> Unit) = Box {
     TIconButton(TIcon.TextSize, tr("Chat appearance"), active = open, size = size, iconSize = 15.dp, tint = tint) { onOpen(true) }
     DropdownMenu(open, { onOpen(false) }) {
-        Column(Modifier.width(280.dp).padding(horizontal = 14.dp, vertical = 6.dp), verticalArrangement = Arrangement.spacedBy(8.dp), content = content)
+        Column(Modifier.width(280.dp).padding(horizontal = 14.dp, vertical = 10.dp), verticalArrangement = Arrangement.spacedBy(10.dp), content = content)
     }
 }
 
@@ -1244,19 +1237,13 @@ private fun ChatBar(
 ) {
     Row(
         modifier.fillMaxWidth().height(ChatBarHeight)
-            .background(Brush.verticalGradient(listOf(Color(0xF2151417), Color(0xD9151417))))
+            .background(LocalLook.current.raised.copy(alpha = .94f))
             .semantics { contentDescription = tr("Drag to move chat") }
-            .padding(start = 11.dp, end = 4.dp),
+            .padding(start = 10.dp, end = 4.dp),
         verticalAlignment = Alignment.CenterVertically,
     ) {
-        val grip = Muted
-        Canvas(Modifier.size(10.dp, 14.dp)) {
-            for (x in 0..1) for (y in 0..2) drawCircle(
-                grip, 1.1.dp.toPx(), Offset(size.width * (.22f + x * .46f), size.height * (.20f + y * .30f)),
-            )
-        }
-        Text(title, Modifier.weight(1f).padding(start = 8.dp), color = Paper, style = ThystType.label, maxLines = 1, overflow = TextOverflow.Ellipsis)
-        rate?.let { Text(it, Modifier.padding(end = 8.dp), color = Accent, style = ThystType.caption) }
+        Text(title, Modifier.weight(1f), color = Paper, style = ThystType.label, maxLines = 1, overflow = TextOverflow.Ellipsis)
+        rate?.let { Text(it, Modifier.padding(end = 8.dp), color = Muted, style = ThystType.caption) }
         LocalChatSearch.current?.let { TIconButton(TIcon.Search, tr("Find in this chat"), active = it.open, size = 26.dp, iconSize = 13.dp, onClick = it.toggle) }
         if (appearance != null) AppearanceButton(adjusting, onAdjust, 26.dp, null, appearance)
         if (canDock) TIconButton(TIcon.ChatDock, tr("Dock chat beside video"), size = 26.dp, iconSize = 13.dp, onClick = onDock)
@@ -1268,7 +1255,7 @@ private fun ChatBar(
 
 @Composable
 private fun ResizeGrip(left: Boolean, modifier: Modifier) {
-    val color = Accent
+    val color = Muted.copy(alpha = 0.72f)
     Canvas(
         modifier.size(16.dp)
             .pointerHoverIcon(PointerIcon(java.awt.Cursor(if (left) java.awt.Cursor.SW_RESIZE_CURSOR else java.awt.Cursor.SE_RESIZE_CURSOR)))

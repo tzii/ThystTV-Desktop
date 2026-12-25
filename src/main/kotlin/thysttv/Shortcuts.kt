@@ -72,8 +72,8 @@ internal fun ColumnScope.ShortcutSettings(keys: ShortcutKeys, change: (ShortcutK
                     true
                 }, active = waiting == shortcut, compact = true, description = "${shortcut.label}, $name") { waiting = if (waiting == shortcut) null else shortcut }
         }
-        SettingLine()
     }
+    SettingLine()
     FoundSetting(tr("Keys")) {
         Text(tr("Press Delete for no key. The space bar, F11, the arrows, Esc and 1 to 4 for several streams always work."), Modifier.padding(top = 12.dp, bottom = 10.dp),
             color = LocalLook.current.quiet, style = ThystType.caption)

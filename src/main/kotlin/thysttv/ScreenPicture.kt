@@ -1,12 +1,12 @@
 package thysttv
 
 import androidx.compose.foundation.background
-import androidx.compose.foundation.border
 import androidx.compose.foundation.layout.*
 import androidx.compose.material3.Text
 import androidx.compose.runtime.*
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
+import androidx.compose.ui.draw.shadow
 import androidx.compose.ui.semantics.LiveRegionMode
 import androidx.compose.ui.semantics.liveRegion
 import androidx.compose.ui.semantics.semantics
@@ -55,7 +55,7 @@ internal fun PictureNotice(result: PictureResult, gone: () -> Unit) {
     LaunchedEffect(result) { delay(4_000); gone() }
     Popup(Alignment.TopCenter, IntOffset(0, 60)) {
         Row(
-            Modifier.background(look.card, ThystShape.md).border(1.dp, look.outline, ThystShape.md).padding(start = 14.dp, end = 8.dp, top = 6.dp, bottom = 6.dp).semantics { liveRegion = LiveRegionMode.Polite },
+            Modifier.shadow(6.dp, ThystShape.md).background(look.raised, ThystShape.md).padding(start = 14.dp, end = 8.dp, top = 6.dp, bottom = 6.dp).semantics { liveRegion = LiveRegionMode.Polite },
             verticalAlignment = Alignment.CenterVertically, horizontalArrangement = Arrangement.spacedBy(10.dp),
         ) {
             Text(if (result.file != null) tr("Picture saved") else tr("Couldn’t save the picture"), Modifier.heightIn(min = 28.dp).wrapContentHeight(), color = look.text, style = ThystType.body)

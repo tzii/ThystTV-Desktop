@@ -20,7 +20,6 @@ import androidx.compose.foundation.layout.*
 import androidx.compose.foundation.selection.selectable
 import androidx.compose.foundation.selection.selectableGroup
 import androidx.compose.foundation.shape.CircleShape
-import androidx.compose.foundation.shape.RoundedCornerShape
 import androidx.compose.material3.Text
 import androidx.compose.runtime.*
 import androidx.compose.ui.Alignment
@@ -214,9 +213,9 @@ internal fun <T> TSegmentedControl(
             Box(
                 Modifier
                     .then(if (fillWidth) Modifier.weight(1f) else Modifier)
-                    .clip(RoundedCornerShape(6.dp))
+                    .clip(ThystShape.inner)
                     .background(bg)
-                    .then(if (focus) Modifier.border(1.5.dp, look.accent, RoundedCornerShape(6.dp)) else Modifier)
+                    .then(if (focus) Modifier.border(1.5.dp, look.accent, ThystShape.inner) else Modifier)
                     .pointerHoverIcon(PointerIcon.Hand)
                     .selectable(
                         selected = isSelected,
@@ -231,8 +230,8 @@ internal fun <T> TSegmentedControl(
                 Text(
                     label(option),
                     color = if (isSelected) look.text else look.quiet,
-                    style = if (compact) ThystType.caption.copy(fontWeight = if (isSelected) FontWeight.SemiBold else FontWeight.Normal)
-                    else ThystType.label.copy(fontWeight = if (isSelected) FontWeight.SemiBold else FontWeight.Normal),
+                    style = if (compact) ThystType.caption.copy(fontWeight = FontWeight.Medium)
+                    else ThystType.label.copy(fontWeight = FontWeight.Medium),
                     maxLines = 1,
                     overflow = TextOverflow.Ellipsis,
                 )
@@ -395,7 +394,7 @@ internal fun TLiveBadge(
 ) {
     val look = LocalLook.current
     Row(
-        modifier.clip(ThystShape.xs).background(look.control).padding(horizontal = 6.dp, vertical = 2.dp),
+        modifier.padding(horizontal = 2.dp, vertical = 2.dp),
         verticalAlignment = Alignment.CenterVertically,
         horizontalArrangement = Arrangement.spacedBy(5.dp),
     ) {
@@ -514,7 +513,7 @@ internal fun TNavItem(
                 label,
                 Modifier.weight(1f),
                 color = if (selected) look.text else fg,
-                style = ThystType.body.copy(fontWeight = if (selected) FontWeight.Medium else FontWeight.Normal),
+                style = ThystType.body.copy(fontWeight = FontWeight.Medium),
                 maxLines = 1,
                 overflow = TextOverflow.Ellipsis,
             )
@@ -609,8 +608,8 @@ internal fun THint(text: String, below: Boolean = false, content: @Composable ()
     TooltipArea(
         tooltip = {
             Text(
-                text, Modifier.shadow(4.dp, ThystShape.sm).background(look.raised, ThystShape.sm).padding(horizontal = 9.dp, vertical = 5.dp),
-                color = look.text, style = ThystType.caption, maxLines = 1,
+                text, Modifier.widthIn(max = 320.dp).shadow(4.dp, ThystShape.sm).background(look.raised, ThystShape.sm).padding(horizontal = 9.dp, vertical = 6.dp),
+                color = look.text, style = ThystType.caption,
             )
         },
         delayMillis = 450,

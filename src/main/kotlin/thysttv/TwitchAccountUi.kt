@@ -1232,6 +1232,7 @@ private fun AmethystSidebar(
         }
 
         // What isn't a place to watch from stays small at the bottom.
+        HorizontalDivider(Modifier.padding(horizontal = if (expanded) 18.dp else 12.dp, vertical = 6.dp), color = look.text.copy(alpha = .09f))
         val tools: @Composable () -> Unit = {
             THint(downloads) {
                 Box {
@@ -1274,7 +1275,7 @@ private fun SidebarLiveRow(item: HelixItem, spoilerHidden: Boolean, onClick: () 
             .background(onFrame(false, hover))
             .pointerHoverIcon(PointerIcon.Hand)
             .clickable(interactionSource = source, indication = null, role = Role.Button, onClick = onClick)
-            .padding(start = 6.dp, end = 10.dp, top = 5.dp, bottom = 5.dp),
+            .padding(start = 6.dp, end = 10.dp, top = 4.dp, bottom = 4.dp),
         verticalAlignment = Alignment.CenterVertically,
         horizontalArrangement = Arrangement.spacedBy(10.dp),
     ) {
@@ -1369,7 +1370,7 @@ private fun AmethystTopBar(
                         label = if (following) tr("Following") else tr("Follow"),
                         variant = ButtonVariant.Subtle,
                         icon = if (following) TIcon.HeartFilled else TIcon.Heart,
-                        active = following,
+                        active = false,
                         compact = true,
                         description = if (account.followsOnTwitch(subject)) tr("Unfollow on Twitch ↗") else null,
                     ) { account.toggleFollow(subject) }
@@ -1456,8 +1457,10 @@ private fun AmethystTopBar(
                         }
                     }
                     DropdownMenu(accountMenuOpen, { accountMenuOpen = false }) {
-                        DropdownMenuItem({ Text(tr("Signed in as @{0}", user.login), color = Quiet) }, { accountMenuOpen = false }, enabled = false)
-                        HorizontalDivider()
+                        if (viewportWidth < 740.dp) {
+                            DropdownMenuItem({ Text(tr("Signed in as @{0}", user.login), color = Quiet) }, { accountMenuOpen = false }, enabled = false)
+                            HorizontalDivider()
+                        }
                         DropdownMenuItem({ Text(tr("Sign out")) }, { accountMenuOpen = false; account.disconnect() })
                     }
                 }
@@ -1683,7 +1686,12 @@ internal fun TwitchInput(
         cursorBrush = SolidColor(Accent), textStyle = ThystType.body.copy(color = MainText),
         modifier = modifier.height(40.dp).keepTyping().onFocusChanged { focused = it.isFocused }
             .semantics { contentDescription = hint }
-            .clip(ThystShape.sm).background(Ink).border(1.dp, if (focused) Accent else look.outline, ThystShape.sm)
+            .clip(ThystShape.sm).background(look.control)
+            .then(when {
+                focused -> Modifier.border(1.5.dp, Accent, ThystShape.sm)
+                look.light -> Modifier.border(1.dp, look.outline.copy(alpha = 0.45f), ThystShape.sm)
+                else -> Modifier
+            })
             .onPreviewKeyEvent {
                 if (it.type == KeyEventType.KeyDown && (it.key == Key.Enter || it.key == Key.NumPadEnter)) {
                     submit()
@@ -1950,6 +1958,7 @@ private fun CatalogCard(
     }
 
     // The picture carries the card. The pointer gives it a quiet ground, the keyboard a ring.
+    val viewsLabel = item.viewers?.takeUnless { spoilers.title }?.let { tr("{0} views", compactCount(it)) }
     val lift by animateFloatAsState(if (hovered || focused) 1f else 0f, tween(160))
     Column(
         Modifier
@@ -1982,19 +1991,19 @@ private fun CatalogCard(
                 Text(item.title.take(2).uppercase(), color = Accent, style = ThystType.display)
             }
 
-            // One label with all there is to know, away from the corners where streamers put their camera.
-            val kind = when {
-                item.live -> tr("Live").takeIf { spoilers.title || item.viewers == null }
+            // Status and viewer count at top-left, duration or uptime at top-right (both clear of lower webcam corners).
+            val leading = when {
+                item.live -> item.viewers?.takeUnless { spoilers.title }?.let(::compactCount) ?: tr("Live")
                 keeps && item.expiresAt != null -> keptFor(item.expiresAt)
-                item.kind == HelixKind.CLIP -> tr("Clip")
+                item.kind == HelixKind.CLIP -> viewsLabel ?: tr("Clip")
                 item.kind == HelixKind.CHANNEL -> tr("Offline")
-                else -> null
+                else -> viewsLabel
             }
-            val facts = if (spoilers.title) emptyList() else listOfNotNull(
-                item.viewers?.let { if (item.live) compactCount(it) else tr("{0} views", compactCount(it)) }, time,
-            )
-            (listOfNotNull(kind) + facts).joinToString(" · ").takeIf { it.isNotBlank() }?.let {
+            leading?.takeIf { it.isNotBlank() }?.let {
                 TMediaPill(it, Modifier.align(Alignment.TopStart).padding(8.dp), live = item.live)
+            }
+            time?.takeIf { it.isNotBlank() }?.let {
+                TMediaPill(it, Modifier.align(Alignment.TopEnd).padding(8.dp))
             }
         }
 
@@ -2037,17 +2046,36 @@ private fun CatalogCard(
                         maxLines = 2,
                         overflow = TextOverflow.Ellipsis,
                     )
-                    val secondLine = when {
-                        item.kind == HelixKind.STREAM -> listOfNotNull(item.title, item.gameName.ifBlank { null }).joinToString(" · ")
-                        else -> listOfNotNull("@${item.login}".takeIf { item.login.isNotBlank() }, item.gameName.ifBlank { null }).joinToString(" · ")
+                    val author = if (item.kind == HelixKind.STREAM) item.title else "@${item.login}".takeIf { item.login.isNotBlank() }.orEmpty()
+                    val extraViews = if (keeps && item.expiresAt != null && !item.live) viewsLabel else null
+                    val sub = item.gameName.ifBlank { extraViews.orEmpty() }
+                    if (author.isNotBlank()) {
+                        Text(
+                            author,
+                            color = Quiet,
+                            style = ThystType.caption.copy(fontWeight = FontWeight.Medium),
+                            maxLines = 1,
+                            overflow = TextOverflow.Ellipsis,
+                        )
                     }
-                    Text(
-                        secondLine,
-                        color = Quiet,
-                        style = ThystType.caption,
-                        maxLines = 1,
-                        overflow = TextOverflow.Ellipsis,
-                    )
+                    if (sub.isNotBlank()) {
+                        Text(
+                            sub,
+                            color = Quiet,
+                            style = ThystType.caption,
+                            maxLines = 1,
+                            overflow = TextOverflow.Ellipsis,
+                        )
+                    }
+                    if (item.gameName.isNotBlank() && !extraViews.isNullOrBlank()) {
+                        Text(
+                            extraViews,
+                            color = Quiet,
+                            style = ThystType.caption,
+                            maxLines = 1,
+                            overflow = TextOverflow.Ellipsis,
+                        )
+                    }
                 }
             }
 
@@ -2124,8 +2152,11 @@ private fun Spotlight(item: HelixItem, spoilers: SpoilerView, following: Boolean
         ) {
             if (spoilers.thumbnail) SpoilerThumbnailPlaceholder()
             else if (picture != null) Image(picture, null, Modifier.fillMaxSize().scale(1f + .02f * lift), contentScale = ContentScale.Crop, filterQuality = FilterQuality.Medium)
-            val facts = if (spoilers.title) null else listOfNotNull(item.viewers?.let { tr("{0} viewers", compactCount(it)) }, uptime(item.startedAt)).joinToString(" · ")
-            TMediaPill(facts?.ifBlank { null } ?: tr("Live"), Modifier.align(Alignment.TopStart).padding(10.dp), live = true)
+            val viewers = if (spoilers.title) null else item.viewers?.let { tr("{0} viewers", compactCount(it)) }
+            TMediaPill(viewers ?: tr("Live"), Modifier.align(Alignment.TopStart).padding(10.dp), live = true)
+            if (!spoilers.title) uptime(item.startedAt)?.let {
+                TMediaPill(it, Modifier.align(Alignment.TopEnd).padding(10.dp))
+            }
         }
         Column(Modifier.weight(1f), verticalArrangement = Arrangement.spacedBy(14.dp)) {
             Row(verticalAlignment = Alignment.CenterVertically, horizontalArrangement = Arrangement.spacedBy(10.dp)) {

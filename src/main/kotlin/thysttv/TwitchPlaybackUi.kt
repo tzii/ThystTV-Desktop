@@ -4,7 +4,6 @@ import androidx.compose.foundation.background
 import androidx.compose.foundation.horizontalScroll
 import androidx.compose.foundation.layout.*
 import androidx.compose.foundation.rememberScrollState
-import androidx.compose.foundation.shape.RoundedCornerShape
 import androidx.compose.foundation.verticalScroll
 import androidx.compose.material3.LinearProgressIndicator
 import androidx.compose.material3.Text
@@ -16,11 +15,9 @@ import androidx.compose.ui.graphics.Color
 import androidx.compose.ui.semantics.LiveRegionMode
 import androidx.compose.ui.semantics.liveRegion
 import androidx.compose.ui.semantics.semantics
-import androidx.compose.ui.text.font.FontWeight
 import androidx.compose.ui.text.style.TextOverflow
 import androidx.compose.ui.unit.dp
 import androidx.compose.ui.awt.SwingPanel
-import androidx.compose.ui.unit.sp
 import kotlinx.coroutines.CancellationException
 import kotlinx.coroutines.CoroutineScope
 import kotlinx.coroutines.CoroutineStart
@@ -148,39 +145,40 @@ internal fun TwitchPlaybackContent(
                 verticalArrangement = Arrangement.spacedBy(12.dp)) {
                 Row(Modifier.fillMaxWidth(), verticalAlignment = Alignment.CenterVertically,
                     horizontalArrangement = Arrangement.spacedBy(10.dp)) {
-                    LibraryAction(tr("Back"), false, onBack)
+                    TButton(tr("Back"), ButtonVariant.Subtle, icon = TIcon.Back, compact = true, onClick = onBack)
                     Text(
                         when {
                             !settings.spoilerShield -> selection.item.title
                             selection.target.kind == TwitchWatchTarget.Kind.Live -> "@${selection.target.value}"
                             else -> tr("Video title hidden")
                         },
-                        modifier = Modifier.weight(1f), color = playbackText, fontSize = if (wide) 23.sp else 18.sp,
-                        fontWeight = FontWeight.Bold, maxLines = 1, overflow = TextOverflow.Ellipsis,
+                        modifier = Modifier.weight(1f), color = playbackText,
+                        style = if (wide) ThystType.display else ThystType.heading,
+                        maxLines = 1, overflow = TextOverflow.Ellipsis,
                     )
                 }
                 extraControls?.invoke()
-                if (inAppVideo == null) Column(Modifier.fillMaxWidth().clip(RoundedCornerShape(16.dp))
+                if (inAppVideo == null) Column(Modifier.fillMaxWidth().clip(ThystShape.xl)
                     .background(LocalLook.current.card)
                     .padding(if (wide) 22.dp else 14.dp), verticalArrangement = Arrangement.spacedBy(10.dp)) {
-                    Text("THYSTTV   /   TWITCH PLAYER", color = playbackAccent, fontSize = 10.sp,
-                        letterSpacing = 1.3.sp, fontWeight = FontWeight.Bold)
                     Text(state.summary, color = if (state.canRetry) playbackWarning else playbackText,
                         modifier = Modifier.semantics { liveRegion = LiveRegionMode.Polite },
-                        fontSize = if (wide) 23.sp else 18.sp, fontWeight = FontWeight.Bold)
+                        style = if (wide) ThystType.display else ThystType.heading)
                     if (state.phase == TwitchPlayerPhase.Opening)
                         LinearProgressIndicator(Modifier.fillMaxWidth(), color = playbackAccent)
                     Text(state.detail ?: if (selection.target.kind == TwitchWatchTarget.Kind.Live)
                         tr("Video opens in a separate ThystTV window. The chat stays here.")
                     else tr("Video opens in a separate ThystTV window. Twitch video chat replay isn’t available here."),
-                        color = playbackQuiet, fontSize = 14.sp, lineHeight = 19.sp)
-                    if (state.canRetry) LibraryAction(tr("Try the player again"), true, onRetry)
-                    onStartOver?.let { LibraryAction(tr("Start from beginning"), false, it) }
-                    LibraryAction(if (liveSelection) liveBrowserLabel else tr("Open in browser ↗"), false, onOpenBrowser)
+                        color = playbackQuiet, style = ThystType.body)
+                    FlowRow(horizontalArrangement = Arrangement.spacedBy(8.dp), verticalArrangement = Arrangement.spacedBy(8.dp)) {
+                        if (state.canRetry) TButton(tr("Try the player again"), ButtonVariant.Primary, compact = true, onClick = onRetry)
+                        onStartOver?.let { TButton(tr("Start from beginning"), ButtonVariant.Secondary, compact = true, onClick = it) }
+                        TButton(if (liveSelection) liveBrowserLabel else tr("Open in browser ↗"), ButtonVariant.Secondary, compact = true, onClick = onOpenBrowser)
+                    }
                     if (liveSelection) Text(tr("Rewind on twitch.tv depends on the channel and your subscription."),
-                        color = playbackQuiet, fontSize = 12.sp)
+                        color = playbackQuiet, style = ThystType.caption)
                     if (browserError) Text(tr("Couldn’t open your default browser."), color = playbackWarning,
-                        fontSize = 13.sp)
+                        style = ThystType.bodySmall)
                 }
                 if (inAppVideo != null) {
                     // This heavyweight native surface is always a sibling of the controls/chat.
@@ -190,19 +188,19 @@ internal fun TwitchPlaybackContent(
                         horizontalArrangement = Arrangement.spacedBy(7.dp)) {
                         Text(state.summary, color = if (state.canRetry) playbackWarning else playbackQuiet,
                             modifier = Modifier.weight(1f).semantics { liveRegion = LiveRegionMode.Polite },
-                            fontSize = 12.sp, maxLines = 1, overflow = TextOverflow.Ellipsis)
-                        if (state.canRetry) LibraryAction(tr("Retry"), true, onRetry)
-                        onDetach?.let { LibraryAction(tr("Separate window"), false, it) }
-                        onStartOver?.let { LibraryAction(tr("Start over"), false, it) }
-                        LibraryAction(if (liveSelection) liveBrowserLabel else tr("Browser ↗"), false, onOpenBrowser)
+                            style = ThystType.caption, maxLines = 1, overflow = TextOverflow.Ellipsis)
+                        if (state.canRetry) TButton(tr("Retry"), ButtonVariant.Primary, compact = true, onClick = onRetry)
+                        onDetach?.let { TButton(tr("Separate window"), ButtonVariant.Subtle, compact = true, onClick = it) }
+                        onStartOver?.let { TButton(tr("Start over"), ButtonVariant.Subtle, compact = true, onClick = it) }
+                        TButton(if (liveSelection) liveBrowserLabel else tr("Browser ↗"), ButtonVariant.Subtle, compact = true, onClick = onOpenBrowser)
                         onToggleChat?.let {
-                            LibraryAction(if (chat == null) tr("Show chat") else tr("Hide chat"), false, it)
+                            TButton(if (chat == null) tr("Show chat") else tr("Hide chat"), ButtonVariant.Subtle, compact = true, onClick = it)
                         }
                     }
                     val notice = if (browserError) tr("Couldn’t open your default browser.") else state.detail
-                    notice?.let { Text(it, color = playbackWarning, fontSize = 12.sp, maxLines = 1, overflow = TextOverflow.Ellipsis) }
+                    notice?.let { Text(it, color = playbackWarning, style = ThystType.caption, maxLines = 1, overflow = TextOverflow.Ellipsis) }
                 } else if (onToggleChat != null)
-                    LibraryAction(if (chat == null) tr("Show live chat") else tr("Hide live chat"), false, onToggleChat)
+                    TButton(if (chat == null) tr("Show live chat") else tr("Hide live chat"), ButtonVariant.Subtle, compact = true, onClick = onToggleChat)
             }
         }
         if (wide) {
@@ -490,14 +488,14 @@ internal fun TwitchPlaybackUi(
                 extraControls?.invoke()
                 if (!live && !isCatchUp) Row(Modifier.fillMaxWidth().horizontalScroll(rememberScrollState()),
                     horizontalArrangement = Arrangement.spacedBy(7.dp)) {
-                    LibraryAction(if (fullPage) tr("Back to ThystTV player") else tr("Twitch page & chat replay"), false) {
+                    TButton(if (fullPage) tr("Back to ThystTV player") else tr("Twitch page & chat replay"), ButtonVariant.Subtle, compact = true) {
                         fullPage = !fullPage
                     }
                     if (!fullPage) TwitchVodHandoffCopyAction(selection.target.value, latestPosition, user)
                     val offered = folderOffer
                     if (!fullPage && !settings.spoilerShield && !acceptedFolderOffer && offered != null &&
                         offered.usable(latestPosition ?: initialPosition, playerDuration) && resumes.permitsFolder(user)) {
-                        LibraryAction(if (folderBusy) tr("Checking shared position…") else tr("Resume from shared folder"), false) {
+                        TButton(if (folderBusy) tr("Checking shared position…") else tr("Resume from shared folder"), ButtonVariant.Subtle, compact = true) {
                             if (!folderBusy && offered.usable(latestPosition ?: initialPosition, playerDuration)) {
                                 scope.launch {
                                     folderBusy = true

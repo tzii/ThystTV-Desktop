@@ -17,11 +17,6 @@ import androidx.compose.foundation.lazy.LazyColumn
 import androidx.compose.foundation.lazy.items
 import androidx.compose.foundation.lazy.rememberLazyListState
 import androidx.compose.foundation.shape.CircleShape
-import androidx.compose.foundation.shape.RoundedCornerShape
-import androidx.compose.material3.Button
-import androidx.compose.material3.ButtonDefaults
-import androidx.compose.material3.OutlinedTextField
-import androidx.compose.material3.OutlinedTextFieldDefaults
 import androidx.compose.material3.LocalTextStyle
 import androidx.compose.material3.Text
 import androidx.compose.runtime.*
@@ -188,17 +183,16 @@ internal fun TwitchChatContent(
     }
     SideEffect { place.fade?.empty = fades && state.online && state.lines.all { it.id in gone } }
     val striped = settings.chatRows && !place.floats
-    val shape = RoundedCornerShape(14.dp)
-    val panelModifier = if (compact) modifier else modifier.clip(shape).background(LocalLook.current.card)
+    val panelModifier = if (compact) modifier else modifier.clip(ThystShape.xl).background(LocalLook.current.card)
     Column(panelModifier.fillMaxSize().padding(if (compact) 4.dp else 12.dp)) {
         if (!compact) {
             Row(Modifier.fillMaxWidth(), verticalAlignment = Alignment.CenterVertically) {
-                Column(Modifier.weight(1f), verticalArrangement = Arrangement.spacedBy(3.dp)) {
-                    Text(if (composer == null) tr("Live chat, read only") else tr("Live chat"), color = chatQuiet, style = ThystType.overline)
-                    Text(channelName, color = chatPaper, fontSize = 17.sp, fontWeight = FontWeight.SemiBold,
+                Column(Modifier.weight(1f), verticalArrangement = Arrangement.spacedBy(2.dp)) {
+                    Text(channelName, color = chatPaper, style = ThystType.heading,
                         maxLines = 1, overflow = TextOverflow.Ellipsis)
+                    Text(if (composer == null) tr("Live chat, read only") else tr("Live chat"), color = chatQuiet, style = ThystType.caption)
                 }
-                ChatAction(tr("Close"), onClick = onClose)
+                TIconButton(TIcon.Close, tr("Close"), size = 30.dp, iconSize = 15.dp, onClick = onClose)
             }
         }
         if (!compact || !state.online) {
@@ -206,14 +200,14 @@ internal fun TwitchChatContent(
                 horizontalArrangement = Arrangement.spacedBy(6.dp)) {
                 Box(Modifier.size(6.dp).background(if (state.online) chatMint else chatLilac, CircleShape))
                 Text(state.status, Modifier.weight(1f), color = if (state.online) chatMint else chatPaper,
-                    fontSize = 12.sp, lineHeight = 16.sp)
+                    style = ThystType.caption)
                 if (state.stopped) ChatAction(tr("Retry"), onClick = retry)
             }
         }
         if (!compact) Box(Modifier.height(1.dp).fillMaxWidth().background(LocalLook.current.line))
         Box(Modifier.weight(1f).fillMaxWidth()) {
             if (state.lines.isEmpty() && state.online && !compact) {
-                Text(tr("Waiting for new messages…"), Modifier.align(Alignment.Center), fontSize = 13.sp, color = chatQuiet)
+                Text(tr("Waiting for new messages…"), Modifier.align(Alignment.Center), style = ThystType.bodySmall, color = chatQuiet)
             }
             // Index 0 is the newest line. The key preserves the reader's anchor
             // when older messages are in view, without per-message scroll jobs.
@@ -488,7 +482,7 @@ internal fun TwitchChatComposer(
                         size = 30.dp,
                         iconSize = 15.dp,
                         strokeWidth = 2.0f,
-                        shape = RoundedCornerShape(6.dp),
+                        shape = ThystShape.inner,
                         onClick = { if (canSend) submit() },
                     )
                 }
@@ -597,7 +591,7 @@ private fun ChatLineText(
         // Not clickable(), which would put every message between the buttons when moving with the Tab key.
         else Modifier.pointerHoverIcon(PointerIcon.Hand).pointerInput(row) { detectTapGestures { onPick() } }.semantics { onClick(tr("Show {0}", row.author)) { onPick(); true } }
     Column(
-        (if (marked) Modifier.clip(RoundedCornerShape(6.dp)).background(look.accent.copy(alpha = if (named || stands) .3f else .14f)).padding(horizontal = 6.dp, vertical = 3.dp) else Modifier)
+        (if (marked) Modifier.clip(ThystShape.inner).background(look.accent.copy(alpha = if (named || stands) .26f else .12f)).padding(horizontal = 6.dp, vertical = 3.dp) else Modifier)
             .fillMaxWidth().then(click).alpha(if (row.removed) .6f else 1f),
         verticalArrangement = Arrangement.spacedBy(2.dp),
     ) {
@@ -607,25 +601,19 @@ private fun ChatLineText(
         // Without a name it is an answer to something hidden.
         if (quote) row.reply?.takeIf { it.author.isNotEmpty() }?.let { reply ->
             val parentColor = look.readable(Color(defaultNameColor(reply.author) or 0xff000000.toInt()))
-            Row(
-                Modifier.fillMaxWidth().height(IntrinsicSize.Min).then(if (onThread == null) Modifier else Modifier.pointerHoverIcon(PointerIcon.Hand)
+            Text(
+                buildAnnotatedString {
+                    withStyle(SpanStyle(color = parentColor, fontWeight = FontWeight.SemiBold)) { append("↩ @${reply.author} ") }
+                    withStyle(SpanStyle(color = look.quiet)) { append(reply.text) }
+                },
+                Modifier.fillMaxWidth().then(if (onThread == null) Modifier else Modifier.pointerHoverIcon(PointerIcon.Hand)
                     .pointerInput(row) { detectTapGestures { onThread() } }.semantics { onClick(tr("Show the conversation")) { onThread(); true } }).padding(bottom = 1.dp),
-                horizontalArrangement = Arrangement.spacedBy(6.dp),
-                verticalAlignment = Alignment.CenterVertically,
-            ) {
-                Box(Modifier.width(2.dp).fillMaxHeight().clip(ThystShape.pill).background(parentColor.copy(alpha = 0.65f)))
-                Text(
-                    buildAnnotatedString {
-                        withStyle(SpanStyle(color = parentColor, fontWeight = FontWeight.SemiBold)) { append("↩ @${reply.author} ") }
-                        withStyle(SpanStyle(color = look.quiet)) { append(reply.text) }
-                    },
-                    fontSize = (size - 1).sp,
-                    lineHeight = (size + 2).sp,
-                    maxLines = 2,
-                    overflow = TextOverflow.Ellipsis,
-                    style = shadow.copy(textDecoration = null),
-                )
-            }
+                fontSize = (size - 1).sp,
+                lineHeight = (size + 2).sp,
+                maxLines = 2,
+                overflow = TextOverflow.Ellipsis,
+                style = shadow.copy(textDecoration = null),
+            )
         }
         Text(body, Modifier.fillMaxWidth(), inlineContent = inline, color = if (row.notice) chatMint else chatPaper, fontSize = size.sp, lineHeight = (size + 5).sp,
             fontWeight = if (settings.chatBold) FontWeight.SemiBold else null, style = shadow)
@@ -644,11 +632,11 @@ private fun AnnotatedString.Builder.appendWithLinks(text: String, color: Color) 
 
 @Composable
 internal fun ChatAction(label: String, picture: (@Composable () -> Unit)? = null, onClick: () -> Unit) {
-    Row(Modifier.clip(RoundedCornerShape(18.dp)).background(LocalLook.current.let { if (it.light) it.control else it.controlHover })
+    Row(Modifier.clip(ThystShape.sm).background(LocalLook.current.let { if (it.light) it.control else it.controlHover })
         .pointerHoverIcon(PointerIcon.Hand).clickable(role = Role.Button, onClick = onClick)
-        .padding(horizontal = 12.dp, vertical = 9.dp), verticalAlignment = Alignment.CenterVertically, horizontalArrangement = Arrangement.spacedBy(6.dp)) {
+        .padding(horizontal = 10.dp, vertical = 6.dp), verticalAlignment = Alignment.CenterVertically, horizontalArrangement = Arrangement.spacedBy(6.dp)) {
         picture?.invoke()
-        Text(label, color = chatPaper, fontSize = 12.sp, maxLines = 1, fontWeight = FontWeight.SemiBold)
+        Text(label, color = chatPaper, style = ThystType.label, maxLines = 1)
     }
 }
 
