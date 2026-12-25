@@ -1,0 +1,845 @@
+<!DOCTYPE html>
+<html lang="en">
+<head>
+  <meta charset="utf-8">
+  <meta name="viewport" content="width=device-width, initial-scale=1">
+  <title>ThystTV Desktop — Native Twitch player for Windows</title>
+  <meta name="description" content="Watch Twitch streams, recordings, and clips on Windows in a native mpv player with floating chat, live rewind, multi-stream, and Spoiler Shield. No account or browser required.">
+  <meta name="color-scheme" content="dark light">
+  <link rel="preconnect" href="https://fonts.googleapis.com">
+  <link rel="preconnect" href="https://fonts.gstatic.com" crossorigin>
+  <link href="https://fonts.googleapis.com/css2?family=Instrument+Sans:wght@400;500;600;700&family=JetBrains+Mono:wght@500&display=swap" rel="stylesheet">
+  <style>
+    :root {
+      --page: #151417;
+      --frame: #242128;
+      --surface: #1d1c20;
+      --surface-hover: #242227;
+      --control: #2a282e;
+      --control-hover: #38353d;
+      --line: #2b292f;
+      --outline: #5c5863;
+      --text: #f2f0f3;
+      --quiet: #aba7b1;
+      --accent: #c9b8ee;
+      --accent-subtle: #342f3d;
+      --on-accent: #1b181f;
+      --live: #d92b3c;
+      --shadow: 0 24px 64px rgba(0, 0, 0, 0.48);
+      --font-sans: "Instrument Sans", "Segoe UI", system-ui, -apple-system, sans-serif;
+      --font-mono: "JetBrains Mono", Consolas, monospace;
+      --radius-sm: 8px;
+      --radius-lg: 12px;
+      --max-w: 1120px;
+    }
+
+    @media (prefers-color-scheme: light) {
+      :root {
+        --page: #fdfcfb;
+        --frame: #e9e5ea;
+        --surface: #f5f3f5;
+        --surface-hover: #efecef;
+        --control: #ece9ec;
+        --control-hover: #dfdbe0;
+        --line: #e6e2e6;
+        --outline: #8a8590;
+        --text: #1e1b22;
+        --quiet: #5b5661;
+        --accent: #6243a6;
+        --accent-subtle: #e7e0f0;
+        --on-accent: #ffffff;
+        --live: #c92435;
+        --shadow: 0 20px 50px rgba(30, 27, 34, 0.14);
+      }
+    }
+
+    *, *::before, *::after {
+      box-sizing: border-box;
+    }
+
+    html {
+      scroll-behavior: smooth;
+      background: var(--page);
+      color: var(--text);
+      font-family: var(--font-sans);
+      font-size: 16px;
+      line-height: 1.55;
+      -webkit-font-smoothing: antialiased;
+      accent-color: var(--accent);
+    }
+
+    body {
+      margin: 0;
+      background: var(--page);
+      color: var(--text);
+    }
+
+    ::selection {
+      background: var(--accent-subtle);
+      color: var(--text);
+    }
+
+    a {
+      color: inherit;
+      text-decoration-color: var(--outline);
+      text-underline-offset: 3px;
+    }
+
+    a:hover {
+      color: var(--accent);
+      text-decoration-color: var(--accent);
+    }
+
+    :focus-visible {
+      outline: 2px solid var(--accent);
+      outline-offset: 2px;
+    }
+
+    .wrap {
+      width: 100%;
+      max-width: var(--max-w);
+      margin: 0 auto;
+      padding: 0 24px;
+    }
+
+    /* Top navigation */
+    header {
+      border-bottom: 1px solid var(--line);
+    }
+
+    .nav {
+      display: flex;
+      align-items: center;
+      justify-content: space-between;
+      gap: 20px;
+      height: 64px;
+    }
+
+    .brand {
+      display: inline-flex;
+      align-items: center;
+      gap: 10px;
+      font-weight: 600;
+      font-size: 1rem;
+      letter-spacing: -0.015em;
+      text-decoration: none;
+    }
+
+    .brand svg {
+      width: 24px;
+      height: 24px;
+      flex-shrink: 0;
+    }
+
+    .nav-links {
+      display: flex;
+      align-items: center;
+      gap: 24px;
+      font-size: 0.925rem;
+      color: var(--quiet);
+    }
+
+    .nav-links a {
+      text-decoration: none;
+    }
+
+    .nav-links a:hover {
+      color: var(--text);
+    }
+
+    /* Hero */
+    .hero {
+      padding: 64px 0 40px;
+    }
+
+    .hero-head {
+      display: grid;
+      grid-template-columns: minmax(0, 1.35fr) minmax(0, 1fr);
+      gap: 32px 48px;
+      align-items: end;
+      margin-bottom: 40px;
+    }
+
+    h1 {
+      margin: 0;
+      font-size: clamp(2.15rem, 4.4vw, 3.35rem);
+      font-weight: 600;
+      line-height: 1.08;
+      letter-spacing: -0.03em;
+      text-wrap: balance;
+    }
+
+    .hero-aside {
+      display: flex;
+      flex-direction: column;
+      gap: 20px;
+    }
+
+    .lead {
+      margin: 0;
+      color: var(--quiet);
+      font-size: 1.05rem;
+      max-width: 54ch;
+    }
+
+    .actions {
+      display: flex;
+      flex-wrap: wrap;
+      align-items: center;
+      gap: 12px;
+    }
+
+    .btn-primary {
+      display: inline-flex;
+      align-items: center;
+      gap: 8px;
+      padding: 11px 18px;
+      border-radius: var(--radius-sm);
+      background: var(--text);
+      color: var(--page);
+      font-weight: 600;
+      font-size: 0.95rem;
+      text-decoration: none;
+      transition: opacity 160ms ease-out;
+    }
+
+    .btn-primary:hover {
+      color: var(--page);
+      opacity: 0.88;
+    }
+
+    .btn-secondary {
+      display: inline-flex;
+      align-items: center;
+      gap: 8px;
+      padding: 11px 16px;
+      border-radius: var(--radius-sm);
+      background: var(--control);
+      color: var(--text);
+      font-weight: 500;
+      font-size: 0.95rem;
+      text-decoration: none;
+      transition: background-color 160ms ease-out;
+    }
+
+    .btn-secondary:hover {
+      color: var(--text);
+      background: var(--control-hover);
+    }
+
+    .release-facts {
+      margin: 0;
+      display: flex;
+      flex-wrap: wrap;
+      gap: 8px 20px;
+      color: var(--quiet);
+      font-size: 0.875rem;
+      font-variant-numeric: tabular-nums;
+      list-style: none;
+      padding: 0;
+    }
+
+    /* Interactive showcase */
+    .stage {
+      display: flex;
+      flex-direction: column;
+      gap: 14px;
+    }
+
+    .stage-tabs {
+      display: inline-flex;
+      flex-wrap: wrap;
+      gap: 4px;
+      padding: 4px;
+      border-radius: var(--radius-sm);
+      background: var(--surface);
+      width: fit-content;
+      max-width: 100%;
+    }
+
+    .stage-tab {
+      appearance: none;
+      border: 0;
+      background: transparent;
+      color: var(--quiet);
+      font-family: var(--font-sans);
+      font-size: 0.875rem;
+      font-weight: 500;
+      padding: 7px 13px;
+      border-radius: 6px;
+      cursor: pointer;
+      transition: background-color 150ms ease-out, color 150ms ease-out;
+    }
+
+    .stage-tab:hover {
+      color: var(--text);
+      background: var(--control);
+    }
+
+    .stage-tab[aria-selected="true"] {
+      background: var(--control-hover);
+      color: var(--text);
+    }
+
+    .stage-frame {
+      position: relative;
+      border-radius: var(--radius-lg);
+      overflow: hidden;
+      background: var(--frame);
+      box-shadow: var(--shadow);
+      aspect-ratio: 1160 / 750;
+    }
+
+    .stage-frame img {
+      display: block;
+      width: 100%;
+      height: 100%;
+      object-fit: contain;
+      object-position: center;
+    }
+
+    .stage-caption {
+      display: flex;
+      justify-content: space-between;
+      align-items: baseline;
+      gap: 16px;
+      color: var(--quiet);
+      font-size: 0.9rem;
+    }
+
+    .stage-caption p {
+      margin: 0;
+    }
+
+    /* Editorial feature chapters */
+    main section {
+      padding: 72px 0;
+      border-top: 1px solid var(--line);
+    }
+
+    main section:first-child {
+      border-top: 0;
+    }
+
+    .section-title {
+      margin: 0 0 14px;
+      font-size: clamp(1.5rem, 2.6vw, 2.05rem);
+      font-weight: 600;
+      line-height: 1.18;
+      letter-spacing: -0.025em;
+      text-wrap: balance;
+    }
+
+    .section-lead {
+      margin: 0 0 28px;
+      color: var(--quiet);
+      max-width: 62ch;
+      font-size: 1rem;
+    }
+
+    .chapter {
+      display: grid;
+      grid-template-columns: minmax(0, 1fr) minmax(0, 1.15fr);
+      gap: 36px 56px;
+      align-items: center;
+    }
+
+    .chapter.reverse {
+      grid-template-columns: minmax(0, 1.15fr) minmax(0, 1fr);
+    }
+
+    .chapter.reverse .chapter-media {
+      order: -1;
+    }
+
+    .chapter-media {
+      border-radius: var(--radius-lg);
+      overflow: hidden;
+      background: var(--surface);
+      box-shadow: var(--shadow);
+    }
+
+    .chapter-media img {
+      display: block;
+      width: 100%;
+      height: auto;
+    }
+
+    .feature-list {
+      margin: 0;
+      padding: 0;
+      list-style: none;
+      display: grid;
+      gap: 16px;
+    }
+
+    .feature-list li {
+      display: grid;
+      gap: 3px;
+    }
+
+    .feature-list strong {
+      font-weight: 600;
+      font-size: 0.975rem;
+      color: var(--text);
+    }
+
+    .feature-list span {
+      color: var(--quiet);
+      font-size: 0.925rem;
+      max-width: 56ch;
+    }
+
+    /* Shortcuts & quick start */
+    .split-grid {
+      display: grid;
+      grid-template-columns: minmax(0, 1fr) minmax(0, 1fr);
+      gap: 48px 64px;
+      align-items: start;
+    }
+
+    .shortcut-table {
+      width: 100%;
+      border-collapse: collapse;
+      font-size: 0.925rem;
+    }
+
+    .shortcut-table tr {
+      border-bottom: 1px solid var(--line);
+    }
+
+    .shortcut-table td {
+      padding: 10px 0;
+      vertical-align: middle;
+    }
+
+    .shortcut-table td:first-child {
+      width: 40%;
+      padding-right: 16px;
+      white-space: nowrap;
+    }
+
+    .shortcut-table td:last-child {
+      color: var(--quiet);
+    }
+
+    kbd {
+      display: inline-block;
+      padding: 2px 7px;
+      border-radius: 5px;
+      background: var(--control);
+      color: var(--text);
+      font-family: var(--font-mono);
+      font-size: 0.8rem;
+      font-weight: 500;
+      line-height: 1.5;
+    }
+
+    .steps {
+      margin: 0;
+      padding: 0;
+      list-style: none;
+      display: grid;
+      gap: 18px;
+      counter-reset: step;
+    }
+
+    .steps li {
+      display: grid;
+      grid-template-columns: 28px minmax(0, 1fr);
+      gap: 12px;
+      align-items: start;
+      counter-increment: step;
+    }
+
+    .steps li::before {
+      content: counter(step);
+      display: inline-flex;
+      align-items: center;
+      justify-content: center;
+      width: 26px;
+      height: 26px;
+      border-radius: 6px;
+      background: var(--control);
+      color: var(--text);
+      font-size: 0.825rem;
+      font-weight: 600;
+      font-variant-numeric: tabular-nums;
+      margin-top: 1px;
+    }
+
+    .steps strong {
+      display: block;
+      font-weight: 600;
+      margin-bottom: 2px;
+    }
+
+    .steps p {
+      margin: 0;
+      color: var(--quiet);
+      font-size: 0.925rem;
+    }
+
+    code {
+      font-family: var(--font-mono);
+      font-size: 0.85em;
+      background: var(--control);
+      padding: 1px 5px;
+      border-radius: 4px;
+    }
+
+    /* Privacy */
+    .privacy-list {
+      margin: 0;
+      padding: 0;
+      list-style: none;
+      display: grid;
+      grid-template-columns: repeat(2, minmax(0, 1fr));
+      gap: 24px 48px;
+    }
+
+    .privacy-list h3 {
+      margin: 0 0 6px;
+      font-size: 1rem;
+      font-weight: 600;
+    }
+
+    .privacy-list p {
+      margin: 0;
+      color: var(--quiet);
+      font-size: 0.925rem;
+      max-width: 52ch;
+    }
+
+    footer {
+      border-top: 1px solid var(--line);
+      padding: 36px 0 48px;
+      color: var(--quiet);
+      font-size: 0.875rem;
+    }
+
+    .footer-inner {
+      display: flex;
+      flex-wrap: wrap;
+      justify-content: space-between;
+      align-items: center;
+      gap: 16px 32px;
+    }
+
+    .footer-links {
+      display: flex;
+      flex-wrap: wrap;
+      gap: 20px;
+    }
+
+    @media (max-width: 860px) {
+      .hero {
+        padding: 40px 0 32px;
+      }
+
+      .hero-head,
+      .chapter,
+      .chapter.reverse,
+      .split-grid,
+      .privacy-list {
+        grid-template-columns: minmax(0, 1fr);
+      }
+
+      .chapter.reverse .chapter-media {
+        order: 0;
+      }
+
+      main section {
+        padding: 52px 0;
+      }
+    }
+
+    @media (max-width: 540px) {
+      .wrap {
+        padding: 0 16px;
+      }
+
+      .nav-links {
+        gap: 14px;
+        font-size: 0.85rem;
+      }
+
+      .nav-links a:nth-child(2) {
+        display: none;
+      }
+    }
+  </style>
+</head>
+<body>
+  <header>
+    <div class="wrap nav">
+      <a class="brand" href="#">
+        <svg viewBox="0 0 24 24" fill="none" aria-hidden="true">
+          <rect x="2" y="2" width="20" height="20" rx="5.5" fill="currentColor" opacity="0.14"/>
+          <path d="M9.5 7.5L16.5 12L9.5 16.5V7.5Z" fill="var(--accent)"/>
+        </svg>
+        <span>ThystTV Desktop</span>
+      </a>
+      <nav class="nav-links" aria-label="Primary">
+        <a href="#features">Features</a>
+        <a href="#shortcuts">Shortcuts</a>
+        <a href="#privacy">Privacy</a>
+        <a href="https://github.com/tzii/ThystTV-Desktop">GitHub</a>
+      </nav>
+    </div>
+  </header>
+
+  <main>
+    <section class="hero">
+      <div class="wrap">
+        <div class="hero-head">
+          <h1>Watch Twitch on Windows without the browser.</h1>
+          <div class="hero-aside">
+            <p class="lead">
+              A native mpv player for Twitch streams, recordings, and clips with chat floating over the video. Browse, follow channels on your PC, and watch without signing in.
+            </p>
+            <div class="actions">
+              <a class="btn-primary" href="https://github.com/tzii/ThystTV-Desktop/releases/latest">
+                Download for Windows
+              </a>
+              <a class="btn-secondary" href="https://github.com/tzii/ThystTV-Desktop">
+                Source on GitHub
+              </a>
+            </div>
+            <ul class="release-facts" aria-label="Release details">
+              <li>Version 0.8.2 preview</li>
+              <li>Windows x64 portable ZIP</li>
+              <li>Java included</li>
+              <li>AGPL-3.0</li>
+            </ul>
+          </div>
+        </div>
+
+        <div class="stage">
+          <div class="stage-tabs" role="tablist" aria-label="Application screens">
+            <button class="stage-tab" role="tab" aria-selected="true" tabindex="0" data-src="assets/player-live.png" data-alt="ThystTV Desktop live player with rewind bar, transport controls, and docked live chat." data-caption="Native mpv player with live rewind, adaptive quality, and docked or floating chat.">Live player</button>
+            <button class="stage-tab" role="tab" aria-selected="false" tabindex="-1" data-src="assets/following-dark.png" data-alt="Following browse view in Dark theme with live channel spotlight and stream grid." data-caption="Following grid in Dark theme with quick-switch sidebar and local follows.">Following (Dark)</button>
+            <button class="stage-tab" role="tab" aria-selected="false" tabindex="-1" data-src="assets/following-light.png" data-alt="Following browse view in Light theme with crisp surfaces and stream cards." data-caption="Light, Dark, Black, and Windows system themes, while the video stage stays dark.">Following (Light)</button>
+            <button class="stage-tab" role="tab" aria-selected="false" tabindex="-1" data-src="assets/fullscreen-chat.png" data-alt="Fullscreen video with shaded floating chat overlay and auto-hiding controls." data-caption="Fullscreen playback with draggable, resizable floating chat over the video.">Fullscreen chat</button>
+            <button class="stage-tab" role="tab" aria-selected="false" tabindex="-1" data-src="assets/watch-stats.png" data-alt="Local watch statistics dashboard showing watched duration, streak, hourly chart, and top channels." data-caption="Local watch time, streaks, hourly activity, and top channels kept strictly on your PC.">Watch stats</button>
+            <button class="stage-tab" role="tab" aria-selected="false" tabindex="-1" data-src="assets/settings-dark.png" data-alt="Settings page with theme previews, language selector, spoiler shield, and notification switches." data-caption="Instant-apply settings with search, 14 languages, and keyboard shortcut remapping.">Settings</button>
+          </div>
+          <div class="stage-frame">
+            <img id="stage-image" src="assets/player-live.png" alt="ThystTV Desktop live player with rewind bar, transport controls, and docked live chat." width="1160" height="712">
+          </div>
+          <div class="stage-caption">
+            <p id="stage-caption">Native mpv player with live rewind, adaptive quality, and docked or floating chat.</p>
+          </div>
+        </div>
+      </div>
+    </section>
+
+    <section id="features">
+      <div class="wrap chapter">
+        <div>
+          <h2 class="section-title">Live streams, recordings, and up to four channels at once.</h2>
+          <p class="section-lead">
+            Hardware-accelerated mpv playback handles live streams, VODs, clips, and local files with the same controls and resume positions.
+          </p>
+          <ul class="feature-list">
+            <li>
+              <strong>Live rewind and adaptive quality</strong>
+              <span>Switch between Auto quality or any resolution, rewind several minutes in memory or up to four hours on disk, jump back 30 seconds to 5 minutes, and return to live in one click.</span>
+            </li>
+            <li>
+              <strong>Multi-stream stage</strong>
+              <span>Watch up to four live streams side by side in an equal grid or focus layout. Click a tile or press 1 to 4 to switch sound and chat; each tile requests only the resolution its size needs.</span>
+            </li>
+            <li>
+              <strong>VOD chapters, seek previews, and Highlights</strong>
+              <span>Resume where you left off, scrub with storyboard thumbnails and chapter markers, search recorded chat by word or username, and jump straight to the busiest chat moments.</span>
+            </li>
+            <li>
+              <strong>Even sound, captions, and picture controls</strong>
+              <span>Normalize quiet voices and loud spikes with Even sound, toggle closed captions when broadcast, switch Fit/Fill/Stretch, or zoom with Ctrl and the mouse wheel.</span>
+            </li>
+          </ul>
+        </div>
+        <div class="chapter-media">
+          <img src="assets/following-dark.png" alt="ThystTV Desktop Following browse grid with spotlight stream and live sidebar." width="1160" height="750" loading="lazy">
+        </div>
+      </div>
+    </section>
+
+    <section>
+      <div class="wrap chapter reverse">
+        <div>
+          <h2 class="section-title">Chat that floats where you want it and gets out of the way.</h2>
+          <p class="section-lead">
+            Dock chat beside the picture or drag it anywhere over the video, resize it from the corner, and tune its look without leaving the stream.
+          </p>
+          <ul class="feature-list">
+            <li>
+              <strong>Clear, Shade, or Solid over video</strong>
+              <span>Its header bar appears only while your pointer rests on it. Messages can fade after 10 seconds and return when you move the mouse, and the Aa menu adjusts shade, text size, emote size, and the composer live.</span>
+            </li>
+            <li>
+              <strong>7TV, BTTV, and FFZ built in</strong>
+              <span>Animated emotes, channel and personal emotes, badges, and 7TV name paints work out of the box. Click any message to see the author, an emote to inspect its origin, or a reply to read the thread.</span>
+            </li>
+            <li>
+              <strong>Highlights, mutes, and moderation</strong>
+              <span>Highlight keywords or hide words and users locally in every channel, even while signed out. Sign in with a Twitch device code to write, reply, clip, and run moderator commands like <code>/timeout</code> or <code>/ban</code>.</span>
+            </li>
+          </ul>
+        </div>
+        <div class="chapter-media">
+          <img src="assets/fullscreen-chat.png" alt="Fullscreen live stream with floating shaded chat overlay." width="1280" height="720" loading="lazy">
+        </div>
+      </div>
+    </section>
+
+    <section>
+      <div class="wrap chapter">
+        <div>
+          <h2 class="section-title">Spoiler Shield, local downloads, and stats that stay on your PC.</h2>
+          <p class="section-lead">
+            Built for watching tournaments, late-night streams, and local archives without leaking results or data.
+          </p>
+          <ul class="feature-list">
+            <li>
+              <strong>Spoiler Shield</strong>
+              <span>Hide titles, thumbnails, chapters, and video durations globally or per channel and category, with optional 1, 3, or 7 day timers.</span>
+            </li>
+            <li>
+              <strong>Downloads and scheduled recordings</strong>
+              <span>Save VODs, clips, or time ranges with synced chat replay, record a live stream immediately, wait for an offline channel to go live, or automatically record every broadcast of a channel.</span>
+            </li>
+            <li>
+              <strong>Schedule, tray mode, and 14 languages</strong>
+              <span>Browse announced streams with 5-minute reminders, optionally keep ThystTV running in the system tray for notices and recordings, and back up settings, follows, and stats into a single JSON file.</span>
+            </li>
+          </ul>
+        </div>
+        <div class="chapter-media">
+          <img src="assets/watch-stats.png" alt="Watch stats view displaying total watched time, streak, hourly activity bars, and top channels." width="1160" height="750" loading="lazy">
+        </div>
+      </div>
+    </section>
+
+    <section id="shortcuts">
+      <div class="wrap split-grid">
+        <div>
+          <h2 class="section-title">Keyboard shortcuts</h2>
+          <p class="section-lead">
+            Letter shortcuts can be remapped under Settings, Keys. Windows media keys and system media controls work out of the box.
+          </p>
+          <table class="shortcut-table">
+            <tbody>
+              <tr><td><kbd>Space</kbd> <kbd>K</kbd></td><td>Play or pause</td></tr>
+              <tr><td><kbd>J</kbd> <kbd>L</kbd></td><td>Skip back or forward 10 seconds</td></tr>
+              <tr><td><kbd>Up</kbd> <kbd>Down</kbd></td><td>Adjust stream volume</td></tr>
+              <tr><td><kbd>M</kbd></td><td>Mute or unmute</td></tr>
+              <tr><td><kbd>F</kbd> <kbd>F11</kbd></td><td>Toggle fullscreen</td></tr>
+              <tr><td><kbd>I</kbd></td><td>Toggle mini player</td></tr>
+              <tr><td><kbd>S</kbd></td><td>Save a video frame without chat to <code>Pictures\ThystTV</code></td></tr>
+              <tr><td><kbd>1</kbd> to <kbd>4</kbd></td><td>Switch sound and chat in multi-stream</td></tr>
+              <tr><td><kbd>Ctrl</kbd>+<kbd>F</kbd></td><td>Search channels, streams, videos, or paste a Twitch link</td></tr>
+              <tr><td><kbd>Ctrl</kbd>+<kbd>O</kbd></td><td>Open a local video file</td></tr>
+            </tbody>
+          </table>
+        </div>
+
+        <div>
+          <h2 class="section-title">Start on Windows</h2>
+          <p class="section-lead">
+            No installer required. Extract the portable archive anywhere and launch.
+          </p>
+          <ol class="steps">
+            <li>
+              <div>
+                <strong>Download and extract the ZIP</strong>
+                <p>Grab the latest Windows x64 archive from GitHub Releases and extract all files. The Java runtime is already included.</p>
+              </div>
+            </li>
+            <li>
+              <div>
+                <strong>Open <code>Start-ThystTV.cmd</code></strong>
+                <p>Windows warns once because preview builds are unsigned; untick the prompt checkbox and choose Run.</p>
+              </div>
+            </li>
+            <li>
+              <div>
+                <strong>Pick a stream or paste a Twitch link</strong>
+                <p>Browse Popular or Games, follow channels locally on your PC, or sign in with a Twitch code whenever you want to chat or clip.</p>
+              </div>
+            </li>
+          </ol>
+        </div>
+      </div>
+    </section>
+
+    <section id="privacy">
+      <div class="wrap">
+        <h2 class="section-title">What leaves your PC</h2>
+        <p class="section-lead">
+          There is no ThystTV server, analytics, or telemetry. Everything optional can be turned off individually in Settings.
+        </p>
+        <ul class="privacy-list">
+          <li>
+            <h3>Local storage only</h3>
+            <p>Follows, searches, history, watch stats, VOD resume positions, and settings stay in <code>%LOCALAPPDATA%\ThystTV-Preview</code>. Live rewind disk caches are deleted when you leave a stream.</p>
+          </li>
+          <li>
+            <h3>Encrypted optional sign-in</h3>
+            <p>ThystTV never sees your Twitch password. Permissions for reading chat, sending messages, and moderating are separate opt-in checkboxes, and saved tokens are encrypted for your Windows account.</p>
+          </li>
+          <li>
+            <h3>Third-party chat services</h3>
+            <p>7TV, BTTV, FFZ, and Robotty recent-messages are contacted only for emotes, styles, and chat history. Each service—and 7TV name colors on their own—can be switched off in Settings.</p>
+          </li>
+          <li>
+            <h3>Optional ad blocking and updates</h3>
+            <p>Ad blocking is off by default and uses public playlist servers (or your own proxy) when enabled. GitHub is contacted only when you click Check for updates or opt into the weekly check.</p>
+          </li>
+        </ul>
+      </div>
+    </section>
+  </main>
+
+  <footer>
+    <div class="wrap footer-inner">
+      <span>ThystTV Desktop is free software under the GNU Affero General Public License v3.0. Not affiliated with Twitch.</span>
+      <div class="footer-links">
+        <a href="https://github.com/tzii/ThystTV-Desktop/releases">Releases</a>
+        <a href="https://github.com/tzii/ThystTV-Desktop">Repository</a>
+        <a href="https://github.com/tzii/ThystTV">ThystTV for Android</a>
+        <a href="https://github.com/tzii/ThystTV-Desktop/blob/main/LICENSE">AGPL-3.0 License</a>
+      </div>
+    </div>
+  </footer>
+
+  <script>
+    const tabs = Array.from(document.querySelectorAll('.stage-tab'));
+    const image = document.getElementById('stage-image');
+    const caption = document.getElementById('stage-caption');
+
+    function activate(tab) {
+      tabs.forEach((item) => {
+        const active = item === tab;
+        item.setAttribute('aria-selected', String(active));
+        item.tabIndex = active ? 0 : -1;
+      });
+      image.src = tab.dataset.src;
+      image.alt = tab.dataset.alt;
+      caption.textContent = tab.dataset.caption;
+    }
+
+    tabs.forEach((tab, index) => {
+      tab.addEventListener('click', () => activate(tab));
+      tab.addEventListener('keydown', (event) => {
+        if (event.key !== 'ArrowRight' && event.key !== 'ArrowLeft') return;
+        event.preventDefault();
+        const next = tabs[(index + (event.key === 'ArrowRight' ? 1 : -1) + tabs.length) % tabs.length];
+        next.focus();
+        activate(next);
+      });
+    });
+  </script>
+</body>
+</html>
