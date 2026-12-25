@@ -45,6 +45,25 @@ class RewindDiskTest {
         assertTrue(trim.left(LiveWindow(0, now, paused)).startMillis <= paused)
     }
 
+    /** Around ads the player can't always tell how far it has loaded. Nobody seems to be behind then. */
+    @Test fun whatIsBeingWatchedStaysWhileThePlayerDoesNotKnowTheEnd() {
+        val disk = RewindDisk(30 * 60_000L, Files.createTempDirectory("thysttv-rewind").also { it.toFile().deleteOnExit() }) {}
+        var now = 0L
+        fun follow(position: Long?, valid: Boolean = true): LiveWindow {
+            now += 500
+            val at = position ?: now
+            return disk.follow(now, now * rate, LiveWindow(0, if (valid) now else at, at, valid = valid))
+        }
+        repeat(20 * 120) { follow(null) }
+        val paused = now
+        repeat(45 * 120) { follow(paused) }
+        repeat(10 * 120) { follow(paused, valid = false) }
+        assertTrue(follow(paused).startMillis < paused - 30_000)
+        // Back at the newest part, the old one goes again.
+        repeat(120) { follow(null) }
+        assertEquals(30.0, follow(null).availableMillis / 60_000.0, .5)
+    }
+
     @Test fun aStalledStreamDoesNotAge() {
         val trim = RewindTrim(30 * 60_000L)
         var now = 0L

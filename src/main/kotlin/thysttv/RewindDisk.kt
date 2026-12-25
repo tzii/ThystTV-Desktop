@@ -37,7 +37,7 @@ internal class RewindTrim(private val keepMillis: Long) {
     var cut = 0L
         private set
 
-    fun update(now: Long, size: Long, behindMillis: Long, room: Boolean = true) {
+    fun update(now: Long, size: Long, behindMillis: Long, room: Boolean = true, hold: Boolean = false) {
         // Video arrives in parts of some seconds, so the time since the last part counts, and not only since the last look.
         if (grewAt < 0) grewAt = now
         if (size > lastSize) {
@@ -46,6 +46,7 @@ internal class RewindTrim(private val keepMillis: Long) {
         }
         lastSize = size
         if (active - (marks.lastOrNull()?.at ?: -EVERY) >= EVERY) marks += Mark(active, size)
+        if (hold) return
         val keep = maxOf(if (room) keepMillis else minOf(keepMillis, SHORT), behindMillis + SPARE)
         while (marks.isNotEmpty() && marks.first().at < active - keep) marks.removeFirst().let { cut = it.size; cutAt = it.at }
     }
@@ -71,12 +72,16 @@ internal class RewindDisk(
 ) {
     private val trim = RewindTrim(keepMillis)
     private var asked = 0L
+    /** How far behind the viewer was when the player last knew, or null if it never did. */
+    private var behind: Long? = null
     @Volatile private var low = false
     @Volatile private var refused = false
 
     /** [size] is how much the player wrote so far. */
     fun follow(now: Long, size: Long, window: LiveWindow): LiveWindow {
-        trim.update(now, size, window.behindMillis, room = !low)
+        if (window.valid) behind = window.behindMillis
+        // Without an end nobody seems to be behind, and what is being watched would go. On a full disk it can't wait.
+        trim.update(now, size, behind ?: 0, room = !low, hold = !window.valid && behind != null && !low)
         val until = trim.cut / BLOCK * BLOCK
         // Not for every few seconds of video.
         if (!refused && until - asked >= step) {
