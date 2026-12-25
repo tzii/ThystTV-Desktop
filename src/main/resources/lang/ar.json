@@ -1031,5 +1031,6 @@
 "Volume of {0}, {1} percent": "مستوى صوت {0}، {1} بالمئة",
 "Reset stream volumes": "إعادة ضبط مستويات صوت البثوث",
 "{0}, chat": "{0}، المحادثة",
-"{0}, with sound": "{0}، مع الصوت"
+"{0}, with sound": "{0}، مع الصوت",
+"No chat was saved for this part of the stream.": "لم تُحفظ محادثة لهذا الجزء من البث."
 }

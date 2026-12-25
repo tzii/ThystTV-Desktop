@@ -1031,5 +1031,6 @@
 "Volume of {0}, {1} percent": "{0} ses düzeyi, yüzde {1}",
 "Reset stream volumes": "Yayın ses düzeylerini sıfırla",
 "{0}, chat": "{0}, sohbet",
-"{0}, with sound": "{0}, sesli"
+"{0}, with sound": "{0}, sesli",
+"No chat was saved for this part of the stream.": "Yayının bu bölümü için sohbet kaydedilmedi."
 }

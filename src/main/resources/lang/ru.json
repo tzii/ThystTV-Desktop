@@ -1031,5 +1031,6 @@
 "Volume of {0}, {1} percent": "Громкость {0}, {1} процентов",
 "Reset stream volumes": "Сбросить громкость трансляций",
 "{0}, chat": "{0}, чат",
-"{0}, with sound": "{0}, со звуком"
+"{0}, with sound": "{0}, со звуком",
+"No chat was saved for this part of the stream.": "Для этой части трансляции чат не сохранился."
 }

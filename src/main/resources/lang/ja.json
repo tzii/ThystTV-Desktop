@@ -1031,5 +1031,6 @@
 "Volume of {0}, {1} percent": "{0}の音量、{1}パーセント",
 "Reset stream volumes": "配信の音量をリセット",
 "{0}, chat": "{0}、チャット",
-"{0}, with sound": "{0}、音声あり"
+"{0}, with sound": "{0}、音声あり",
+"No chat was saved for this part of the stream.": "配信のこの部分のチャットは保存されていません。"
 }

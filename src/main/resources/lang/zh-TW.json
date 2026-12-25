@@ -1031,5 +1031,6 @@
 "Volume of {0}, {1} percent": "{0} 的音量，百分之 {1}",
 "Reset stream volumes": "重設各直播音量",
 "{0}, chat": "{0}，聊天室",
-"{0}, with sound": "{0}，有聲音"
+"{0}, with sound": "{0}，有聲音",
+"No chat was saved for this part of the stream.": "這段直播沒有儲存聊天室訊息。"
 }

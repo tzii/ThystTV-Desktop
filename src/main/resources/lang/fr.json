@@ -1031,5 +1031,6 @@
 "Volume of {0}, {1} percent": "Volume de {0}, {1} pour cent",
 "Reset stream volumes": "Réinitialiser le volume des streams",
 "{0}, chat": "{0}, chat",
-"{0}, with sound": "{0}, avec le son"
+"{0}, with sound": "{0}, avec le son",
+"No chat was saved for this part of the stream.": "Aucun chat n’a été enregistré pour cette partie du stream."
 }

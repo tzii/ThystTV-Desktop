@@ -1031,5 +1031,6 @@
 "Volume of {0}, {1} percent": "Lautstärke von {0}, {1} Prozent",
 "Reset stream volumes": "Stream-Lautstärken zurücksetzen",
 "{0}, chat": "{0}, Chat",
-"{0}, with sound": "{0}, mit Ton"
+"{0}, with sound": "{0}, mit Ton",
+"No chat was saved for this part of the stream.": "Für diesen Teil des Streams wurde kein Chat gespeichert."
 }

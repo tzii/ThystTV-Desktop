@@ -59,7 +59,7 @@ class NativeTwitchTest {
         timeline.update("""{"cache-end":15.0,"seekable-ranges":[{"start":0.0,"end":15.0}]}""", 1_000)
         now += 1_000
         for (state in listOf("""{"cache-end":86990.0,"seekable-ranges":[{"start":0.0,"end":86990.0}]}""", """{"seekable-ranges":[{"start":0.0,"end":86990.0}]}"""))
-            assertEquals(LiveWindow(1_000, 2_000, 2_000), timeline.update(state, 2_000))
+            assertEquals(LiveWindow(1_000, 2_000, 2_000, valid = false), timeline.update(state, 2_000))
     }
 
     @Test fun aShortRewindKeepsTheWholeWindow() {

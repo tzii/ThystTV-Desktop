@@ -12,12 +12,20 @@ import java.net.URI
 import java.net.http.HttpClient
 import java.time.Duration
 import java.time.Instant
+import java.util.concurrent.atomic.AtomicLong
 import kotlin.random.Random
 
 private val ircOrigin = URI("wss://irc-ws.chat.twitch.tv")
 private val ircLogin = Regex("[a-z0-9_]{1,25}")
 private const val IRC_LINES = 300
 private val roomModes = listOf("slow", "followers-only", "subs-only", "emote-only", "r9k")
+private val ircRoomRun = AtomicLong()
+
+internal sealed interface ChatModerationEvent {
+    data class DeleteMessage(val id: String) : ChatModerationEvent
+    data class ClearUser(val userId: String) : ChatModerationEvent
+    data object ClearRoom : ChatModerationEvent
+}
 
 /** "45 s", "10 min", "2 h" or "7 days". */
 internal fun spokenSeconds(seconds: Long): String = when {
@@ -74,7 +82,12 @@ private fun unescapeTag(value: String): String {
  * One room's visible messages. A deleted message stays known, so a late copy can't bring it back. With [keepRemoved]
  * it also stays in the list, marked, and timeouts and bans are announced.
  */
-internal class IrcRoom(private val channel: String, private val keepRemoved: Boolean = false) {
+internal class IrcRoom(
+    private val channel: String,
+    private val keepRemoved: Boolean = false,
+    private val onModeration: (ChatModerationEvent) -> Unit = {},
+) {
+    private val runId = ircRoomRun.incrementAndGet()
     private val rows = ArrayDeque<TwitchChatLine>()
     private val seen = LinkedHashSet<String>()
     private var notices = 0L
@@ -106,7 +119,7 @@ internal class IrcRoom(private val channel: String, private val keepRemoved: Boo
             "PRIVMSG" -> line(message)?.let(::add) == true
             "USERNOTICE" -> {
                 val text = chatText(message.tags["system-msg"].orEmpty()).trim()
-                val id = message.tags["id"]?.takeIf { it.length in 1..160 } ?: "notice-${notices++}"
+                val id = message.tags["id"]?.takeIf { it.length in 1..160 } ?: "notice-$runId-${notices++}"
                 val announced = text.isNotEmpty() &&
                     add(TwitchChatLine("system:$id", "", "", text, sentAt(message), null, null, notice = true, passing = message.tags["msg-id"] != "announcement"))
                 val typed = message.params.size > 1 && line(message)?.let(::add) == true
@@ -115,14 +128,18 @@ internal class IrcRoom(private val channel: String, private val keepRemoved: Boo
             "CLEARMSG" -> {
                 val id = message.tags["target-msg-id"] ?: return false
                 seen.add(id)
+                onModeration(ChatModerationEvent.DeleteMessage(id))
                 rows.takeAway(keepRemoved) { it.id == id }
             }
             "CLEARCHAT" -> {
-                if (message.params.size < 2) rows.takeAway(keepRemoved) { true } or announce(message, tr("A moderator cleared the chat."))
-                else {
+                if (message.params.size < 2) {
+                    onModeration(ChatModerationEvent.ClearRoom)
+                    rows.takeAway(keepRemoved) { true } or announce(message, tr("A moderator cleared the chat."))
+                } else {
                     val user = message.tags["target-user-id"]?.takeIf { it.isNotEmpty() } ?: return false
                     val name = chatName(message.params[1]) ?: return false
                     val seconds = message.tags["ban-duration"]?.toLongOrNull()
+                    onModeration(ChatModerationEvent.ClearUser(user))
                     rows.takeAway(keepRemoved) { it.userId == user } or
                         announce(message, if (seconds == null) tr("{0} was banned.", name) else tr("{0} was timed out for {1}.", name, spokenSeconds(seconds)))
                 }
@@ -138,7 +155,7 @@ internal class IrcRoom(private val channel: String, private val keepRemoved: Boo
     }
 
     private fun announce(message: IrcMessage, text: String) = keepRemoved &&
-        add(TwitchChatLine("notice-${notices++}", "", "", text, sentAt(message), null, null, notice = true))
+        add(TwitchChatLine("notice-$runId-${notices++}", "", "", text, sentAt(message), null, null, notice = true))
 
     private fun sentAt(message: IrcMessage): Instant? =
         message.tags["tmi-sent-ts"]?.toLongOrNull()?.takeIf { it in 1..253_402_300_799_000L }?.let(Instant::ofEpochMilli)
@@ -216,13 +233,14 @@ internal fun anonymousChat(
     pongMillis: Long = 10_000L,
     retryMillis: Long = 1_000L,
     keepRemoved: Boolean = false,
+    onModeration: (ChatModerationEvent) -> Unit = {},
 ): Flow<TwitchChatState> = channelFlow {
     val channel = login.lowercase()
     if (!ircLogin.matches(channel)) {
         send(TwitchChatState(tr("Channel unavailable."), stopped = true))
         return@channelFlow
     }
-    val room = IrcRoom(channel, keepRemoved)
+    val room = IrcRoom(channel, keepRemoved, onModeration)
     fun state(status: String, online: Boolean = false, stopped: Boolean = false) = TwitchChatState(status, room.snapshot(), online, stopped, room.rules())
     var failures = 0
     var started = false

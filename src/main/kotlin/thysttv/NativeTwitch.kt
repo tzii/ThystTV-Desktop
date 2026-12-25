@@ -30,6 +30,7 @@ import kotlinx.coroutines.coroutineScope
 import kotlinx.coroutines.delay
 import kotlinx.coroutines.flow.MutableStateFlow
 import kotlinx.coroutines.flow.StateFlow
+import kotlinx.coroutines.flow.onEach
 import kotlinx.coroutines.launch
 import kotlinx.coroutines.withTimeoutOrNull
 import kotlinx.serialization.json.*
@@ -83,10 +84,15 @@ internal data class LiveWindow(
     val startMillis: Long = 0, val endMillis: Long = 0, val positionMillis: Long = 0,
     /** The viewer went back and hasn't caught up since, however little that was. */
     val wentBack: Boolean = false,
+    /** False when the player didn't say how far it has loaded. */
+    val valid: Boolean = true,
 ) {
     val availableMillis get() = (endMillis - startMillis).coerceAtLeast(0)
     val behindMillis get() = (endMillis - positionMillis).coerceIn(0, availableMillis)
     val atLive get() = behindMillis < AT_LIVE && !wentBack
+
+    /** Whether the chat follows the video. [before] says whether it did until now, so that it doesn't go back and forth near the end. */
+    fun rewound(before: Boolean): Boolean = if (before) wentBack || behindMillis >= LiveChatRewind.EXIT_REWIND_MS else !atLive
 
     /** Stay far enough from the newest data that playback doesn't immediately stall. */
     fun target(behind: Long): Long = (endMillis - behind.coerceAtLeast(LIVE_SLACK)).coerceAtLeast(startMillis)
@@ -136,7 +142,7 @@ internal class LiveTimeline(private val clock: () -> Long = { System.nanoTime() 
         last = position
         lastAt = now
         val root = try { state?.let(Json::parseToJsonElement) as? JsonObject } catch (_: IllegalArgumentException) { null }
-            ?: return LiveWindow(position, position, position)
+            ?: return LiveWindow(position, position, position, wentBack, valid = false)
         fun JsonObject.millis(key: String) = (get(key) as? JsonPrimitive)?.doubleOrNull?.let { (it * 1000).toLong() }
         val range = (root["seekable-ranges"] as? JsonArray).orEmpty().mapNotNull { it as? JsonObject }
             .filter { (it.millis("start") ?: Long.MAX_VALUE) <= position }.maxByOrNull { it.millis("start") ?: 0 }
@@ -150,7 +156,7 @@ internal class LiveTimeline(private val clock: () -> Long = { System.nanoTime() 
             // Right after a seek the player still reports the place it is leaving.
             if (now - soughtAt > 3_000 && end - position < LiveWindow.CAUGHT_UP) wentBack = false
         }
-        return LiveWindow(start, end ?: position, position, wentBack)
+        return LiveWindow(start, end ?: position, position, wentBack, valid = end != null)
     }
 
     private companion object {
@@ -644,6 +650,8 @@ internal fun NativeTwitchChat(
     settings: DesktopSettings,
     modifier: Modifier = Modifier,
     now: ChannelNow? = null,
+    /** When rewinding a live stream, replays buffered chat from this window instead of spoiling live chat. */
+    liveWindow: LiveWindow? = null,
     /** Opens Twitch's own chat, the only place where a viewer can vote. */
     onTwitchChat: () -> Unit = {},
     onRaid: (ChannelEvent.Raid) -> Unit = {},
@@ -653,10 +661,28 @@ internal fun NativeTwitchChat(
     val people = chatPeople(settings)
     var attempt by remember(play) { mutableIntStateOf(0) }
     var state by remember(play, attempt) { mutableStateOf(TwitchChatState(if (play.live) tr("Connecting…") else tr("Loading chat…"))) }
+    val late by rememberUpdatedState(settings.chatDelay)
+    val chatRewind = remember(play) { if (play.live) LiveChatRewind(delay = { late * 1_000L }) else null }
+    var rewindRevision by remember(play) { mutableIntStateOf(0) }
     if (play.live) {
-        val late by rememberUpdatedState(settings.chatDelay)
         LaunchedEffect(item.login, attempt, settings.removedMessages) {
-            anonymousChat(item.login, keepRemoved = settings.removedMessages, history = { if (settings.recentMessages) recentMessages(it) else emptyList() }).later { late * 1_000L }.collect { state = it }
+            chatRewind?.resetConnection(settings.removedMessages)
+            anonymousChat(
+                item.login,
+                keepRemoved = settings.removedMessages,
+                history = { if (settings.recentMessages) recentMessages(it) else emptyList() },
+                onModeration = { event -> chatRewind?.enqueueModeration(event) },
+            ).onEach {
+                // When it was really written. The rewound chat adds the delay itself.
+                chatRewind?.ingest(it, settings.removedMessages)
+                rewindRevision++
+            }.later { late * 1_000L }.collect { state = it }
+        }
+        LaunchedEffect(chatRewind, liveWindow) {
+            if (chatRewind != null) {
+                if (liveWindow != null) chatRewind.sync(liveWindow) else chatRewind.clearWindow()
+                rewindRevision++
+            }
         }
     } else {
         val video = if (play.clip) item.sourceVodId else item.id
@@ -672,20 +698,25 @@ internal fun NativeTwitchChat(
             }
         }
     }
+    val rewound = play.live && liveWindow != null && chatRewind?.isRewound(liveWindow) == true
+    val shown = remember(state, liveWindow, rewindRevision, chatRewind, late) {
+        chatRewind?.snapshot(state, liveWindow) ?: state
+    }
     val composing = remember(play) { ChatComposing() }
-    val writer = session?.takeIf { play.live && CHAT_WRITE_SCOPE in it.scopes && item.broadcasterId.isNotBlank() }
+    val writer = session?.takeIf { play.live && !rewound && CHAT_WRITE_SCOPE in it.scopes && item.broadcasterId.isNotBlank() }
     Column(modifier.fillMaxSize()) {
-        if (now != null) ChannelCards(now, settings.voteCards, onRaid, modifier = Modifier.padding(horizontal = 4.dp), onVote = onTwitchChat)
+        if (now != null && !rewound) ChannelCards(now, settings.voteCards, onRaid, modifier = Modifier.padding(horizontal = 4.dp), onVote = onTwitchChat)
         // Another channel starts without the viewer who was looked up in this one.
         key(item.login) { TwitchChatContent(
-            state, item.login, {}, { attempt++ }, Modifier.weight(1f),
+            shown, item.login, {}, { attempt++ }, Modifier.weight(1f),
             // Recorded timestamps would show how far the video goes.
             settings.copy(timestamps = settings.timestamps && (play.live || !settings.spoilerShield)), compact = true,
             composer = writer?.let { account -> {
-                OwnChatComposer(account, item.broadcasterId, state, assets, people, settings, composing)
+                OwnChatComposer(account, item.broadcasterId, shown, assets, people, settings, composing)
             } },
             assets = assets, people = people, me = session?.login, composing = composing.takeIf { writer != null },
             moderator = rememberModerator(writer, item.broadcasterId),
+            replay = !play.live || rewound,
         ) }
     }
 }

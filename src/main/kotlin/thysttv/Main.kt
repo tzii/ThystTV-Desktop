@@ -1355,7 +1355,8 @@ fun main(args: Array<String>) {
                                 twitch != null -> { modifier ->
                                     NativeTwitchChat(twitch.play, twitchAccount.session,
                                         positions?.takeIf { active }, settings.copy(spoilerShield = shielded), modifier,
-                                        channelNow, onTwitchChat = { twitchChat.show(twitch.play.item.login) }) { twitchAccount.play(it.target()) }
+                                        channelNow, liveWindow = twitch.window.takeIf { twitch.play.live && active },
+                                        onTwitchChat = { twitchChat.show(twitch.play.item.login) }) { twitchAccount.play(it.target()) }
                                 }
                                 replay != null -> { modifier ->
                                     ImportedChatReplayPanel(replay,
@@ -1389,6 +1390,19 @@ fun main(args: Array<String>) {
                                     currentTwitchItem?.gameName?.ifBlank { null },
                                     duration.takeIf { it > 0 }?.let(::timeLabel),
                                 ).joinToString(" · ").ifBlank { null }
+                            }
+                            var liveRewound by remember(twitch) { mutableStateOf(false) }
+                            var lastRewindBehind by remember(twitch) { mutableLongStateOf(0L) }
+                            if (twitch?.play?.live == true && active) {
+                                LaunchedEffect(twitch.window) {
+                                    val w = twitch.window
+                                    if (w.valid) {
+                                        liveRewound = w.rewound(liveRewound)
+                                        if (liveRewound) lastRewindBehind = w.behindMillis
+                                    }
+                                }
+                            } else {
+                                liveRewound = false
                             }
                             var showInfo by remember(twitch) { mutableStateOf(false) }
                             if (showInfo && currentTwitchItem != null) ChannelInfoDialog(
@@ -1488,7 +1502,14 @@ fun main(args: Array<String>) {
                                         dismiss = dismiss,
                                     )
                                 } },
-                                chatFooterText = if (twitch != null && !twitch.play.live && !shielded && duration > 0) tr("Synced to {0}", timeLabel(position)) else null,
+                                chatFooterText = when {
+                                    twitch != null && !twitch.play.live && !shielded && duration > 0 -> tr("Synced to {0}", timeLabel(position))
+                                    liveRewound -> {
+                                        val seconds = lastRewindBehind / 1000
+                                        tr("Synced to {0}", "−${seconds / 60}:${(seconds % 60).toString().padStart(2, '0')}")
+                                    }
+                                    else -> null
+                                },
                                 chapters = if (twitch != null && !shielded) twitch.chapters.map { it.title to it.positionMillis } else emptyList(),
                                 onChapter = if (twitch != null) ({ seekVideo(it) }) else null,
                                 seekPreviews = twitch?.previews,
@@ -1500,7 +1521,7 @@ fun main(args: Array<String>) {
                                     ({ rewindLocalFeed() }) else null,
                                 onDvrLive = if (activeDvr != null && current.replay != null)
                                     ({ returnToLocalLive() }) else null,
-                                liveChatTitle = if (twitch != null) (if (twitch.play.live) tr("Live chat") else tr("Chat replay"))
+                                liveChatTitle = if (twitch != null) (if (twitch.play.live && !liveRewound) tr("Live chat") else tr("Chat replay"))
                                     else if (importedChat != null) tr("Chat replay")
                                     else selectedRoom?.let { "Live · ${it.login}" },
                                 onEnableLiveChat = if (selectedRoom != null && !enableRoom && importedChat == null)

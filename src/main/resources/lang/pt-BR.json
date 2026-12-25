@@ -1031,5 +1031,6 @@
 "Volume of {0}, {1} percent": "Volume de {0}, {1} por cento",
 "Reset stream volumes": "Redefinir volumes das lives",
 "{0}, chat": "{0}, chat",
-"{0}, with sound": "{0}, com som"
+"{0}, with sound": "{0}, com som",
+"No chat was saved for this part of the stream.": "Nenhum chat foi salvo para esta parte da transmissão."
 }
