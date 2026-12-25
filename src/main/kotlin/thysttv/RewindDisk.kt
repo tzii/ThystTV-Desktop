@@ -31,15 +31,19 @@ internal class RewindTrim(private val keepMillis: Long) {
     private val marks = ArrayDeque<Mark>()
     private var active = 0L
     private var lastSize = 0L
-    private var lastAt = -1L
+    private var grewAt = -1L
     private var cutAt = -1L
     /** Everything in the file before this isn't needed any more. */
     var cut = 0L
         private set
 
     fun update(now: Long, size: Long, behindMillis: Long, room: Boolean = true) {
-        if (lastAt >= 0 && size > lastSize) active += (now - lastAt).coerceIn(0, 5_000)
-        lastAt = now
+        // Video arrives in parts of some seconds, so the time since the last part counts, and not only since the last look.
+        if (grewAt < 0) grewAt = now
+        if (size > lastSize) {
+            active += (now - grewAt).coerceIn(0, 5_000)
+            grewAt = now
+        }
         lastSize = size
         if (active - (marks.lastOrNull()?.at ?: -EVERY) >= EVERY) marks += Mark(active, size)
         val keep = maxOf(if (room) keepMillis else minOf(keepMillis, SHORT), behindMillis + SPARE)

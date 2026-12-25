@@ -26,6 +26,15 @@ class RewindDiskTest {
         assertTrue(left.availableMillis > 29 * 60_000L)
     }
 
+    /** Twitch sends about two seconds of video at once, so the file doesn't grow at most looks at it. */
+    @Test fun videoThatArrivesInPartsAgesAsFastAsItPlays() {
+        val trim = RewindTrim(30 * 60_000L)
+        var now = 0L
+        repeat(60 * 120) { now += 500; trim.update(now, now / 2_000 * 2_000 * rate, 0) }
+        assertEquals(30.0, (now - trim.cut / rate) / 60_000.0, .3)
+        assertTrue(trim.left(LiveWindow(0, now, now)).startMillis * rate >= trim.cut, "Nothing that is gone can be chosen")
+    }
+
     @Test fun whatIsBeingWatchedStays() {
         val trim = RewindTrim(30 * 60_000L)
         var now = 0L
@@ -42,6 +51,9 @@ class RewindDiskTest {
         repeat(20 * 120) { now += 500; trim.update(now, now * rate, 0) }
         val size = now * rate
         repeat(60 * 120) { now += 500; trim.update(now, size, 0) }
+        assertEquals(0, trim.cut)
+        // The hour without video still doesn't count once it goes on: this is 29 minutes of video.
+        repeat(9 * 120) { now += 500; trim.update(now, size + (it + 1) * 500 * rate, 0) }
         assertEquals(0, trim.cut)
     }
 
