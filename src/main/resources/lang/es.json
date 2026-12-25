@@ -1022,5 +1022,8 @@
 "Remind me 5 minutes before, if ThystTV is running": "Recordármelo 5 minutos antes, si ThystTV está abierto",
 "Now": "Ahora",
 "Schedule": "Calendario",
-"None of the channels you follow has announced a stream.": "Ninguno de los canales que sigues ha anunciado un directo."
+"None of the channels you follow has announced a stream.": "Ninguno de los canales que sigues ha anunciado un directo.",
+"Always on top": "Siempre visible",
+"Keep on top": "Mantener visible",
+"Don’t keep on top": "Dejar de mantener visible"
 }

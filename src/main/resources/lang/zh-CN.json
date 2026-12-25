@@ -1022,5 +1022,8 @@
 "Remind me 5 minutes before, if ThystTV is running": "提前 5 分钟提醒（需 ThystTV 正在运行）",
 "Now": "现在",
 "Schedule": "日程",
-"None of the channels you follow has announced a stream.": "你关注的频道都没有预告直播。"
+"None of the channels you follow has announced a stream.": "你关注的频道都没有预告直播。",
+"Always on top": "窗口置顶",
+"Keep on top": "置顶窗口",
+"Don’t keep on top": "取消置顶"
 }

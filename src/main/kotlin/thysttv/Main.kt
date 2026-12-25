@@ -93,6 +93,10 @@ private fun placeOf(size: DpSize, at: WindowPosition, maximized: Boolean): Windo
     if (at !is WindowPosition.Absolute || !size.width.value.isFinite() || !size.height.value.isFinite()) null
     else WindowPlace(at.x.value.toInt(), at.y.value.toInt(), size.width.value.toInt(), size.height.value.toInt(), maximized)
 
+/** Whether the window stays above others. Fullscreen never does, so Alt+Tab still works. */
+internal fun windowAlwaysOnTop(mini: Boolean, fullscreen: Boolean, miniOnTop: Boolean, pinned: Boolean): Boolean =
+    !fullscreen && if (mini) miniOnTop else pinned
+
 /** The mini player's place: the lower right corner of the window's screen, clear of the taskbar. */
 private fun miniBounds(window: java.awt.Window, video: Pair<Int, Int>?, chat: Boolean): java.awt.Rectangle {
     val config = window.graphicsConfiguration
@@ -165,6 +169,7 @@ fun main(args: Array<String>) {
             var raise by remember { mutableStateOf(false) }
             val decoderWatch = remember { DecoderWatch() }
             var mini by remember { mutableStateOf(false) }
+            var pinned by remember { mutableStateOf(false) }
             var tabs by remember { mutableIntStateOf(0) }
             var chatKeys by remember { mutableIntStateOf(0) }
             /** Where the window was before the mini player, and whether it was maximized. */
@@ -371,6 +376,11 @@ fun main(args: Array<String>) {
             }
 
             fun toggleMute() = saveSettings(settings.toggleMute())
+
+            fun togglePin() {
+                if (mini) saveSettings(settings.copy(miniOnTop = !settings.miniOnTop))
+                else if (!isFull) pinned = !pinned
+            }
 
             fun leaveMulti() {
                 multi?.close()
@@ -956,6 +966,7 @@ fun main(args: Array<String>) {
                     if (shortcut != null) when (shortcut) {
                         Shortcut.Mute -> if (watching) { toggleMute(); multi != null || player != null } else false
                         Shortcut.Mini -> if (watching) { mini = !mini; true } else false
+                        Shortcut.Pin -> if (!isFull) { togglePin(); true } else false
                         Shortcut.Full -> if (watching) { toggleFullscreen(); true } else false
                         Shortcut.Play -> if (watching && playbackMode != "Chat only") { togglePlayback(); true } else false
                         Shortcut.Back -> skip(false)
@@ -1017,9 +1028,10 @@ fun main(args: Array<String>) {
                 if (settings.keepRunning && java.awt.SystemTray.isSupported()) hideWindow()
                 else if (twitchAccount.downloads.recording) confirmClose = true else closeApp()
             }
+            val onTop = windowAlwaysOnTop(mini, isFull, settings.miniOnTop, pinned)
             if (!hidden) CompositionLocalProvider(LocalWindowExceptionHandlerFactory provides errors.windows) { Window(
                 onCloseRequest = { closeWindow() }, state = windowState,
-                title = "ThystTV Desktop • Windows preview", icon = AppIcon, alwaysOnTop = mini,
+                title = "ThystTV Desktop • Windows preview", icon = AppIcon, alwaysOnTop = onTop,
                 onPreviewKeyEvent = { if (it.key == Key.Tab && it.type == KeyEventType.KeyDown) tabs++; false },
                 // Bubble shortcuts after buttons, sliders and text fields have handled the key.
                 onKeyEvent = { handleKey(it) }
@@ -1227,6 +1239,7 @@ fun main(args: Array<String>) {
                                 openTeam = { name, label -> goBack(); twitchAccount.openTeam(name, label) },
                                 onBack = { goBack() }, onFullscreen = { toggleFullscreen() }, onMute = { toggleMute() },
                                 onMini = { mini = !mini }, onMiniChat = { switchMiniChat() },
+                                alwaysOnTop = onTop, onAlwaysOnTop = { togglePin() },
                                 onSleepTimer = { sleepDeadline = if (it == 0) 0 else System.nanoTime() + it * 60_000_000_000L }, sleepLabel = sleepLabel,
                                 fullscreen = isFull, mini = mini, tabs = tabs, chatKeys = chatKeys, layouts = chatLayoutStore)
                         } else if (current == null) {
@@ -1254,6 +1267,8 @@ fun main(args: Array<String>) {
                                         shellView = it
                                         if (it != ShellView.Settings) backupResult = null
                                     },
+                                    alwaysOnTop = onTop,
+                                    onAlwaysOnTop = { togglePin() },
                                     shellViewContent = { destination ->
                                         when (destination) {
                                             ShellView.Settings -> DesktopSettingsView(settings, { saveSettings(it) }, ads = { AdBlockSection(ads, ::saveAds) { settingProxy = true } }) {
@@ -1509,7 +1524,7 @@ fun main(args: Array<String>) {
                                     ChatAppearance(settings, writes, ChatMode.valueOf(background), { onBackground(it.name) }, ::saveSettings)
                                 },
                                 chatFontScale = settings.chatFontSize.spSize / 13f, chatTimestamps = settings.timestamps,
-                                mini = mini, onMini = { mini = !mini }, tabs = tabs, chatKeys = chatKeys,
+                                mini = mini, onMini = { mini = !mini }, alwaysOnTop = onTop, onAlwaysOnTop = { togglePin() }, tabs = tabs, chatKeys = chatKeys,
                                 miniChat = settings.miniChat,
                                 onMiniChat = { switchMiniChat() },
                                 playbackMode = playbackMode, onPlaybackMode = if (active) ({ changeMode(it) }) else null,

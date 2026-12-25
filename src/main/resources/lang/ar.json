@@ -1022,5 +1022,8 @@
 "Remind me 5 minutes before, if ThystTV is running": "ذكّرني قبل 5 دقائق إذا كان ThystTV يعمل",
 "Now": "الآن",
 "Schedule": "الجدول",
-"None of the channels you follow has announced a stream.": "لم تعلن أي قناة تتابعها عن بث."
+"None of the channels you follow has announced a stream.": "لم تعلن أي قناة تتابعها عن بث.",
+"Always on top": "دائماً في المقدمة",
+"Keep on top": "تثبيت في المقدمة",
+"Don’t keep on top": "إلغاء التثبيت في المقدمة"
 }
