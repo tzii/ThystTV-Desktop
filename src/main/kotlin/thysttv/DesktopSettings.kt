@@ -99,6 +99,8 @@ data class DesktopSettings(
     val rewindKeep: RewindKeep = RewindKeep.Memory,
     /** Whether the mini player has the chat under its picture. It is switched there. */
     val miniChat: Boolean = false,
+    /** Whether the mini player stays above other windows. It is switched there. */
+    val miniOnTop: Boolean = true,
     /** How several streams share the window, and how many lines each of them may have at most (0 for as many as it needs). */
     val multiLook: MultiLook = MultiLook.Grid,
     val multiMost: Int = 0,
@@ -172,6 +174,7 @@ class DesktopSettingsStore(private val path: Path = defaultPath()) {
             emoteSize = EmoteSize.entries.find { it.name == fields["emoteSize"] } ?: defaults.emoteSize,
             rewindKeep = RewindKeep.entries.find { it.name == fields["rewindKeep"] } ?: defaults.rewindKeep,
             miniChat = fields["miniChat"]?.toBooleanStrictOrNull() ?: defaults.miniChat,
+            miniOnTop = fields["miniOnTop"]?.toBooleanStrictOrNull() ?: defaults.miniOnTop,
             multiLook = MultiLook.entries.find { it.name == fields["multiLook"] } ?: defaults.multiLook,
             multiMost = fields["multiMost"]?.toIntOrNull() ?: defaults.multiMost,
             keys = ShortcutKeys.read(fields["keys"]),
@@ -215,6 +218,7 @@ class DesktopSettingsStore(private val path: Path = defaultPath()) {
             "emoteSize=" + prefs.emoteSize.name,
             "rewindKeep=" + prefs.rewindKeep.name,
             "miniChat=" + prefs.miniChat,
+            "miniOnTop=" + prefs.miniOnTop,
             "multiLook=" + prefs.multiLook.name,
             "multiMost=" + prefs.multiMost,
             "keys=" + prefs.keys.text(),

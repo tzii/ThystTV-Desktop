@@ -65,6 +65,8 @@ internal fun LibraryUi(
     activeShellView: ShellView = ShellView.Browse,
     onSelectShellView: ((ShellView) -> Unit)? = null,
     shellViewContent: (@Composable (ShellView) -> Unit)? = null,
+    alwaysOnTop: Boolean = false,
+    onAlwaysOnTop: (() -> Unit)? = null,
 ) {
     var savedOnly by rememberSaveable { mutableStateOf(false) }
     var query by rememberSaveable { mutableStateOf("") }
@@ -88,6 +90,8 @@ internal fun LibraryUi(
             activeShellView = activeShellView,
             onSelectShellView = onSelectShellView,
             shellViewContent = shellViewContent,
+            alwaysOnTop = alwaysOnTop,
+            onAlwaysOnTop = onAlwaysOnTop,
         )
         return
     }
@@ -128,6 +132,11 @@ internal fun LibraryUi(
                 )
                 Spacer(Modifier.weight(1f))
                 if (!compact) LibrarySearch(query, search) { query = it }
+                if (alwaysOnTop && onAlwaysOnTop != null) {
+                    THint(tr("Don’t keep on top"), below = true) {
+                        TIconButton(TIcon.Pin, tr("Don’t keep on top"), active = true, size = 32.dp, iconSize = 16.dp, onClick = onAlwaysOnTop)
+                    }
+                }
                 Row(
                     Modifier.padding(start = 4.dp),
                     horizontalArrangement = Arrangement.spacedBy(6.dp),

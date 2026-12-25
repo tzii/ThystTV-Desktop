@@ -1015,5 +1015,8 @@
 "Remind me 5 minutes before, if ThystTV is running": "Напомнить за 5 минут, если ThystTV запущен",
 "Now": "Сейчас",
 "Schedule": "Расписание",
-"None of the channels you follow has announced a stream.": "Ни один из отслеживаемых каналов не объявил трансляцию."
+"None of the channels you follow has announced a stream.": "Ни один из отслеживаемых каналов не объявил трансляцию.",
+"Always on top": "Поверх других окон",
+"Keep on top": "Закрепить поверх окон",
+"Don’t keep on top": "Открепить окно"
 }

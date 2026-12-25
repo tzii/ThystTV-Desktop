@@ -172,6 +172,8 @@ internal fun SpikeUi(
     extraControls: (@Composable RowScope.() -> Unit)? = null,
     mini: Boolean = false,
     onMini: (() -> Unit)? = null,
+    alwaysOnTop: Boolean = false,
+    onAlwaysOnTop: (() -> Unit)? = null,
     /** Shows the chat under the picture of the mini player. */
     miniChat: Boolean = false,
     onMiniChat: (() -> Unit)? = null,
@@ -421,6 +423,10 @@ internal fun SpikeUi(
                             onDvrLive = onDvrLive,
                         )
                     }
+                    if (!fullscreen && (stageWidth >= 640.dp || alwaysOnTop)) onAlwaysOnTop?.let {
+                        val tip = if (alwaysOnTop) tr("Don’t keep on top") else tr("Keep on top")
+                        THint(tip) { TIconButton(TIcon.Pin, tip, active = alwaysOnTop, size = 32.dp, iconSize = 16.dp, strokeWidth = 1.9f, onClick = it) }
+                    }
                     onMini?.let { TIconButton(TIcon.MiniPlayer, tr("Mini player"), size = 32.dp, iconSize = 17.dp, strokeWidth = 2.0f, onClick = it) }
                     TIconButton(
                         icon = if (fullscreen) TIcon.FullscreenExit else TIcon.Fullscreen,
@@ -548,6 +554,9 @@ internal fun SpikeUi(
                                         Text(status, Modifier.weight(1f).padding(horizontal = 6.dp), color = Muted, style = ThystType.caption, maxLines = 1, overflow = TextOverflow.Ellipsis)
                                         if (hasChat && !chatOnly) onMiniChat?.let {
                                             TIconButton(TIcon.Chat, if (miniChat) tr("Hide chat") else tr("Show chat"), active = miniChat, size = 28.dp, iconSize = 14.dp, onClick = it)
+                                        }
+                                        onAlwaysOnTop?.let {
+                                            TIconButton(TIcon.Pin, if (alwaysOnTop) tr("Don’t keep on top") else tr("Keep on top"), active = alwaysOnTop, size = 28.dp, iconSize = 14.dp, onClick = it)
                                         }
                                         onMini?.let { TIconButton(TIcon.Fullscreen, tr("Leave mini player"), size = 28.dp, iconSize = 14.dp, onClick = it) }
                                     }

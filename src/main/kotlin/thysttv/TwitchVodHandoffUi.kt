@@ -41,7 +41,7 @@ internal fun TwitchVodHandoffDialog(
                     onValueChange = { input = it.take(2048) },
                     label = { Text(tr("Timestamped link or resume code")) },
                     singleLine = true,
-                    modifier = Modifier.fillMaxWidth(),
+                    modifier = Modifier.fillMaxWidth().keepTyping(),
                     isError = error != null,
                 )
                 error?.let { Text(it, color = MaterialTheme.colorScheme.error) }

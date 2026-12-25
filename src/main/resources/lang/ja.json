@@ -1015,5 +1015,8 @@
 "Remind me 5 minutes before, if ThystTV is running": "5分前に通知（ThystTVの起動中のみ）",
 "Now": "今",
 "Schedule": "スケジュール",
-"None of the channels you follow has announced a stream.": "フォロー中のチャンネルに配信予定はありません。"
+"None of the channels you follow has announced a stream.": "フォロー中のチャンネルに配信予定はありません。",
+"Always on top": "常に手前に表示",
+"Keep on top": "手前に固定",
+"Don’t keep on top": "手前固定を解除"
 }

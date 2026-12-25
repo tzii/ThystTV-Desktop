@@ -10,10 +10,10 @@ import androidx.compose.ui.input.key.*
 import androidx.compose.ui.unit.dp
 import java.awt.event.KeyEvent as Keys
 
-/** What a key does while something is watched. [usual] is its key until the viewer chooses another one. */
+/** What a key does in the player (and for [Pin], in the main window too). [usual] is its key until the viewer chooses another one. */
 enum class Shortcut(private val text: String, val usual: Int) {
     Play(word("Play or pause"), Keys.VK_K), Back(word("Skip back"), Keys.VK_J), Forward(word("Skip ahead"), Keys.VK_L), Mute(word("Sound on or off"), Keys.VK_M),
-    Full(word("Fullscreen"), Keys.VK_F), Mini(word("Mini player"), Keys.VK_I), Picture(word("Save a picture"), Keys.VK_S);
+    Full(word("Fullscreen"), Keys.VK_F), Mini(word("Mini player"), Keys.VK_I), Pin(word("Always on top"), Keys.VK_T), Picture(word("Save a picture"), Keys.VK_S);
 
     val label get() = tr(text)
 }
@@ -45,6 +45,10 @@ data class ShortcutKeys(val changed: Map<Shortcut, Int> = emptyMap()) {
                 val shortcut = Shortcut.entries.find { it.name == part.substringBefore(':') } ?: continue
                 val code = part.substringAfter(':', "").toIntOrNull()?.takeIf { it == 0 || allowed(it) } ?: continue
                 keys = ShortcutKeys(keys.changed + (shortcut to code))
+            }
+            // A newly added shortcut must not wipe an older customization that already chose its default key.
+            if (Shortcut.Pin !in keys.changed && keys.changed.values.any { it == Shortcut.Pin.usual }) {
+                keys = ShortcutKeys(keys.changed + (Shortcut.Pin to 0))
             }
             // Written by hand, two could have the same key.
             val used = HashSet<Int>()

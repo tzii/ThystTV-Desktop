@@ -936,6 +936,8 @@ internal fun TwitchAccountUi(
     activeShellView: ShellView = ShellView.Browse,
     onSelectShellView: ((ShellView) -> Unit)? = null,
     shellViewContent: (@Composable (ShellView) -> Unit)? = null,
+    alwaysOnTop: Boolean = false,
+    onAlwaysOnTop: (() -> Unit)? = null,
 ) {
     val look = LocalLook.current
     val user = account.session
@@ -1131,6 +1133,8 @@ internal fun TwitchAccountUi(
                         onOpenLinks = links,
                         onOpenHandoff = if (user != null && canWatch) ({ handoffDialog = true }) else null,
                         onOpenFolder = if (user != null && canWatch) ({ folderDialog = true }) else null,
+                        alwaysOnTop = alwaysOnTop,
+                        onAlwaysOnTop = onAlwaysOnTop,
                     )
 
                     Row(Modifier.fillMaxSize()) {
@@ -1313,6 +1317,8 @@ private fun AmethystTopBar(
     onOpenLinks: (() -> Unit)?,
     onOpenHandoff: (() -> Unit)?,
     onOpenFolder: (() -> Unit)?,
+    alwaysOnTop: Boolean = false,
+    onAlwaysOnTop: (() -> Unit)? = null,
 ) {
     val look = LocalLook.current
     var navMenuOpen by remember { mutableStateOf(false) }
@@ -1417,6 +1423,12 @@ private fun AmethystTopBar(
                     iconSize = 16.dp,
                     onClick = onOpenShield,
                 )
+            }
+
+            if (alwaysOnTop && onAlwaysOnTop != null) {
+                THint(tr("Don’t keep on top"), below = true) {
+                    TIconButton(TIcon.Pin, tr("Don’t keep on top"), active = true, size = 32.dp, iconSize = 16.dp, onClick = onAlwaysOnTop)
+                }
             }
 
             Box {
