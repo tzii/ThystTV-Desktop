@@ -209,4 +209,40 @@ class SpikeUiRenderTest {
             }
         }
     }
+
+    @OptIn(ExperimentalComposeUiApi::class)
+    @Test
+    fun theWheelOverTheVideoChangesTheVolumeAndTheKeyHidesTheChat() {
+        val time = TestTime()
+        val scene = ImageComposeScene(1200, 780, coroutineContext = time)
+        val keys = mutableIntStateOf(0)
+        val volume = mutableIntStateOf(50)
+        var chats = 0
+        fun draw() = repeat(6) { scene.render(time.now * 1_000_000).close(); time.pass(16) }
+        fun scroll(delta: Float, ctrl: Boolean = false) {
+            scene.sendPointerEvent(androidx.compose.ui.input.pointer.PointerEventType.Scroll, androidx.compose.ui.geometry.Offset(300f, 300f),
+                scrollDelta = androidx.compose.ui.geometry.Offset(0f, delta), keyboardModifiers = androidx.compose.ui.input.pointer.PointerKeyboardModifiers(isCtrlPressed = ctrl))
+            draw()
+        }
+        try {
+            scene.setContent {
+                SpikeUi("Fixture", true, false, false, {}, {}, {}, {}, volume = volume.intValue, onVolume = { volume.intValue = it }, chatKeys = keys.intValue,
+                    defaultDocked = true, liveChat = { DisposableEffect(Unit) { chats++; onDispose { chats-- } } }) { Box(it.background(Color.Green)) }
+            }
+            draw()
+            scroll(-1f)
+            assertEquals(55, volume.intValue)
+            scroll(2f)
+            assertEquals(45, volume.intValue)
+            scroll(-1f, ctrl = true)
+            assertEquals(45, volume.intValue, "With Ctrl it zooms")
+            assertEquals(1, chats)
+            keys.intValue++
+            draw(); time.pass(1_000); draw()
+            assertEquals(0, chats)
+            keys.intValue++
+            draw(); time.pass(1_000); draw()
+            assertEquals(1, chats)
+        } finally { scene.close() }
+    }
 }

@@ -177,6 +177,8 @@ internal fun SpikeUi(
     onMiniChat: (() -> Unit)? = null,
     /** Changes whenever Tab is pressed, which shows hidden controls like moving the mouse does. */
     tabs: Int = 0,
+    /** Changes whenever the key for the chat is pressed. */
+    chatKeys: Int = 0,
     defaultDocked: Boolean = false,
     /** Structured header metadata for cohesive channel identity in live & VOD playback. */
     channelName: String? = null,
@@ -226,6 +228,18 @@ internal fun SpikeUi(
     fun ground(style: ChatStyle) { if (style != background) { background = style; onChatBackground(style.name) } }
     fun show(style: ChatStyle) { if (style.floats) { ground(style); place = null } else place = style }
     val appearance: (@Composable ColumnScope.() -> Unit)? = chatAppearance?.let { panel -> { panel(background.name) { ground(ChatStyle.valueOf(it)) } } }
+    /** Where the chat was when it was hidden. */
+    var before by remember(chatLayoutKey) { mutableStateOf<ChatStyle?>(null) }
+    var seenKeys by remember { mutableIntStateOf(chatKeys) }
+    LaunchedEffect(chatKeys) {
+        if (chatKeys == seenKeys) return@LaunchedEffect
+        seenKeys = chatKeys
+        when {
+            mini -> onMiniChat?.invoke()
+            mode != ChatStyle.Off -> { before = mode; show(ChatStyle.Off) }
+            else -> show(before ?: if (defaultDocked) ChatStyle.Docked else background)
+        }
+    }
     var burst by remember(chatLayoutKey) { mutableStateOf(false) }
     val placement = remember(chatLayoutKey, chatLayout) { mutableStateOf((chatLayout ?: DesktopChatLayout()).bounded()) }
     val showDemo = !localFile
@@ -458,6 +472,11 @@ internal fun SpikeUi(
                     Column(Modifier.weight(1f).fillMaxHeight()) {
                         // Video Stage — perfectly centered vertically in windowed mode; full viewport in fullscreen/mini
                         val pictured = !chatOnly && !audioOnly
+                        var turned by remember { mutableIntStateOf(0) }
+                        var showLevel by remember { mutableStateOf(false) }
+                        LaunchedEffect(turned) { if (turned > 0) { showLevel = true; delay(1_200); showLevel = false } }
+                        // Behind the chat and the controls, which scroll by themselves.
+                        val wheel = if (onVolume == null || chatOnly) Modifier else Modifier.wheel { steps -> turned++; onVolume((level + steps * 5).coerceIn(0, 100)) }
                         val chatBelow = mini && miniChat && hasChat && !chatOnly
                         // Then the picture takes only the height it needs, and the chat the rest.
                         val stage = if (chatBelow) Modifier.height(minOf(stageWidth / ratio, (stageHeight - 140.dp).coerceAtLeast(60.dp))) else Modifier.weight(1f)
@@ -467,10 +486,12 @@ internal fun SpikeUi(
                             contentAlignment = Alignment.Center,
                         ) {
                             if (backdrop != null && !floating && !chatOnly) Ambient(backdrop, .38f, Modifier.matchParentSize())
+                            // The bars beside the picture.
+                            Spacer(Modifier.matchParentSize().then(wheel))
                             Box((if (chatOnly) Modifier.fillMaxSize().background(Panel)
                                 // Otherwise the picture can go beyond the bars, so it gets the whole stage.
                                 else if (fit != PictureFit.Fit || zoom.on) Modifier.fillMaxSize() else Modifier.aspectRatio(ratio)).clipToBounds()) {
-                                video(Modifier.fillMaxSize().pointerInput(Unit) {
+                                video(Modifier.fillMaxSize().then(wheel).pointerInput(Unit) {
                                     detectTapGestures(onDoubleTap = { toggleFull() })
                                 })
                                 if (chatOnly) Spacer(Modifier.matchParentSize().background(Panel))
@@ -518,6 +539,14 @@ internal fun SpikeUi(
                                 "${(zoom.scale * 100).roundToInt()}%", ButtonVariant.Secondary, Modifier.align(Alignment.TopStart).padding(10.dp),
                                 trailingIcon = TIcon.Close, compact = true, description = tr("Stop zooming"),
                             ) { onZoom(PictureZoom()) }
+
+                            if (showLevel) Row(
+                                Modifier.align(Alignment.TopCenter).padding(top = 14.dp).clip(ThystShape.sm).background(Color(0xDE0E0D10)).padding(horizontal = 12.dp, vertical = 7.dp),
+                                verticalAlignment = Alignment.CenterVertically, horizontalArrangement = Arrangement.spacedBy(8.dp),
+                            ) {
+                                TIconGlyph(if (quiet) TIcon.VolumeMute else TIcon.VolumeHigh, Paper, size = 16.dp)
+                                Text("$level%", color = Paper, style = ThystType.tabular)
+                            }
 
                             // Auto-hiding translucent gradient overlay HUD in fullscreen & mini player
                             if (floating && controlsShown) {

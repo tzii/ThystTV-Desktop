@@ -286,4 +286,41 @@ class TwitchChatTest {
             } finally { scene.close() }
         }
     }
+
+    @Test
+    fun aDelayedChatShowsMessagesLaterButItsStateAtOnce() {
+        val time = TestTime()
+        val source = Channel<TwitchChatState>(Channel.UNLIMITED)
+        var wait = 10_000L
+        var shown = TwitchChatState("none")
+        val scope = CoroutineScope(time)
+        scope.launch { source.consumeAsFlow().later({ time.now }) { wait }.collect { shown = it } }
+        fun line(id: String) = TwitchChatLine(id, "1", "a", id, null, null, null)
+        fun ids() = shown.lines.map { it.id }
+        fun send(state: TwitchChatState) { source.trySend(state); time.pass(1) }
+        try {
+            send(TwitchChatState("Connecting"))
+            assertEquals("Connecting", shown.status)
+            // What was written before joining is there at once, and stays.
+            send(TwitchChatState("Live", listOf(line("old")), online = true))
+            assertEquals(listOf("old"), ids())
+            time.pass(4_000)
+            send(TwitchChatState("Live", listOf(line("old"), line("new")), online = true))
+            time.pass(9_000)
+            assertEquals(listOf("old"), ids())
+            // Slow mode counts now, with the messages as they are shown.
+            send(TwitchChatState("Live", listOf(line("old"), line("new")), online = true, rules = listOf("Slow")))
+            assertEquals(listOf("Slow"), shown.rules)
+            assertEquals(listOf("old"), ids())
+            time.pass(1_500)
+            assertEquals(listOf("old", "new"), ids())
+            // A shorter delay releases what waits.
+            send(TwitchChatState("Live", listOf(line("last")), online = true, rules = listOf("Slow")))
+            time.pass(2_000)
+            assertEquals(listOf("old", "new"), ids())
+            wait = 0
+            time.pass(300)
+            assertEquals(listOf("last"), ids())
+        } finally { scope.cancel() }
+    }
 }

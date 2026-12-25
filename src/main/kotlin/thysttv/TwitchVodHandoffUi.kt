@@ -91,7 +91,7 @@ internal fun TwitchVodHandoffCopyAction(
     )
 }
 
-private fun writeClipboard(value: String): Boolean = try {
+internal fun writeClipboard(value: String): Boolean = try {
     Toolkit.getDefaultToolkit().systemClipboard.setContents(StringSelection(value), null)
     true
 } catch (_: Exception) { false }

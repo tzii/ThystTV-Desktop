@@ -24,6 +24,8 @@ internal data class TwitchShelf(
     val recorded: List<HelixItem> = emptyList(),
     /** Planned streams to be reminded of. */
     val reminders: List<PlannedStream> = emptyList(),
+    /** Channels shown first and large on Following, by id, in the order they were added. */
+    val favorites: Set<String> = emptySet(),
 ) {
     fun isFollowing(item: HelixItem) = if (item.kind == HelixKind.GAME) games.any { it.id == item.id }
         else item.broadcasterId.isNotBlank() && follows.any { it.id == item.broadcasterId }
@@ -37,6 +39,15 @@ internal data class TwitchShelf(
     }
 
     fun toggleNotices(channelId: String) = copy(quiet = if (channelId in quiet) quiet - channelId else (quiet + channelId).toList().takeLast(MAX_FOLLOWS).toSet())
+
+    fun toggleFavorite(channelId: String) = copy(favorites = if (channelId in favorites) favorites - channelId
+        else (favorites + channelId).toList().takeLast(MAX_FOLLOWS).toSet())
+
+    /** [rows] with the favorites in front, and otherwise as they were. */
+    fun favoritesFirst(rows: List<HelixItem>): List<HelixItem> {
+        val order = favorites.withIndex().associate { it.value to it.index }
+        return rows.sortedBy { order[it.broadcasterId] ?: Int.MAX_VALUE }
+    }
 
     fun toggleReminder(stream: PlannedStream) = copy(reminders = if (reminders.any { it.id == stream.id }) reminders.filterNot { it.id == stream.id }
         else (reminders + stream).takeLast(MAX_REMINDERS))
@@ -94,6 +105,7 @@ internal class TwitchShelfStore(private val file: Path = LocalData.path("twitch-
         for ((name, items) in listOf("follows" to shelf.follows, "saved" to shelf.saved, "history" to shelf.history, "games" to shelf.games, "recorded" to shelf.recorded))
             putJsonArray(name) { items.forEach { add(helixItemJson(it)) } }
         putJsonArray("quiet") { shelf.quiet.forEach { add(it) } }
+        putJsonArray("favorites") { shelf.favorites.forEach { add(it) } }
         putJsonArray("reminders") { shelf.reminders.forEach { add(it.json()) } }
         putJsonArray("searches") { shelf.searches.forEach { add(it) } }
         putJsonArray("filters") { shelf.filters.forEach { filter ->
@@ -111,6 +123,7 @@ internal class TwitchShelfStore(private val file: Path = LocalData.path("twitch-
         fun items(name: String, limit: Int) = (root[name] as? JsonArray).orEmpty().mapNotNull(::helixItem)
             .distinctBy { it.kind to it.id }.take(limit)
         fun JsonObject.texts(name: String) = (get(name) as? JsonArray).orEmpty().mapNotNull { (it as? JsonPrimitive)?.takeIf { text -> text.isString }?.content }
+        fun channelIds(name: String) = root.texts(name).filter { it.length <= 20 && it.isNotEmpty() && it.all(Char::isDigit) }.take(TwitchShelf.MAX_FOLLOWS).toSet()
         return TwitchShelf(items("follows", TwitchShelf.MAX_FOLLOWS).filter { it.kind == HelixKind.CHANNEL },
             items("saved", TwitchShelf.MAX_ITEMS), items("history", TwitchShelf.MAX_ITEMS),
             items("games", TwitchShelf.MAX_ITEMS).filter { it.kind == HelixKind.GAME },
@@ -121,9 +134,10 @@ internal class TwitchShelfStore(private val file: Path = LocalData.path("twitch-
                 SavedFilter(name, game, BrowseOptions(StreamOrder.entries.find { it.name == (row["sort"] as? JsonPrimitive)?.contentOrNull } ?: StreamOrder.Most,
                     row.texts("languages").filter { it in streamLanguages }.toSet(), row.texts("tags").filter(streamTag::matches).take(MAX_TAGS).toSet()))
             }.distinctBy { it.name }.take(TwitchShelf.MAX_FILTERS),
-            root.texts("quiet").filter { it.length <= 20 && it.isNotEmpty() && it.all(Char::isDigit) }.take(TwitchShelf.MAX_FOLLOWS).toSet(),
+            channelIds("quiet"),
             items("recorded", TwitchShelf.MAX_RECORDED).filter { it.kind == HelixKind.CHANNEL && it.broadcasterId.isNotBlank() && it.login.isNotBlank() },
-            (root["reminders"] as? JsonArray).orEmpty().mapNotNull(PlannedStream::of).distinctBy { it.id }.take(TwitchShelf.MAX_REMINDERS))
+            (root["reminders"] as? JsonArray).orEmpty().mapNotNull(PlannedStream::of).distinctBy { it.id }.take(TwitchShelf.MAX_REMINDERS),
+            channelIds("favorites"))
     }
 
     private companion object {

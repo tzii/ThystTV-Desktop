@@ -83,6 +83,16 @@ private class SampleFixture : AutoCloseable {
 /** How much taller the mini player is with the chat under it. */
 private const val MINI_CHAT = 300
 
+/** How many live channels the menu next to the clock lists. */
+private const val TRAY_CHANNELS = 8
+
+private val WindowPlace.position get() = if (x == null || y == null) WindowPosition.PlatformDefault else WindowPosition(x.dp, y.dp)
+
+/** Null while Windows hasn't placed the window yet. */
+private fun placeOf(size: DpSize, at: WindowPosition, maximized: Boolean): WindowPlace? =
+    if (at !is WindowPosition.Absolute || !size.width.value.isFinite() || !size.height.value.isFinite()) null
+    else WindowPlace(at.x.value.toInt(), at.y.value.toInt(), size.width.value.toInt(), size.height.value.toInt(), maximized)
+
 /** The mini player's place: the lower right corner of the window's screen, clear of the taskbar. */
 private fun miniBounds(window: java.awt.Window, video: Pair<Int, Int>?, chat: Boolean): java.awt.Rectangle {
     val config = window.graphicsConfiguration
@@ -121,7 +131,10 @@ fun main(args: Array<String>) {
     val fixture = SampleFixture()
     try {
         application(exitProcessOnExit = false) {
-            val windowState = rememberWindowState(width = 1160.dp, height = 750.dp)
+            val placeStore = remember { WindowPlaceStore() }
+            val firstPlace = remember { (placeStore.load() ?: WindowPlace.usual).on(WindowPlace.screens()) }
+            val windowState = rememberWindowState(if (firstPlace.maximized) WindowPlacement.Maximized else WindowPlacement.Floating,
+                position = firstPlace.position, width = firstPlace.width.dp, height = firstPlace.height.dp)
             val twitchAccount = rememberTwitchAccount()
             val twitchChatScope = rememberCoroutineScope()
             val twitchChat = remember { TwitchChatPage(twitchChatScope, closeRecording = twitchAccount::stopWatching) }
@@ -153,10 +166,11 @@ fun main(args: Array<String>) {
             val decoderWatch = remember { DecoderWatch() }
             var mini by remember { mutableStateOf(false) }
             var tabs by remember { mutableIntStateOf(0) }
+            var chatKeys by remember { mutableIntStateOf(0) }
             /** Where the window was before the mini player, and whether it was maximized. */
             var beforeMini by remember { mutableStateOf<Pair<java.awt.Rectangle?, Boolean>?>(null) }
             /** The window's size and place when it is neither maximized, full screen nor the mini player. */
-            var usual by remember { mutableStateOf<Pair<DpSize, WindowPosition>?>(null) }
+            var usual by remember { mutableStateOf<Pair<DpSize, WindowPosition>?>(if (firstPlace.x == null) null else DpSize(firstPlace.width.dp, firstPlace.height.dp) to firstPlace.position) }
             // Twitch browsing/video uses a separate backend. Instantiate just one native player
             // only after the user requests valid local/sample playback; retain it across visits.
             var wantLocalPlayer by remember { mutableStateOf(false) }
@@ -375,6 +389,12 @@ fun main(args: Array<String>) {
             }
 
             fun showWindow() {
+                // A monitor can have gone since the window was closed, or since Windows started.
+                if (hidden) usual?.let { (size, at) ->
+                    val place = placeOf(size, at, false)?.on(WindowPlace.screens()) ?: return@let
+                    windowState.size = DpSize(place.width.dp, place.height.dp)
+                    windowState.position = place.position
+                }
                 hidden = false
                 windowState.isMinimized = false
                 frame?.toFront() ?: run { raise = true }
@@ -602,7 +622,7 @@ fun main(args: Array<String>) {
                     while (true) {
                         val live = try { twitchAccount.followedLive() } catch (e: CancellationException) { throw e } catch (_: Exception) { null }
                         val fresh = live?.let { notices.fresh(it, twitchAccount.shelf.follows.mapTo(HashSet()) { channel -> channel.id }) }.orEmpty()
-                            .filter { it.broadcasterId !in twitchAccount.shelf.quiet }
+                            .let { LiveNotices.wanted(it, twitchAccount.shelf, settings.favoriteNotices) }
                         if (fresh.isNotEmpty()) {
                             noticed = fresh.singleOrNull()
                             val (title, text) = LiveNotices.text(fresh) { twitchAccount.shield.view(it, settings.spoilerShield).title }
@@ -940,6 +960,7 @@ fun main(args: Array<String>) {
                         Shortcut.Play -> if (watching && playbackMode != "Chat only") { togglePlayback(); true } else false
                         Shortcut.Back -> skip(false)
                         Shortcut.Forward -> skip(true)
+                        Shortcut.Chat -> if (watching && playbackMode != "Chat only") { chatKeys++; true } else false
                         Shortcut.Picture -> if (watching) { takePicture(); true } else false
                     } else when (event.key) {
                         Key.One, Key.Two, Key.Three, Key.Four -> multi?.let { several ->
@@ -966,12 +987,24 @@ fun main(args: Array<String>) {
                     noticed?.let { twitchAccount.play(it) }
                     noticed = null
                 }) {
+                    val live = twitchAccount.shelf.favoritesFirst(twitchAccount.followedNow).filter { TwitchPlay.from(it) != null }.take(TRAY_CHANNELS)
+                    if (live.isNotEmpty()) {
+                        Item(tr("Live now"), enabled = false) {}
+                        for (channel in live) Item(listOf(channel.title, channel.gameName).filter { it.isNotBlank() }.joinToString(" · ").take(70)) {
+                            showWindow()
+                            noticed = null
+                            twitchAccount.play(channel)
+                        }
+                        Separator()
+                    }
                     Item(tr("Open ThystTV")) { showWindow() }
                     Item(tr("Close ThystTV")) {
                         // Only the window can ask.
                         if (twitchAccount.downloads.recording) { showWindow(); confirmClose = true } else closeApp()
                     }
                 }
+                // The browser and the notices look by themselves.
+                if (!settings.liveNotices && (hidden || watching)) LaunchedEffect(Unit) { twitchAccount.keepFollowing {} }
                 LaunchedEffect(Unit) {
                     // Compose only tells about a double click.
                     val opens = object : java.awt.event.MouseAdapter() {
@@ -992,7 +1025,7 @@ fun main(args: Array<String>) {
                 onKeyEvent = { handleKey(it) }
             ) {
                 SideEffect {
-                    window.minimumSize = if (mini) java.awt.Dimension(260, 180) else java.awt.Dimension(560, 360)
+                    window.minimumSize = if (mini) java.awt.Dimension(260, 180) else java.awt.Dimension(WindowPlace.MIN_WIDTH, WindowPlace.MIN_HEIGHT)
                     frame = window
                 }
                 DisposableEffect(window) { onDispose { if (frame === window) frame = null } }
@@ -1002,6 +1035,16 @@ fun main(args: Array<String>) {
                 LaunchedEffect(window) {
                     snapshotFlow { Triple(windowState.size, windowState.position, windowState.placement == WindowPlacement.Floating && !windowState.isMinimized && !wantFull && !mini) }
                         .collectLatest { (size, at, normal) -> if (normal) { delay(400); usual = size to at } }
+                }
+                LaunchedEffect(window) {
+                    snapshotFlow {
+                        if (wantFull || mini || windowState.isMinimized) null
+                        else usual?.let { (size, at) -> placeOf(size, at, windowState.placement == WindowPlacement.Maximized) }
+                    }.collectLatest { place ->
+                        if (place == null) return@collectLatest
+                        delay(600)
+                        withContext(Dispatchers.IO) { if (place != placeStore.load()) placeStore.save(place) }
+                    }
                 }
                 LaunchedEffect(window) { if (raise) { raise = false; window.toFront() } }
                 LaunchedEffect(wantFull) {
@@ -1185,7 +1228,7 @@ fun main(args: Array<String>) {
                                 onBack = { goBack() }, onFullscreen = { toggleFullscreen() }, onMute = { toggleMute() },
                                 onMini = { mini = !mini }, onMiniChat = { switchMiniChat() },
                                 onSleepTimer = { sleepDeadline = if (it == 0) 0 else System.nanoTime() + it * 60_000_000_000L }, sleepLabel = sleepLabel,
-                                fullscreen = isFull, mini = mini, tabs = tabs, layouts = chatLayoutStore)
+                                fullscreen = isFull, mini = mini, tabs = tabs, chatKeys = chatKeys, layouts = chatLayoutStore)
                         } else if (current == null) {
                             browseState.SaveableStateProvider("library") {
                                 LibraryUi(
@@ -1398,6 +1441,8 @@ fun main(args: Array<String>) {
                                         }) else null,
                                         onGoLive = media.play.returnLive?.let { live -> { twitchAccount.play(live) } },
                                         onPicture = { takePicture() },
+                                        // Under the Spoiler Shield it would give away how far the video goes.
+                                        position = { positions?.value?.takeIf { active && !shielded } },
                                         onSeveral = if (media.play.live) ({ openSeveral(channelNow.current(media.play.item)) }) else null,
                                         onTwitchPlayer = if (twitchAccount.session != null && TwitchWatchTarget.from(media.play.item) != null) ({
                                             goBack()
@@ -1464,7 +1509,7 @@ fun main(args: Array<String>) {
                                     ChatAppearance(settings, writes, ChatMode.valueOf(background), { onBackground(it.name) }, ::saveSettings)
                                 },
                                 chatFontScale = settings.chatFontSize.spSize / 13f, chatTimestamps = settings.timestamps,
-                                mini = mini, onMini = { mini = !mini }, tabs = tabs,
+                                mini = mini, onMini = { mini = !mini }, tabs = tabs, chatKeys = chatKeys,
                                 miniChat = settings.miniChat,
                                 onMiniChat = { switchMiniChat() },
                                 playbackMode = playbackMode, onPlaybackMode = if (active) ({ changeMode(it) }) else null,

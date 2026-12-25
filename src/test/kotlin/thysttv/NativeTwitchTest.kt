@@ -43,12 +43,12 @@ class NativeTwitchTest {
         // A rewind moves the clock on purpose.
         timeline.seeking(7_210_000)
         window = timeline.update(cache(0, 7_244), 7_210_400)
-        assertEquals(LiveWindow(7_200_000, 7_244_000, 7_210_400), window)
+        assertEquals(LiveWindow(7_200_000, 7_244_000, 7_210_400, wentBack = true), window)
         assertFalse(window.atLive)
         now += 500
         assertEquals(7_205_000, timeline.update(cache(7_205, 7_244), 7_210_900).startMillis, "Dropped data moves the start")
         val noEnd = """{"seekable-ranges":[{"start":0.0,"end":18.0},{"start":7205.0,"end":7244.5}]}"""
-        assertEquals(LiveWindow(7_205_000, 7_244_500, 7_210_950), timeline.update(noEnd, 7_210_950), "Some streams only report ranges")
+        assertEquals(LiveWindow(7_205_000, 7_244_500, 7_210_950, wentBack = true), timeline.update(noEnd, 7_210_950), "Some streams only report ranges")
         for (bad in listOf(null, "", "{", "[]", """{"seekable-ranges":[{"start":"x"}]}"""))
             assertEquals(0, timeline.update(bad, 7_211_000).availableMillis)
     }
@@ -74,6 +74,60 @@ class NativeTwitchTest {
         assertEquals(7_200_000, timeline.update(state, 7_214_100).startMillis)
         now += 250
         assertEquals(LiveWindow(7_200_000, 7_220_000, 7_211_000), timeline.update(state, 7_211_000))
+    }
+
+    @Test fun goingBackALittleIsNotLiveUntilTheViewerReturnsOrCatchesUp() {
+        var now = 0L
+        val timeline = LiveTimeline { now }
+        fun at(position: Long, end: Int): LiveWindow { now += 1_000; return timeline.update(cache(0, end), position) }
+        repeat(40) { at(it * 1_000L, it + 5) }
+        var window = at(40_000, 44)
+        assertTrue(window.atLive)
+        timeline.seeking(window.target(window.behindMillis + 10_000))
+        assertFalse(at(40_500, 44).atLive, "Also while the player still leaves the old place")
+        window = at(31_000, 45)
+        assertEquals(14_000, window.behindMillis)
+        assertFalse(window.atLive)
+        timeline.seeking(window.target(0))
+        assertTrue(at(41_000, 46).atLive)
+        timeline.seeking(32_000)
+        repeat(6) { window = at(32_000 + it * 1_000L, 47 + it) }
+        assertFalse(window.atLive)
+        repeat(8) { window = at(38_000 + it * 2_000L, 53 + it) }
+        assertTrue(window.atLive, "Caught up at a higher speed: $window")
+    }
+
+    @Test fun aSmallDragIsLiveAtOnceAndAnUnclearReadingChangesNothing() {
+        var now = 0L
+        val timeline = LiveTimeline { now }
+        fun at(position: Long, state: String): LiveWindow { now += 1_000; return timeline.update(state, position) }
+        repeat(40) { at(it * 1_000L, cache(0, it + 5)) }
+        timeline.seeking(37_000)
+        repeat(6) { assertTrue(at(37_000L + it * 1_000, cache(0, 44 + it)).atLive, "Not first behind and then live") }
+        timeline.seeking(30_000)
+        repeat(5) { assertFalse(at(30_000L + it * 1_000, cache(0, 49 + it)).atLive) }
+        at(35_000, "{}")
+        assertFalse(at(36_000, cache(0, 55)).atLive, "A reading without the newest data says nothing")
+        assertTrue(at(500, cache(0, 8)).atLive, "An ad or a reload starts at its newest part")
+    }
+
+    @Test fun favoritesComeFirstAndShareOneRow() {
+        val rows = (1..8).map { stream.copy(id = "s$it", broadcasterId = "$it", login = "c$it") }
+        fun ids(items: List<HelixItem>) = items.map { it.broadcasterId }
+        var shelf = TwitchShelf()
+        fun large(width: Float, section: TwitchSection = TwitchSection.Following) = ids(spotlights(shelf.favoritesFirst(rows), section, shelf.favorites, width, 6))
+        assertEquals(listOf("1"), large(2_280f), "The first stream without favorites")
+        for (id in listOf("7", "99", "3", "5", "2")) shelf = shelf.toggleFavorite(id)
+        assertEquals(listOf("7", "3", "5", "2", "1", "4", "6", "8"), ids(shelf.favoritesFirst(rows)), "In the order they were added")
+        assertEquals(listOf("7", "3", "5"), large(2_280f))
+        assertEquals(listOf("7", "3"), large(1_640f))
+        assertEquals(listOf("7"), large(900f))
+        assertEquals(emptyList(), large(700f))
+        assertEquals(3, large(5_000f).size)
+        assertEquals(listOf("7"), ids(spotlights(rows.filter { it.broadcasterId == "7" }, TwitchSection.Following, shelf.favorites, 900f, 6)), "Also when nobody else is live")
+        assertEquals(listOf("1"), ids(spotlights(rows, TwitchSection.Popular, setOf("1", "2"), 2_280f, 6)))
+        assertEquals(rows, shelf.copy(favorites = emptySet()).favoritesFirst(rows))
+        assertFalse("7" in shelf.toggleFavorite("7").favorites)
     }
 
     @Test fun playlistIsReusedUntilItExpires() = runBlocking {
@@ -126,6 +180,8 @@ class NativeTwitchTest {
             assertFalse(again.toggleFollow(chess).isFollowing(chess))
             assertTrue(store.save(more.toggleNotices("35").toggleNotices("36").toggleNotices("36")))
             assertEquals(setOf("35"), store.load().quiet)
+            assertTrue(store.save(more.toggleFavorite("36").toggleFavorite("35")))
+            assertEquals(listOf("36", "35"), store.load().favorites.toList(), "In the same order")
             for (bad in listOf("", "{", "[]", """{"format":"other"}""",
                 """{"format":"thysttv-twitch-shelf/1","saved":[{"kind":"VIDEO","id":"../x","login":"a"},{"kind":"NOPE"},7],
                     "games":[{"kind":"GAME","id":""}],"searches":[7,""],"filters":[{"name":"x","game":{"kind":"CHANNEL","id":"1","login":"a"}},{"name":""},1]}""")) {

@@ -34,6 +34,10 @@ internal class LiveNotices(private val clock: () -> Long = { System.nanoTime() /
         const val EVERY_MS = 120_000L
         const val AWAY_MS = 15 * 60_000L
 
+        /** Those of [streams] that the viewer wants to be told about. */
+        fun wanted(streams: List<HelixItem>, shelf: TwitchShelf, onlyFavorites: Boolean) =
+            streams.filter { it.broadcasterId !in shelf.quiet && (!onlyFavorites || it.broadcasterId in shelf.favorites) }
+
         /** Title and text of the notice. [hidden] is for channels whose titles the Spoiler Shield covers. */
         fun text(streams: List<HelixItem>, hidden: (HelixItem) -> Boolean): Pair<String, String> {
             val only = streams.singleOrNull() ?: return tr("{0} channels are live", streams.size) to streams.joinToString(", ") { it.title }.take(200)

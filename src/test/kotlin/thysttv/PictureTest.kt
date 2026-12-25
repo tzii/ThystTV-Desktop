@@ -47,4 +47,17 @@ class PictureTest {
         assertEquals(PictureZoom.MAX, PictureZoom().by(100f, Offset.Zero, stage, stage).scale)
         assertEquals(PictureZoom(), PictureZoom().by(.5f, Offset.Zero, stage, stage))
     }
+
+    @Test fun theWheelCountsWholeSteps() {
+        val wheel = WheelSteps()
+        assertEquals(1, wheel.add(-1f))
+        assertEquals(-2, wheel.add(2f))
+        // A touchpad.
+        assertEquals(listOf(0, 0, 0, 1), List(4) { wheel.add(-0.25f) })
+        // Turning around starts over.
+        assertEquals(0, wheel.add(-0.75f))
+        assertEquals(0, wheel.add(0.5f))
+        assertEquals(-1, wheel.add(0.5f))
+        assertEquals(4, wheel.add(-50f))
+    }
 }

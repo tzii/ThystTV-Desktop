@@ -89,6 +89,38 @@ internal data class PicturePlace(val scaleX: Double = 1.0, val scaleY: Double = 
     }
 }
 
+/** Whole steps of a wheel. Touchpads send many small parts of one. */
+internal class WheelSteps {
+    private var rest = 0f
+
+    /** How many steps up, or down if it is negative. */
+    fun add(delta: Float): Int {
+        if (rest * delta < 0) rest = 0f
+        rest += delta
+        val whole = rest.toInt()
+        rest -= whole
+        return -whole.coerceIn(-4, 4)
+    }
+}
+
+/** The mouse wheel without Ctrl. */
+@Composable
+internal fun Modifier.wheel(change: (Int) -> Unit): Modifier {
+    val send by rememberUpdatedState(change)
+    return pointerInput(Unit) {
+        val steps = WheelSteps()
+        awaitPointerEventScope {
+            while (true) {
+                val event = awaitPointerEvent()
+                val move = event.changes.firstOrNull() ?: continue
+                if (event.type != PointerEventType.Scroll || event.keyboardModifiers.isCtrlPressed || move.isConsumed || move.scrollDelta.y == 0f) continue
+                move.consume()
+                steps.add(move.scrollDelta.y).let { if (it != 0) send(it) }
+            }
+        }
+    }
+}
+
 /** The mouse wheel with Ctrl zooms to where the pointer is, and dragging moves a zoomed picture. */
 @Composable
 internal fun Modifier.zooming(fit: PictureFit, aspect: Float, zoom: PictureZoom, change: (PictureZoom) -> Unit): Modifier {

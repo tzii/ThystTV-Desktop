@@ -78,6 +78,8 @@ data class DesktopSettings(
     val followRaids: Boolean = true,
     /** Notify when a followed channel goes live, while the app is open. */
     val liveNotices: Boolean = false,
+    /** Of those, only the favorites. */
+    val favoriteNotices: Boolean = false,
     /** Closing the window leaves the app next to the clock. */
     val keepRunning: Boolean = false,
     val theme: ThemeChoice = ThemeChoice.Dark,
@@ -94,6 +96,8 @@ data class DesktopSettings(
     val chatRows: Boolean = false,
     /** Messages over the video go after ten seconds. */
     val chatFades: Boolean = false,
+    /** How many seconds a live chat is held back. */
+    val chatDelay: Int = 0,
     val emoteSize: EmoteSize = EmoteSize.Normal,
     /** How much of a live stream is kept for rewinding. More than a few minutes goes to the disk. */
     val rewindKeep: RewindKeep = RewindKeep.Memory,
@@ -112,6 +116,7 @@ data class DesktopSettings(
             volume = level,
             lastNonZeroVolume = if (level > 0) level else lastNonZeroVolume.coerceIn(1, 100),
             chatShade = chatShade.coerceIn(10, 95),
+            chatDelay = chatDelay.coerceIn(0, MAX_CHAT_DELAY),
             multiMost = multiMost.takeIf { it in MultiLimits } ?: 0,
             downloadFolder = downloadFolder.takeIf { it.length <= 400 && it.none(Char::isISOControl) }.orEmpty(),
             quality = quality.takeIf { it == BEST_QUALITY || it.matches(Regex("[0-9]{3,4}p[0-9]{0,3}")) }.orEmpty(),
@@ -127,6 +132,8 @@ data class DesktopSettings(
 
     fun toggleMute(): DesktopSettings = withVolume(if (muted) normalized().lastNonZeroVolume else 0)
 }
+
+internal const val MAX_CHAT_DELAY = 30
 
 /** A small, separate file. Only known scalar preferences ever get written. */
 class DesktopSettingsStore(private val path: Path = defaultPath()) {
@@ -161,6 +168,7 @@ class DesktopSettingsStore(private val path: Path = defaultPath()) {
             chatInput = fields["chatInput"]?.toBooleanStrictOrNull() ?: defaults.chatInput,
             followRaids = fields["followRaids"]?.toBooleanStrictOrNull() ?: defaults.followRaids,
             liveNotices = fields["liveNotices"]?.toBooleanStrictOrNull() ?: defaults.liveNotices,
+            favoriteNotices = fields["favoriteNotices"]?.toBooleanStrictOrNull() ?: defaults.favoriteNotices,
             keepRunning = fields["keepRunning"]?.toBooleanStrictOrNull() ?: defaults.keepRunning,
             updateCheck = fields["updateCheck"]?.toBooleanStrictOrNull() ?: defaults.updateCheck,
             downloadFolder = fields["downloadFolder"] ?: defaults.downloadFolder,
@@ -169,6 +177,7 @@ class DesktopSettingsStore(private val path: Path = defaultPath()) {
             chatBold = fields["chatBold"]?.toBooleanStrictOrNull() ?: defaults.chatBold,
             chatRows = fields["chatRows"]?.toBooleanStrictOrNull() ?: defaults.chatRows,
             chatFades = fields["chatFades"]?.toBooleanStrictOrNull() ?: defaults.chatFades,
+            chatDelay = fields["chatDelay"]?.toIntOrNull() ?: defaults.chatDelay,
             emoteSize = EmoteSize.entries.find { it.name == fields["emoteSize"] } ?: defaults.emoteSize,
             rewindKeep = RewindKeep.entries.find { it.name == fields["rewindKeep"] } ?: defaults.rewindKeep,
             miniChat = fields["miniChat"]?.toBooleanStrictOrNull() ?: defaults.miniChat,
@@ -204,6 +213,7 @@ class DesktopSettingsStore(private val path: Path = defaultPath()) {
             "chatInput=" + prefs.chatInput,
             "followRaids=" + prefs.followRaids,
             "liveNotices=" + prefs.liveNotices,
+            "favoriteNotices=" + prefs.favoriteNotices,
             "keepRunning=" + prefs.keepRunning,
             "updateCheck=" + prefs.updateCheck,
             "downloadFolder=" + prefs.downloadFolder,
@@ -212,6 +222,7 @@ class DesktopSettingsStore(private val path: Path = defaultPath()) {
             "chatBold=" + prefs.chatBold,
             "chatRows=" + prefs.chatRows,
             "chatFades=" + prefs.chatFades,
+            "chatDelay=" + prefs.chatDelay,
             "emoteSize=" + prefs.emoteSize.name,
             "rewindKeep=" + prefs.rewindKeep.name,
             "miniChat=" + prefs.miniChat,
@@ -351,6 +362,9 @@ private fun ColumnScope.SettingsRows(
             SettingLine()
             SettingSwitch(tr("Hide spoilers"), settings.spoilerShield, tr("Covers titles, previews and lengths everywhere"), inlineDetail = false) { change(settings.copy(spoilerShield = it)) }
             SettingSwitch(tr("Tell me when a channel goes live"), settings.liveNotices, tr("A Windows notification for channels you follow, while ThystTV is open. Single channels can be left out in their menu")) { change(settings.copy(liveNotices = it)) }
+            if (settings.liveNotices) {
+                SettingSwitch(tr("Only for favorites"), settings.favoriteNotices, tr("The star on a channel makes it a favorite. Without any, you aren’t told about anyone")) { change(settings.copy(favoriteNotices = it)) }
+            }
             if (java.awt.SystemTray.isSupported()) {
                 SettingLine()
                 SettingSwitch(tr("Keep running when I close the window"), settings.keepRunning, tr("ThystTV stays next to the clock, so notices and recordings go on")) { change(settings.copy(keepRunning = it)) }
@@ -379,6 +393,7 @@ private fun ColumnScope.SettingsRows(
                 SettingRow(tr("Shade behind the chat")) { ShadeSlider(settings, 170.dp, change) }
             }
             SettingSwitch(tr("Fade messages"), settings.chatFades, tr("Over the video, they go after 10 seconds and come back with the controls"), inlineDetail = false) { change(settings.copy(chatFades = it)) }
+            SettingRow(tr("Live chat delay"), tr("Holds messages back, yours too, for a stream that is behind")) { DelaySlider(settings, 170.dp, change) }
             SettingLine()
             SettingRow(tr("Text size")) {
                 TSegmentedControl(ChatFontSize.entries, settings.chatFontSize, { it.shown }, compact = true) { change(settings.copy(chatFontSize = it)) }
@@ -450,6 +465,20 @@ private fun ShadeSlider(settings: DesktopSettings, width: androidx.compose.ui.un
                 contentDescription = tr("Shade behind the chat")
                 stateDescription = said
             }, valueRange = 10f..95f,
+        )
+        Text(said, color = LocalLook.current.quiet, style = ThystType.tabular)
+    }
+}
+
+@Composable
+private fun DelaySlider(settings: DesktopSettings, width: androidx.compose.ui.unit.Dp?, change: (DesktopSettings) -> Unit) {
+    Row(verticalAlignment = Alignment.CenterVertically, horizontalArrangement = Arrangement.spacedBy(8.dp)) {
+        val said = if (settings.chatDelay == 0) tr("Off") else tr("{0} s", settings.chatDelay)
+        TSlider(
+            settings.chatDelay.toFloat(), { change(settings.copy(chatDelay = it.roundToInt())) }, (width?.let { Modifier.width(it) } ?: Modifier.weight(1f)).semantics {
+                contentDescription = tr("Live chat delay")
+                stateDescription = said
+            }, valueRange = 0f..MAX_CHAT_DELAY.toFloat(),
         )
         Text(said, color = LocalLook.current.quiet, style = ThystType.tabular)
     }
@@ -558,6 +587,10 @@ internal fun ChatAppearance(
         Text(tr("Background over the video"), color = look.quiet, style = ThystType.caption)
         TSegmentedControl(ChatMode.entries - ChatMode.Off, background, { it.shown }, compact = true, fillWidth = true, onSelect = onBackground)
         if (background == ChatMode.Shade) ShadeSlider(settings, null, change)
+    }
+    Column(verticalArrangement = Arrangement.spacedBy(5.dp)) {
+        Text(tr("Live chat delay"), color = look.quiet, style = ThystType.caption)
+        DelaySlider(settings, null, change)
     }
     Column(verticalArrangement = Arrangement.spacedBy(5.dp)) {
         Text(tr("Text size"), color = look.quiet, style = ThystType.caption)

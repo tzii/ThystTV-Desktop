@@ -326,6 +326,18 @@ class UiGalleryTest {
                     onSettings = {}, onStats = {}, onTwitch = {}, twitchAccount = account, onOpenFile = {})
             }
 
+            // Favorites: one row of large ones, and the others first in the grid.
+            val favorites = streams.filter { it.live }.takeLast(4)
+            for (item in favorites) account.toggleFavorite(item)
+            for (width in listOf(2560, 1920, 1160)) {
+                capture(CaptureSpec("favorites-$width-dark.png", "Following", "four-favorites", ThemeChoice.Dark, width, 900,
+                    description = "Following with four live favorites in a window $width wide.")) {
+                    LibraryUi(DemoLibrary.items, emptySet(), emptyMap(), { _, _ -> }, {},
+                        onSettings = {}, onStats = {}, onTwitch = {}, twitchAccount = account, onOpenFile = {})
+                }
+            }
+            for (item in favorites) account.toggleFavorite(item)
+
             // 3. Following Compact (560x360, Dark)
             capture(CaptureSpec("03-following-560-dark.png", "Following", "compact-minimum-window", ThemeChoice.Dark, 560, 360,
                 description = "Following browse view at 560x360 minimum supported window size in Dark theme.")) {

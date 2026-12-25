@@ -68,6 +68,8 @@ internal enum class TIcon {
     Filter,
     Heart,
     HeartFilled,
+    Star,
+    StarFilled,
     Info,
     Bell,
     BellOff,
@@ -119,6 +121,18 @@ internal fun TIconGlyph(
                     cubicTo(13f * u, 4.8f * u, 14.6f * u, 3.8f * u, 16.4f * u, 3.8f * u)
                     cubicTo(18.9f * u, 3.8f * u, 21f * u, 5.5f * u, 21f * u, 8.2f * u)
                     cubicTo(21f * u, 11.4f * u, 19.5f * u, 15.2f * u, 12f * u, 20.2f * u)
+                    close()
+                }
+            }
+            TIcon.Star, TIcon.StarFilled -> {
+                path(filled = icon == TIcon.StarFilled) {
+                    for (i in 0 until 10) {
+                        val angle = Math.PI * i / 5 - Math.PI / 2
+                        val reach = if (i % 2 == 0) 9.6f else 4.3f
+                        val x = (12f + reach * kotlin.math.cos(angle).toFloat()) * u
+                        val y = (12.8f + reach * kotlin.math.sin(angle).toFloat()) * u
+                        if (i == 0) moveTo(x, y) else lineTo(x, y)
+                    }
                     close()
                 }
             }

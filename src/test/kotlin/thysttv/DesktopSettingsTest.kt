@@ -57,7 +57,8 @@ class DesktopSettingsTest {
     fun allModesAndSizesRoundTripWithReplacementAndNoLeftoverFiles() = withStore { store, file ->
         for (mode in ChatMode.entries) for (size in ChatFontSize.entries) {
             val custom = DesktopSettings(47, 47, mode, size, timestamps = true, spoilerShield = true, evenSound = true, captions = true, chatInput = false,
-                pictureFit = PictureFit.Stretch, chatShade = 40, chatBold = true, chatRows = true, chatFades = true, emoteSize = EmoteSize.Large, rewindKeep = RewindKeep.TwoHours, language = AppLanguage.TraditionalChinese, subNotices = false, miniChat = true)
+                pictureFit = PictureFit.Stretch, chatShade = 40, chatBold = true, chatRows = true, chatFades = true, emoteSize = EmoteSize.Large, rewindKeep = RewindKeep.TwoHours, language = AppLanguage.TraditionalChinese, subNotices = false, miniChat = true,
+                favoriteNotices = true, chatDelay = 12)
             assertTrue(store.save(custom))
             assertEquals(custom, DesktopSettingsStore(file).load())
         }
@@ -101,5 +102,11 @@ class DesktopSettingsTest {
         val invalid = DesktopSettingsStore(file.resolve("settings.txt"))
         assertFalse(invalid.save(DesktopSettings()))
         assertEquals("keep", Files.readString(file))
+    }
+
+    @Test
+    fun theChatDelayStaysWithinItsRange() {
+        assertEquals(30, DesktopSettings(chatDelay = 900).normalized().chatDelay)
+        assertEquals(0, DesktopSettings(chatDelay = -5).normalized().chatDelay)
     }
 }

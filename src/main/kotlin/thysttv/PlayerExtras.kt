@@ -28,6 +28,8 @@ internal fun PlayerHeaderActions(
     /** Opens other streams beside this one. */
     onSeveral: (() -> Unit)? = null,
     onPicture: (() -> Unit)? = null,
+    /** Where a recording is, for a link to that moment. */
+    position: () -> Long? = { null },
     sharedMillis: Long? = null,
     onShared: () -> Unit = {},
 ) {
@@ -61,6 +63,10 @@ internal fun PlayerHeaderActions(
             compact = true,
             description = if (account.followsOnTwitch(item)) tr("Unfollow on Twitch ↗") else if (following) tr("Stop following on this PC") else tr("Follow on this PC"),
         ) { account.toggleFollow(item) }
+        account.favorite(item)?.let { favorite ->
+            val label = if (favorite) tr("Remove from favorites") else tr("Add to favorites")
+            THint(label, below = true) { TIconButton(if (favorite) TIcon.StarFilled else TIcon.Star, label, active = favorite, size = 32.dp, iconSize = 16.dp) { account.toggleFavorite(item) } }
+        }
     }
 
     val recording = if (play.live) account.downloads.all.firstOrNull { it.live && it.active && it.item.login == item.login } else null
@@ -105,6 +111,7 @@ internal fun PlayerHeaderActions(
             if (canClip) {
                 DropdownMenuItem({ Text(tr("Create clip…")) }, { moreOpen = false; clipping = true })
             }
+            linkTo(item)?.let { DropdownMenuItem({ Text(tr("Copy link")) }, { moreOpen = false; writeClipboard(linkTo(item, position()) ?: it) }) }
             onPicture?.let { DropdownMenuItem({ Text(tr("Save a picture")) }, { moreOpen = false; it() }) }
             onWatchBack?.let {
                 DropdownMenuItem({ Text(tr("Watch the last…")) }, { moreOpen = false; goingBack = true })

@@ -237,3 +237,11 @@ internal fun TwitchLinksDialog(onDismiss: () -> Unit) {
         confirmButton = { TextButton(onClick = onDismiss, enabled = !busy) { Text(text = tr("Close")) } }
     )
 }
+
+/** The address of [item] on Twitch, and of [positionMillis] in it if it is a recording. */
+internal fun linkTo(item: HelixItem, positionMillis: Long? = null): String? = when (item.kind) {
+    HelixKind.GAME -> null
+    HelixKind.VIDEO -> item.id.ifBlank { null }?.let { id -> "https://www.twitch.tv/videos/$id" + (positionMillis?.takeIf { it >= 1_000 }?.let { "?t=${it / 1_000}s" } ?: "") }
+    HelixKind.CLIP -> item.id.ifBlank { null }?.let { "https://clips.twitch.tv/$it" }
+    HelixKind.STREAM, HelixKind.CHANNEL -> item.login.ifBlank { null }?.let { "https://www.twitch.tv/$it" }
+}

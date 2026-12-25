@@ -218,6 +218,7 @@ internal class TwitchAccountState(
     }
     fun toggleRecorded(item: HelixItem) = updateShelf(shelf.toggleRecorded(item))
     fun toggleNotices(item: HelixItem) = updateShelf(shelf.toggleNotices(item.broadcasterId))
+    fun toggleFavorite(item: HelixItem) = updateShelf(shelf.toggleFavorite(item.broadcasterId))
     fun toggleReminder(stream: PlannedStream) = updateShelf(shelf.toggleReminder(stream))
     /** Planned streams to tell about now. */
     suspend fun dueReminders(now: Long = System.currentTimeMillis()): List<PlannedStream> {
@@ -236,6 +237,11 @@ internal class TwitchAccountState(
     }
     /** Whether a channel is announced when it goes live, or null for one that isn't followed. */
     fun notices(item: HelixItem): Boolean? = if (item.kind != HelixKind.GAME && isFollowing(item)) item.broadcasterId !in shelf.quiet else null
+    /** The same where notices can be chosen: not while only favorites are announced and this isn't one. */
+    fun notices(item: HelixItem, settings: DesktopSettings): Boolean? =
+        if (settings.liveNotices && (!settings.favoriteNotices || favorite(item) == true)) notices(item) else null
+    /** Whether a channel is a favorite, or null for one that isn't followed. */
+    fun favorite(item: HelixItem): Boolean? = if (item.kind != HelixKind.GAME && isFollowing(item)) item.broadcasterId in shelf.favorites else null
     /** Channels the account follows, by id. */
     private var accountFollows by mutableStateOf(emptySet<String>())
     private var followsJob: Job? = null
@@ -617,6 +623,7 @@ internal class TwitchAccountState(
         trail = emptyList()
         rows = emptyList()
         followedAt = null
+        followedNow = emptyList()
         resetList()
     }
 
@@ -735,6 +742,10 @@ internal class TwitchAccountState(
     private var followedAt: Long? = null
     val followedAge: Long? get() = followedAt?.let { clock() - it }
 
+    /** The followed channels that were live when that was last looked at. */
+    var followedNow by mutableStateOf<List<HelixItem>>(emptyList())
+        private set
+
     /** Followed channels that are live, or null when there is nothing to look at. An open Following page shows them right away. */
     suspend fun followedLive(): List<HelixItem>? {
         if (session == null && shelf.follows.isEmpty()) return null
@@ -743,6 +754,7 @@ internal class TwitchAccountState(
         val live = fetch(CatalogPage(TwitchSection.Following), run)?.items?.distinctBy { it.kind to it.id } ?: return null
         if (epoch != run) return null
         followedAt = clock()
+        followedNow = live
         if (!followsRead && followsJob?.isActive != true) readFollows(run)
         // Not into a list that was opened or loaded again meanwhile.
         if (page.section == TwitchSection.Following && serial == request && !loading) {
@@ -888,7 +900,7 @@ internal class TwitchAccountState(
                 if (!isActive || serial != request) return@launch
                 rows = result.items.distinctBy { it.kind to it.id }
                 next = result.next
-                if (target.section == TwitchSection.Following) followedAt = clock()
+                if (target.section == TwitchSection.Following) { followedAt = clock(); followedNow = rows }
             } catch (e: CancellationException) {
                 throw e
             } catch (e: Exception) {
@@ -954,12 +966,12 @@ internal fun TwitchAccountUi(
     var showAllSidebarLive by remember { mutableStateOf(false) }
     LaunchedEffect(account.page.section, account.rows) {
         if (account.page.section == TwitchSection.Following && account.rows.isNotEmpty()) {
-            cachedFollowedLive = account.rows.filter { it.live }.take(24)
+            cachedFollowedLive = account.rows.filter { it.live }
         }
     }
-    LaunchedEffect(account.epoch) { account.keepFollowing { cachedFollowedLive = it.filter(HelixItem::live).take(24) } }
-    val allSidebarLive = remember(cachedFollowedLive, account.liveNow) {
-        if (cachedFollowedLive.isNotEmpty()) cachedFollowedLive else account.liveNow.filter { it.live }
+    LaunchedEffect(account.epoch) { account.keepFollowing { cachedFollowedLive = it.filter(HelixItem::live) } }
+    val allSidebarLive = remember(cachedFollowedLive, account.liveNow, account.shelf.favorites) {
+        account.shelf.favoritesFirst(cachedFollowedLive.ifEmpty { account.liveNow.filter { it.live } }).take(24)
     }
 
     if (folderDialog && user != null) WindowsResumeFolderDialog(account.watchProgress.folder, user.userId) { folderDialog = false }
@@ -1374,7 +1386,11 @@ private fun AmethystTopBar(
                         compact = true,
                         description = if (account.followsOnTwitch(subject)) tr("Unfollow on Twitch ↗") else null,
                     ) { account.toggleFollow(subject) }
-                    if (settings.liveNotices) account.notices(subject)?.let { on ->
+                    account.favorite(subject)?.let { favorite ->
+                        val label = if (favorite) tr("Remove from favorites") else tr("Add to favorites")
+                        THint(label, below = true) { TIconButton(if (favorite) TIcon.StarFilled else TIcon.Star, label, active = favorite, size = 32.dp, iconSize = 16.dp) { account.toggleFavorite(subject) } }
+                    }
+                    account.notices(subject, settings)?.let { on ->
                         val says = if (on) tr("Don’t tell me when this channel goes live") else tr("Tell me when this channel goes live")
                         THint(says, below = true) { TIconButton(if (on) TIcon.Bell else TIcon.BellOff, says, active = on, size = 32.dp, iconSize = 16.dp) { account.toggleNotices(subject) } }
                     }
@@ -1819,20 +1835,26 @@ private fun ColumnScope.Catalog(
                     horizontalArrangement = Arrangement.spacedBy(gap),
                 ) {
                     // This runs again on its own when the rows change, also to none.
-                    val spotlight = account.rows.firstOrNull()?.takeIf {
-                        it.kind == HelixKind.STREAM && it.live && !isCompact && gridWidth >= 720.dp && account.rows.size > columnCount &&
-                            (account.page.section == TwitchSection.Following || account.page.section == TwitchSection.Popular)
+                    val section = account.page.section
+                    val rows = if (section == TwitchSection.Following) account.shelf.favoritesFirst(account.rows) else account.rows
+                    val spotlights = if (isCompact) emptyList() else spotlights(rows, section, account.shelf.favorites, gridWidth.value, columnCount)
+                    if (spotlights.isNotEmpty()) item("spotlight", { GridItemSpan(maxLineSpan) }) {
+                        Row(horizontalArrangement = Arrangement.spacedBy(SPOTLIGHT_GAP.dp)) {
+                            for (spotlight in spotlights) key(spotlight.id) {
+                                Spotlight(
+                                    spotlight, account.shield.view(spotlight, settings.spoilerShield),
+                                    following = account.isFollowing(spotlight), onTwitch = account.followsOnTwitch(spotlight),
+                                    favorite = account.favorite(spotlight),
+                                    onWatch = { account.play(spotlight) },
+                                    onFollow = { account.toggleFollow(spotlight) },
+                                    onFavorite = { account.toggleFavorite(spotlight) },
+                                    onAbout = { account.drill(TwitchSection.About, spotlight) },
+                                    modifier = Modifier.weight(1f),
+                                )
+                            }
+                        }
                     }
-                    if (spotlight != null) item("spotlight", { GridItemSpan(maxLineSpan) }) {
-                        Spotlight(
-                            spotlight, account.shield.view(spotlight, settings.spoilerShield),
-                            following = account.isFollowing(spotlight), onTwitch = account.followsOnTwitch(spotlight),
-                            onWatch = { account.play(spotlight) },
-                            onFollow = { account.toggleFollow(spotlight) },
-                            onAbout = { account.drill(TwitchSection.About, spotlight) },
-                        )
-                    }
-                    items(if (spotlight == null) account.rows else account.rows.drop(1), key = { "${it.kind}:${it.id}" }) { item ->
+                    items(rows.drop(spotlights.size), key = { "${it.kind}:${it.id}" }) { item ->
                         CatalogCard(
                             item = item,
                             shield = account.shield,
@@ -1847,8 +1869,10 @@ private fun ColumnScope.Catalog(
                             following = account.isFollowing(item),
                             onTwitch = account.followsOnTwitch(item),
                             onFollow = if (item.broadcasterId.isNotBlank() || item.kind == HelixKind.GAME) { { account.toggleFollow(item) } } else null,
-                            notices = if (settings.liveNotices && (item.kind == HelixKind.CHANNEL || item.kind == HelixKind.STREAM)) account.notices(item) else null,
+                            notices = if (item.kind == HelixKind.CHANNEL || item.kind == HelixKind.STREAM) account.notices(item, settings) else null,
                             onNotices = { account.toggleNotices(item) },
+                            favorite = if (item.kind == HelixKind.CHANNEL || item.kind == HelixKind.STREAM) account.favorite(item) else null,
+                            onFavorite = { account.toggleFavorite(item) },
                             openChannel = item.broadcasterId.isNotBlank() && item.broadcasterId != account.page.subject?.id,
                             saved = account.shelf.isSaved(item),
                             keeps = account.page.section == TwitchSection.Saved,
@@ -1901,6 +1925,9 @@ private fun CatalogCard(
     /** Whether this channel is announced when it goes live. Null where that isn't a question. */
     notices: Boolean?,
     onNotices: () -> Unit,
+    /** Null for what can't be a favorite. */
+    favorite: Boolean?,
+    onFavorite: () -> Unit,
     openChannel: Boolean,
     saved: Boolean,
     keeps: Boolean,
@@ -2079,6 +2106,7 @@ private fun CatalogCard(
                 }
             }
 
+            if (favorite == true) TIconGlyph(TIcon.StarFilled, Accent, Modifier.padding(top = if (spoilers.title) 0.dp else 3.dp), size = 14.dp)
             Box {
                 TIconButton(
                     icon = TIcon.More,
@@ -2098,6 +2126,7 @@ private fun CatalogCard(
                             onClick = { menuOpen = false; follow() },
                         )
                     }
+                    if (favorite != null) DropdownMenuItem({ Text(if (favorite) tr("Remove from favorites") else tr("Add to favorites")) }, { menuOpen = false; onFavorite() })
                     if (notices != null) DropdownMenuItem({ Text(if (notices) tr("Don’t tell me when it’s live") else tr("Tell me when it’s live")) }, { menuOpen = false; onNotices() })
                     if (channel || openChannel) {
                         if (onWatch != null || openChannel) {
@@ -2124,6 +2153,7 @@ private fun CatalogCard(
                         text = { Text(if (spoilers.covered) tr("Spoiler Shield options…") else tr("Hide spoilers…")) },
                         onClick = { menuOpen = false; spoilerMenu = true },
                     )
+                    linkTo(item)?.let { DropdownMenuItem({ Text(tr("Copy link")) }, { menuOpen = false; writeClipboard(it) }) }
                     DropdownMenuItem({ Text(tr("Open on Twitch ↗")) }, { menuOpen = false; onOpen() })
                 }
                 SpoilerMenu(shield, item, spoilers, spoilerMenu) { spoilerMenu = false }
@@ -2132,16 +2162,36 @@ private fun CatalogCard(
     }
 }
 
-/** The first live channel, shown large at the top of Following and Popular. */
+internal const val SPOTLIGHT_GAP = 24
+/** The picture, and enough beside it for a title and the buttons. */
+private const val SPOTLIGHT_WIDTH = 700
+
+/**
+ * What is shown large above the other [rows]: on Following the first favorites that are live, otherwise the first stream.
+ * They share one row however many there are, so the rest of the page stays where it is. Favorites beyond that stay in the grid.
+ */
+internal fun spotlights(rows: List<HelixItem>, section: TwitchSection, favorites: Set<String>, width: Float, columns: Int): List<HelixItem> {
+    if (width < 720 || section != TwitchSection.Following && section != TwitchSection.Popular) return emptyList()
+    fun HelixItem.streams() = kind == HelixKind.STREAM && live
+    val fit = ((width + SPOTLIGHT_GAP) / (SPOTLIGHT_WIDTH + SPOTLIGHT_GAP)).toInt().coerceIn(1, 3)
+    val chosen = if (section == TwitchSection.Following) rows.takeWhile { it.broadcasterId in favorites && it.streams() }.take(fit) else emptyList()
+    return chosen.ifEmpty { rows.take(1).filter { it.streams() && rows.size > columns } }
+}
+
+/** A live channel shown large at the top of Following and Popular. */
+@OptIn(ExperimentalLayoutApi::class)
 @Composable
-private fun Spotlight(item: HelixItem, spoilers: SpoilerView, following: Boolean, onTwitch: Boolean, onWatch: () -> Unit, onFollow: () -> Unit, onAbout: () -> Unit) {
+private fun Spotlight(
+    item: HelixItem, spoilers: SpoilerView, following: Boolean, onTwitch: Boolean, favorite: Boolean?,
+    onWatch: () -> Unit, onFollow: () -> Unit, onFavorite: () -> Unit, onAbout: () -> Unit, modifier: Modifier = Modifier,
+) {
     val look = LocalLook.current
     val picture = rememberPicture(if (spoilers.thumbnail) "" else item.thumbnail)
     val source = remember { MutableInteractionSource() }
     val hover by source.collectIsHoveredAsState()
     val lift by animateFloatAsState(if (hover) 1f else 0f, tween(200))
     Row(
-        Modifier.fillMaxWidth().height(252.dp).padding(bottom = 8.dp),
+        modifier.height(252.dp).padding(bottom = 8.dp),
         verticalAlignment = Alignment.CenterVertically, horizontalArrangement = Arrangement.spacedBy(28.dp),
     ) {
         Box(
@@ -2167,10 +2217,15 @@ private fun Spotlight(item: HelixItem, spoilers: SpoilerView, following: Boolean
                 }
             }
             if (!spoilers.title) Text(streamHeadline(item), color = look.text, style = ThystType.display, maxLines = 3, overflow = TextOverflow.Ellipsis)
-            Row(verticalAlignment = Alignment.CenterVertically, horizontalArrangement = Arrangement.spacedBy(8.dp)) {
+            FlowRow(horizontalArrangement = Arrangement.spacedBy(8.dp), verticalArrangement = Arrangement.spacedBy(8.dp), itemVerticalAlignment = Alignment.CenterVertically) {
                 TButton(tr("Watch"), ButtonVariant.Primary, icon = TIcon.Play, onClick = onWatch)
-                TButton(if (following) tr("Following") else tr("Follow"), ButtonVariant.Secondary, icon = if (following) TIcon.HeartFilled else TIcon.Heart,
+                // A favorite is followed anyway.
+                if (favorite != true) TButton(if (following) tr("Following") else tr("Follow"), ButtonVariant.Secondary, icon = if (following) TIcon.HeartFilled else TIcon.Heart,
                     description = if (onTwitch) tr("Unfollow on Twitch ↗") else null, onClick = onFollow)
+                if (favorite != null) {
+                    val label = if (favorite) tr("Remove from favorites") else tr("Add to favorites")
+                    THint(label) { TIconButton(if (favorite) TIcon.StarFilled else TIcon.Star, label, size = 32.dp, tint = if (favorite) look.accent else look.quiet, onClick = onFavorite) }
+                }
                 TIconButton(TIcon.Info, tr("About {0}", item.title), size = 32.dp, tint = look.quiet, onClick = onAbout)
             }
         }
