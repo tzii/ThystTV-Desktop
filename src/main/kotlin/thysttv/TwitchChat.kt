@@ -4,6 +4,7 @@ import kotlinx.coroutines.*
 import kotlinx.coroutines.channels.Channel
 import kotlinx.coroutines.channels.ReceiveChannel
 import kotlinx.coroutines.flow.Flow
+import kotlinx.coroutines.flow.channelFlow
 import kotlinx.coroutines.flow.conflate
 import kotlinx.coroutines.flow.flow
 import kotlinx.coroutines.flow.flowOn
@@ -106,6 +107,42 @@ internal data class TwitchChatState(
     /** What limits who can write here, such as slow mode. */
     val rules: List<String> = emptyList(),
 )
+
+/**
+ * The same chat, but messages come [millis] later, as they were shown then. What was written before joining, the
+ * connection and the rules of the chat don't wait.
+ */
+internal fun Flow<TwitchChatState>.later(clock: () -> Long = { System.nanoTime() / 1_000_000L }, millis: () -> Long): Flow<TwitchChatState> = channelFlow {
+    val waiting = Channel<Pair<Long, List<TwitchChatLine>>>(Channel.UNLIMITED)
+    var now = TwitchChatState()
+    var lines = emptyList<TwitchChatLine>()
+    var joined = false
+    launch {
+        for ((at, next) in waiting) {
+            while (true) {
+                // A shorter delay counts at once.
+                val left = at + millis() - clock()
+                if (left <= 0) break
+                delay(left.coerceAtMost(250))
+            }
+            lines = next
+            send(now.copy(lines = next))
+        }
+    }
+    collect { state ->
+        val news = state.copy(lines = emptyList()) != now.copy(lines = emptyList())
+        now = state
+        if (!joined) {
+            joined = state.online
+            lines = state.lines
+            send(state)
+        } else {
+            if (news) send(state.copy(lines = lines))
+            waiting.send(clock() to state.lines)
+        }
+    }
+    waiting.close()
+}.conflate()
 
 internal interface ChatSocket : AutoCloseable {
     val frames: ReceiveChannel<String>

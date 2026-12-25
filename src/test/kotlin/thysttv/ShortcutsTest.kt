@@ -30,4 +30,12 @@ class ShortcutsTest {
         assertEquals(keys, DesktopSettingsStore(file).load().keys)
         for (bad in listOf(null, "", "Play", "Play:x", "Play:32", "Nothing:80", "Play:70", "Play:80,Mute:80")) assertEquals(ShortcutKeys(), ShortcutKeys.read(bad), bad)
     }
+
+    @Test fun aKeyChosenBeforeThereWasOneForTheChatIsKept() {
+        assertEquals(VK_C, Shortcut.Chat.usual)
+        val keys = ShortcutKeys.read("Mute:$VK_C,Play:$VK_P")
+        assertEquals(Shortcut.Mute, keys.of(VK_C))
+        assertEquals(Shortcut.Play, keys.of(VK_P))
+        assertEquals(Shortcut.Chat, keys.with(Shortcut.Chat, VK_H).of(VK_H))
+    }
 }

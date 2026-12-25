@@ -105,10 +105,11 @@ internal fun TwitchChatPanel(
         var attempt by remember { mutableIntStateOf(0) }
         var state by remember { mutableStateOf(TwitchChatState()) }
         val composing = remember { ChatComposing() }
+        val late by rememberUpdatedState(settings.chatDelay)
         LaunchedEffect(attempt, settings.removedMessages) {
             twitchChat(session, broadcasterId, keepRemoved = settings.removedMessages, history = {
                 if (settings.recentMessages) chatLines(channelName, recentMessages(channelName.lowercase())) else emptyList()
-            }).collect { state = it }
+            }).later { late * 1_000L }.collect { state = it }
         }
         val canWrite = !compact && CHAT_WRITE_SCOPE in session.scopes
         val assets = rememberChatAssets(broadcasterId, settings, live = true)

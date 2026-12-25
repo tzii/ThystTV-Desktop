@@ -158,7 +158,7 @@ internal fun MultiPage(
     onMiniChat: () -> Unit,
     onSleepTimer: (Int) -> Unit,
     sleepLabel: String?,
-    fullscreen: Boolean, mini: Boolean, tabs: Int,
+    fullscreen: Boolean, mini: Boolean, tabs: Int, chatKeys: Int,
     layouts: ChatLayoutStore,
 ) {
     val tile = multi.active ?: return
@@ -214,7 +214,7 @@ internal fun MultiPage(
         liveChat = { modifier ->
             NativeTwitchChat(tile.play, account.session, null, settings.copy(spoilerShield = covered), modifier, tile.now, onTwitchChat = { onTwitchChat(tile.item) }) { multi.replace(tile, it.target()) }
         },
-        mini = mini, onMini = onMini, miniChat = settings.miniChat, onMiniChat = onMiniChat, tabs = tabs,
+        mini = mini, onMini = onMini, miniChat = settings.miniChat, onMiniChat = onMiniChat, tabs = tabs, chatKeys = chatKeys,
         showSleepTimer = true, onSleepTimer = onSleepTimer, sleepLabel = sleepLabel, defaultDocked = true,
         video = { modifier -> MultiStage(multi, settings.multiLook, onOnly, onFullscreen, { onPicking(true) }, modifier) },
     )

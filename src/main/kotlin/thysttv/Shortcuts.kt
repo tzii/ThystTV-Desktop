@@ -13,7 +13,8 @@ import java.awt.event.KeyEvent as Keys
 /** What a key does while something is watched. [usual] is its key until the viewer chooses another one. */
 enum class Shortcut(private val text: String, val usual: Int) {
     Play(word("Play or pause"), Keys.VK_K), Back(word("Skip back"), Keys.VK_J), Forward(word("Skip ahead"), Keys.VK_L), Mute(word("Sound on or off"), Keys.VK_M),
-    Full(word("Fullscreen"), Keys.VK_F), Mini(word("Mini player"), Keys.VK_I), Picture(word("Save a picture"), Keys.VK_S);
+    Full(word("Fullscreen"), Keys.VK_F), Mini(word("Mini player"), Keys.VK_I), Picture(word("Save a picture"), Keys.VK_S),
+    Chat(word("Show or hide chat"), Keys.VK_C);
 
     val label get() = tr(text)
 }
@@ -46,6 +47,8 @@ data class ShortcutKeys(val changed: Map<Shortcut, Int> = emptyMap()) {
                 val code = part.substringAfter(':', "").toIntOrNull()?.takeIf { it == 0 || allowed(it) } ?: continue
                 keys = ShortcutKeys(keys.changed + (shortcut to code))
             }
+            // Its key may have been chosen for something else before there was this one.
+            if (Shortcut.Chat !in keys.changed && Shortcut.Chat.usual in keys.changed.values) keys = ShortcutKeys(keys.changed + (Shortcut.Chat to 0))
             // Written by hand, two could have the same key.
             val used = HashSet<Int>()
             return if (Shortcut.entries.map(keys::key).filter { it != 0 }.all(used::add)) ShortcutKeys(keys.changed.filter { (key, value) -> value != key.usual }) else ShortcutKeys()

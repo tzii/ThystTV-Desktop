@@ -41,4 +41,12 @@ class LiveNoticesTest {
         assertEquals("anna is live" to "Chess", LiveNotices.text(one) { true })
         assertEquals("2 channels are live" to "anna, ben", LiveNotices.text(one + stream("ben", "2")) { false })
     }
+
+    @Test fun onlyFavoritesAreAnnouncedIfTheViewerWantsThat() {
+        val streams = listOf("1", "2", "3").map { HelixItem(HelixKind.STREAM, "s$it", "c$it", broadcasterId = it, login = "c$it", live = true) }
+        val shelf = TwitchShelf(quiet = setOf("2"), favorites = setOf("2", "3"))
+        assertEquals(listOf("1", "3"), LiveNotices.wanted(streams, shelf, false).map { it.broadcasterId })
+        assertEquals(listOf("3"), LiveNotices.wanted(streams, shelf, true).map { it.broadcasterId })
+        assertEquals(emptyList(), LiveNotices.wanted(streams, TwitchShelf(), true))
+    }
 }

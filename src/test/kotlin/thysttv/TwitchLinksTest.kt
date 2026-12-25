@@ -83,4 +83,16 @@ class TwitchLinksTest {
         Files.writeString(path, "x".repeat(32_768))
         assertNull(shelf.load())
     }
+
+    @Test fun linksLeadToTheSameThingOnTwitch() {
+        fun item(kind: HelixKind, id: String = "123", login: String = "someone") = HelixItem(kind, id, "Title", login = login)
+        assertEquals("https://www.twitch.tv/someone", linkTo(item(HelixKind.STREAM), 90_000))
+        assertEquals("https://www.twitch.tv/someone", linkTo(item(HelixKind.CHANNEL)))
+        assertEquals("https://www.twitch.tv/videos/123", linkTo(item(HelixKind.VIDEO)))
+        assertEquals("https://www.twitch.tv/videos/123", linkTo(item(HelixKind.VIDEO), 900))
+        assertEquals("https://www.twitch.tv/videos/123?t=3723s", linkTo(item(HelixKind.VIDEO), 3_723_900))
+        assertEquals("https://clips.twitch.tv/NiceClip", linkTo(item(HelixKind.CLIP, "NiceClip"), 5_000))
+        assertEquals(null, linkTo(item(HelixKind.GAME)))
+        assertEquals(null, linkTo(item(HelixKind.STREAM, login = "")))
+    }
 }

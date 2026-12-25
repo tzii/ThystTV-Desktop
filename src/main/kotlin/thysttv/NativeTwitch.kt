@@ -75,10 +75,14 @@ internal data class TwitchPlay(
 internal val signedOutProgress = TwitchSession("signedout", "", "1", "guest", emptySet(), Long.MAX_VALUE)
 
 /** What the player has kept of a live stream, on the player's own clock. */
-internal data class LiveWindow(val startMillis: Long = 0, val endMillis: Long = 0, val positionMillis: Long = 0) {
+internal data class LiveWindow(
+    val startMillis: Long = 0, val endMillis: Long = 0, val positionMillis: Long = 0,
+    /** The viewer went back and hasn't caught up since, however little that was. */
+    val wentBack: Boolean = false,
+) {
     val availableMillis get() = (endMillis - startMillis).coerceAtLeast(0)
     val behindMillis get() = (endMillis - positionMillis).coerceIn(0, availableMillis)
-    val atLive get() = behindMillis < AT_LIVE
+    val atLive get() = behindMillis < AT_LIVE && !wentBack
 
     /** Stay far enough from the newest data that playback doesn't immediately stall. */
     fun target(behind: Long): Long = (endMillis - behind.coerceAtLeast(LIVE_SLACK)).coerceAtLeast(startMillis)
@@ -86,6 +90,8 @@ internal data class LiveWindow(val startMillis: Long = 0, val endMillis: Long = 
     companion object {
         const val AT_LIVE = 15_000L
         const val LIVE_SLACK = 4_000L
+        /** Closer to the newest data than this is live, both for a seek and for catching up. Less than the smallest step back. */
+        const val CAUGHT_UP = 9_000L
     }
 }
 
@@ -99,10 +105,16 @@ internal class LiveTimeline(private val clock: () -> Long = { System.nanoTime() 
     private var lastAt = 0L
     private var sought = -1L
     private var soughtAt = 0L
+    private var newest = 0L
+    private var wentBack = false
     private val openedAt = clock()
 
     /** A jump to [target] that the viewer asked for, so the current part stays valid. */
-    fun seeking(target: Long) { sought = target; soughtAt = clock() }
+    fun seeking(target: Long) {
+        sought = target
+        soughtAt = clock()
+        wentBack = target < newest - LiveWindow.CAUGHT_UP
+    }
 
     /** [state] is mpv's `demuxer-cache-state`. */
     fun update(state: String?, position: Long): LiveWindow {
@@ -110,7 +122,10 @@ internal class LiveTimeline(private val clock: () -> Long = { System.nanoTime() 
         if (last < 0) sectionStart = position
         else {
             val expected = sought >= 0 && abs(position - sought) < SEEK_SLACK
-            if (!expected && (position < last - JITTER || position > last + (now - lastAt) * 2 + SEEK_SLACK)) sectionStart = position
+            if (!expected && (position < last - JITTER || position > last + (now - lastAt) * 2 + SEEK_SLACK)) {
+                sectionStart = position
+                wentBack = false
+            }
             // Being near the target doesn't mean the seek is done: the position being left can be near it too.
             if (now - soughtAt > 10_000) sought = -1
         }
@@ -126,7 +141,12 @@ internal class LiveTimeline(private val clock: () -> Long = { System.nanoTime() 
         // For some streams mpv never reports "cache-end". Near the end of an ad the newest data is already on the
         // stream's own clock, hours away, while no more can be loaded than was broadcast since the stream was opened.
         val end = (root.millis("cache-end") ?: range?.millis("end"))?.takeIf { it - position in 0..now - openedAt + PLAYLIST }
-        return LiveWindow(start, end ?: position, position)
+        if (end != null) {
+            newest = end
+            // Right after a seek the player still reports the place it is leaving.
+            if (now - soughtAt > 3_000 && end - position < LiveWindow.CAUGHT_UP) wentBack = false
+        }
+        return LiveWindow(start, end ?: position, position, wentBack)
     }
 
     private companion object {
@@ -369,7 +389,8 @@ internal fun RowScope.LiveRewind(media: TwitchMedia, onLiveSeek: (Long) -> Unit)
     RewindStepChip("−30s", tr("Back 30 seconds")) { onLiveSeek(window.target(window.behindMillis + 30_000)) }
     RewindStepChip("−10s", tr("Back 10 seconds")) { onLiveSeek(window.target(window.behindMillis + 10_000)) }
     TSlider(
-        value = pending ?: (1f - window.behindMillis / length).coerceIn(0f, 1f),
+        // How much is loaded ahead changes all the time, which says nothing to someone who watches live.
+        value = pending ?: if (window.atLive) 1f else (1f - window.behindMillis / length).coerceIn(0f, 1f),
         onValueChange = { pending = it },
         onValueChangeFinished = {
             pending?.let { onLiveSeek(window.target(((1f - it) * length).toLong())) }
@@ -625,8 +646,9 @@ internal fun NativeTwitchChat(
     var attempt by remember(play) { mutableIntStateOf(0) }
     var state by remember(play, attempt) { mutableStateOf(TwitchChatState(if (play.live) tr("Connecting…") else tr("Loading chat…"))) }
     if (play.live) {
+        val late by rememberUpdatedState(settings.chatDelay)
         LaunchedEffect(item.login, attempt, settings.removedMessages) {
-            anonymousChat(item.login, keepRemoved = settings.removedMessages, history = { if (settings.recentMessages) recentMessages(it) else emptyList() }).collect { state = it }
+            anonymousChat(item.login, keepRemoved = settings.removedMessages, history = { if (settings.recentMessages) recentMessages(it) else emptyList() }).later { late * 1_000L }.collect { state = it }
         }
     } else {
         val video = if (play.clip) item.sourceVodId else item.id
