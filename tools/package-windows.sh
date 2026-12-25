@@ -9,8 +9,11 @@ mkdir -p "$work"
 # jdk.crypto.ec is needed for HTTPS, jdk.management for the memory size and jdk.localedata for dates and numbers.
 modules=java.desktop,java.logging,java.management,java.net.http,java.naming,jdk.httpserver,jdk.unsupported
 modules+=,jdk.management,jdk.crypto.ec,jdk.crypto.mscapi,jdk.localedata,jdk.charsets,jdk.accessibility,jdk.zipfs
-"$JAVA_HOME/bin/jlink" --add-modules "$modules" --strip-debug --no-header-files --no-man-pages --compress zip-6 --output "$(cygpath -m "$work/runtime")"
+# These two don't need each other.
+"$JAVA_HOME/bin/jlink" --add-modules "$modules" --strip-debug --no-header-files --no-man-pages --compress zip-6 --output "$(cygpath -m "$work/runtime")" &
+java_runtime=$!
 bash windows-host/build-win-x64.sh "$(cygpath -m "$work/player-host")"
+wait "$java_runtime"
 ./gradlew windowsPortable --console=plain "-PwindowsJreDir=$(cygpath -m "$work/runtime")" "-PwindowsPlayerHostDir=$(cygpath -m "$work/player-host")"
 zip="$(ls -t build/distributions/ThystTV-Desktop-*-Windows-x64-preview.zip | head -n 1)" # Older versions may be left there.
 # Start the packaged app once. That proves it starts, and lists the classes it needs for a faster start (StartupArchive.kt).
