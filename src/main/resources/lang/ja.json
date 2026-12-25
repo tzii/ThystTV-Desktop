@@ -1025,5 +1025,11 @@
 "None of the channels you follow has announced a stream.": "フォロー中のチャンネルに配信予定はありません。",
 "Always on top": "常に手前に表示",
 "Keep on top": "手前に固定",
-"Don’t keep on top": "手前固定を解除"
+"Don’t keep on top": "手前固定を解除",
+"Mute {0}": "{0}をミュート",
+"Unmute {0}": "{0}のミュートを解除",
+"Volume of {0}, {1} percent": "{0}の音量、{1}パーセント",
+"Reset stream volumes": "配信の音量をリセット",
+"{0}, chat": "{0}、チャット",
+"{0}, with sound": "{0}、音声あり"
 }

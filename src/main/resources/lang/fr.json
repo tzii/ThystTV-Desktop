@@ -1025,5 +1025,11 @@
 "None of the channels you follow has announced a stream.": "Aucune des chaînes que vous suivez n’a annoncé de stream.",
 "Always on top": "Toujours au premier plan",
 "Keep on top": "Garder au premier plan",
-"Don’t keep on top": "Ne plus garder au premier plan"
+"Don’t keep on top": "Ne plus garder au premier plan",
+"Mute {0}": "Couper le son de {0}",
+"Unmute {0}": "Rétablir le son de {0}",
+"Volume of {0}, {1} percent": "Volume de {0}, {1} pour cent",
+"Reset stream volumes": "Réinitialiser le volume des streams",
+"{0}, chat": "{0}, chat",
+"{0}, with sound": "{0}, avec le son"
 }

@@ -40,6 +40,7 @@ import androidx.compose.ui.unit.IntSize
 import androidx.compose.ui.unit.dp
 import kotlinx.coroutines.delay
 import org.openani.mediamp.mpv.compose.MpvMediampPlayerSurface
+import kotlin.math.roundToInt
 
 /** Lines that a tile may have at most; 0 follows the size alone. */
 internal val MultiLimits = listOf(0, 1080, 720, 480, 360)
@@ -56,11 +57,20 @@ internal fun MultiStage(
     onFullscreen: () -> Unit,
     onAdd: () -> Unit,
     modifier: Modifier = Modifier,
+    masterMuted: Boolean = false,
+    onUnmuteMaster: () -> Unit = {},
     picture: @Composable (StreamDeck, Modifier) -> Unit = { deck, place -> if (deck is MpvDeck) MpvMediampPlayerSurface(deck.player, place) },
 ) {
     var moves by remember { mutableIntStateOf(0) }
+    var draggingTile by remember { mutableStateOf<StreamTile?>(null) }
     var awake by remember { mutableStateOf(true) }
-    LaunchedEffect(moves) { awake = true; delay(3_000); awake = false }
+    LaunchedEffect(moves, draggingTile) {
+        awake = true
+        if (draggingTile == null) {
+            delay(3_000)
+            awake = false
+        }
+    }
     BoxWithConstraints(modifier.fillMaxSize().background(Color.Black).pointerInput(Unit) {
         awaitPointerEventScope {
             var last = androidx.compose.ui.geometry.Offset.Unspecified
@@ -72,14 +82,43 @@ internal fun MultiStage(
     }) {
         val tiles = multi.tiles
         val stage = IntSize(constraints.maxWidth, constraints.maxHeight)
-        val gap = with(LocalDensity.current) { 4.dp.roundToPx() }
+        val density = LocalDensity.current
+        val gap = with(density) { 4.dp.roundToPx() }
         val large = tiles.indexOf(multi.active).coerceAtLeast(0)
         val places = remember(tiles.size, look, large, stage, gap) { multiPlaces(tiles.size, look, large, stage, gap) }
         Layout({
             for ((index, tile) in tiles.withIndex()) key(tile) {
                 val place = places.getOrNull(index)
+                val tileWidthDp = with(density) { (place?.width ?: 0).toDp() }
                 SideEffect { tile.pixels = place?.let { fitted(it.width, it.height).height } ?: 0 }
-                MultiTile(tile, multi.active === tile, tiles.size > 1, awake, { multi.activate(tile) }, { onOnly(tile) }, { multi.remove(tile) }, onFullscreen, picture)
+                MultiTile(
+                    tile = tile,
+                    active = multi.active === tile,
+                    several = tiles.size > 1,
+                    awake = awake,
+                    tileWidth = tileWidthDp,
+                    masterMuted = masterMuted,
+                    onActivate = { multi.activate(tile) },
+                    onToggleMute = {
+                        val willUnmute = !tile.tileAudible || masterMuted
+                        if (masterMuted && tile.tileAudible) onUnmuteMaster()
+                        else {
+                            multi.toggleTileMute(tile)
+                            if (willUnmute && tile.tileAudible && masterMuted) onUnmuteMaster()
+                        }
+                    },
+                    onVolume = { level ->
+                        if (level > 0 && masterMuted) onUnmuteMaster()
+                        multi.setTileVolume(tile, level)
+                    },
+                    onDragging = { isDragging ->
+                        if (isDragging) draggingTile = tile else if (draggingTile === tile) draggingTile = null
+                    },
+                    onOnly = { onOnly(tile) },
+                    onClose = { multi.remove(tile) },
+                    onFullscreen = onFullscreen,
+                    picture = picture,
+                )
             }
         }) { measurables, _ ->
             val placed = measurables.mapIndexed { index, tile -> (places.getOrNull(index) ?: IntRect.Zero).let { tile.measure(Constraints.fixed(it.width, it.height)) to it } }
@@ -91,45 +130,109 @@ internal fun MultiStage(
 
 @Composable
 private fun MultiTile(
-    tile: StreamTile, active: Boolean, several: Boolean, awake: Boolean,
-    onActivate: () -> Unit, onOnly: () -> Unit, onClose: () -> Unit, onFullscreen: () -> Unit,
+    tile: StreamTile,
+    active: Boolean,
+    several: Boolean,
+    awake: Boolean,
+    tileWidth: androidx.compose.ui.unit.Dp,
+    masterMuted: Boolean,
+    onActivate: () -> Unit,
+    onToggleMute: () -> Unit,
+    onVolume: (Int) -> Unit,
+    onDragging: (Boolean) -> Unit,
+    onOnly: () -> Unit,
+    onClose: () -> Unit,
+    onFullscreen: () -> Unit,
     picture: @Composable (StreamDeck, Modifier) -> Unit,
 ) {
     val look = LocalLook.current
     val item = tile.now.current(tile.item)
     val activate by rememberUpdatedState(onActivate)
     val full by rememberUpdatedState(onFullscreen)
+    val latestOnDragging by rememberUpdatedState(onDragging)
+    val audible = tile.tileAudible && !masterMuted
+    val tileDescription = when {
+        active && audible -> tr("{0}, with sound and chat", item.title)
+        active -> tr("{0}, chat", item.title)
+        audible -> tr("{0}, with sound", item.title)
+        else -> item.title
+    }
     Box(
         Modifier.background(look.page)
-            // At once and not only after a possible second click.
-            .pointerInput(Unit) { detectTapGestures(onPress = { activate() }, onDoubleTap = { full() }) }
-            .then(if (several && !active) Modifier.pointerHoverIcon(PointerIcon.Hand) else Modifier)
-            .semantics { contentDescription = if (active) tr("{0}, with sound and chat", item.title) else item.title; selected = active },
+            .semantics { contentDescription = tileDescription; selected = active },
         contentAlignment = Alignment.Center,
     ) {
-        // The next player is behind the one that still shows its picture.
-        for (deck in listOfNotNull(tile.coming, tile.shown)) key(deck) { picture(deck, Modifier.fillMaxSize()) }
-        if (tile.shown == null) Column(
-            Modifier.fillMaxSize().background(look.page).padding(12.dp),
-            verticalArrangement = Arrangement.spacedBy(10.dp, Alignment.CenterVertically), horizontalAlignment = Alignment.CenterHorizontally,
+        // Video surface and tap/double-tap gestures stay behind the top control strip so volume/mute interactions never steal focus.
+        Box(
+            Modifier.matchParentSize()
+                // At once and not only after a possible second click.
+                .pointerInput(Unit) { detectTapGestures(onPress = { activate() }, onDoubleTap = { full() }) }
+                .then(if (several && !active) Modifier.pointerHoverIcon(PointerIcon.Hand) else Modifier),
+            contentAlignment = Alignment.Center,
         ) {
-            Text(item.title, color = Color.White, style = ThystType.title, maxLines = 1, overflow = TextOverflow.Ellipsis)
-            val problem = tile.problem
-            if (problem == null) CircularProgressIndicator(Modifier.size(22.dp), color = Color.White.copy(alpha = .7f), strokeWidth = 2.dp)
-            else {
-                Text(problem, color = Color.White.copy(alpha = .75f), style = ThystType.caption, maxLines = 3, overflow = TextOverflow.Ellipsis)
-                TButton(tr("Retry"), compact = true) { tile.reload() }
+            // The next player is behind the one that still shows its picture.
+            for (deck in listOfNotNull(tile.coming, tile.shown)) key(deck) { picture(deck, Modifier.fillMaxSize()) }
+            if (tile.shown == null) Column(
+                Modifier.fillMaxSize().background(look.page).padding(12.dp),
+                verticalArrangement = Arrangement.spacedBy(10.dp, Alignment.CenterVertically), horizontalAlignment = Alignment.CenterHorizontally,
+            ) {
+                Text(item.title, color = Color.White, style = ThystType.title, maxLines = 1, overflow = TextOverflow.Ellipsis)
+                val problem = tile.problem
+                if (problem == null) CircularProgressIndicator(Modifier.size(22.dp), color = Color.White.copy(alpha = .7f), strokeWidth = 2.dp)
+                else {
+                    Text(problem, color = Color.White.copy(alpha = .75f), style = ThystType.caption, maxLines = 3, overflow = TextOverflow.Ellipsis)
+                    TButton(tr("Retry"), compact = true) { tile.reload() }
+                }
             }
         }
         if (several && (awake || tile.shown == null)) {
             if (active) Box(Modifier.matchParentSize().border(2.dp, look.accent))
+            val level = if (audible) tile.mixVolume else 0
+            val volIcon = when {
+                !audible -> TIcon.VolumeMute
+                level < 50 -> TIcon.VolumeLow
+                else -> TIcon.VolumeHigh
+            }
             Row(
-                Modifier.align(Alignment.TopStart).fillMaxWidth().background(Brush.verticalGradient(listOf(look.scrim, Color.Transparent)))
-                    .padding(start = 10.dp, end = 6.dp, top = 6.dp, bottom = 14.dp),
-                verticalAlignment = Alignment.CenterVertically, horizontalArrangement = Arrangement.spacedBy(6.dp),
+                Modifier.align(Alignment.TopStart).fillMaxWidth()
+                    .background(Brush.verticalGradient(listOf(look.scrim, Color.Transparent)))
+                    .padding(start = 6.dp, end = 6.dp, top = 5.dp, bottom = 14.dp),
+                verticalAlignment = Alignment.CenterVertically, horizontalArrangement = Arrangement.spacedBy(4.dp),
             ) {
-                TIconGlyph(if (active) TIcon.VolumeHigh else TIcon.VolumeMute, Color.White.copy(alpha = if (active) 1f else .6f), size = 14.dp)
-                Text(item.title, Modifier.weight(1f), color = Color.White, style = ThystType.label, maxLines = 1, overflow = TextOverflow.Ellipsis)
+                // Only isolate audio controls; the title strip stays clickable to focus or double-click fullscreen.
+                Row(
+                    Modifier.pointerInput(Unit) { detectTapGestures {} },
+                    verticalAlignment = Alignment.CenterVertically,
+                    horizontalArrangement = Arrangement.spacedBy(4.dp),
+                ) {
+                    TIconButton(
+                        icon = volIcon,
+                        contentDescription = if (audible) tr("Mute {0}", item.title) else tr("Unmute {0}", item.title),
+                        tint = if (audible) Color.White else Color.White.copy(alpha = .55f),
+                        size = 26.dp,
+                        iconSize = 14.dp,
+                        onClick = onToggleMute,
+                    )
+                    if (tileWidth >= 260.dp) {
+                        DisposableEffect(tile) { onDispose { latestOnDragging(false) } }
+                        TSlider(
+                            value = level.toFloat(),
+                            valueRange = 0f..100f,
+                            onValueChange = {
+                                onDragging(true)
+                                onVolume(it.roundToInt().coerceIn(0, 100))
+                            },
+                            onValueChangeFinished = { onDragging(false) },
+                            activeColor = if (audible) look.accent else Color.White.copy(alpha = .4f),
+                            trackColor = Color.White.copy(alpha = .28f),
+                            height = 22.dp,
+                            modifier = Modifier.width(64.dp).semantics {
+                                contentDescription = tr("Volume of {0}, {1} percent", item.title, level)
+                            },
+                        )
+                    }
+                }
+                Text(item.title, Modifier.weight(1f).padding(start = 2.dp), color = Color.White, style = ThystType.label, maxLines = 1, overflow = TextOverflow.Ellipsis)
                 TIconButton(TIcon.Fullscreen, tr("Watch only {0}", item.title), tint = Color.White, size = 26.dp, iconSize = 13.dp, onClick = onOnly)
                 TIconButton(TIcon.Close, tr("Close {0}", item.title), tint = Color.White, size = 26.dp, iconSize = 13.dp, onClick = onClose)
             }
@@ -137,7 +240,7 @@ private fun MultiTile(
     }
 }
 
-/** The player page while several streams play. Everything but the pictures belongs to the one that is heard. */
+/** The player page while several streams play. Chat and header actions belong to the focused tile. */
 @Composable
 internal fun MultiPage(
     multi: MultiStream,
@@ -154,6 +257,7 @@ internal fun MultiPage(
     onBack: () -> Unit,
     onFullscreen: () -> Unit,
     onMute: () -> Unit,
+    onUnmute: () -> Unit = onMute,
     onMini: () -> Unit,
     onMiniChat: () -> Unit,
     alwaysOnTop: Boolean = false,
@@ -218,7 +322,18 @@ internal fun MultiPage(
         },
         mini = mini, onMini = onMini, alwaysOnTop = alwaysOnTop, onAlwaysOnTop = onAlwaysOnTop, miniChat = settings.miniChat, onMiniChat = onMiniChat, tabs = tabs, chatKeys = chatKeys,
         showSleepTimer = true, onSleepTimer = onSleepTimer, sleepLabel = sleepLabel, defaultDocked = true,
-        video = { modifier -> MultiStage(multi, settings.multiLook, onOnly, onFullscreen, { onPicking(true) }, modifier) },
+        video = { modifier ->
+            MultiStage(
+                multi = multi,
+                look = settings.multiLook,
+                onOnly = onOnly,
+                onFullscreen = onFullscreen,
+                onAdd = { onPicking(true) },
+                modifier = modifier,
+                masterMuted = settings.muted,
+                onUnmuteMaster = onUnmute,
+            )
+        },
     )
 }
 
@@ -313,5 +428,6 @@ internal fun MultiSettingsItems(multi: MultiStream, settings: DesktopSettings, c
     HorizontalDivider()
     row(tr("Even sound"), settings.evenSound) { change(settings.copy(evenSound = !settings.evenSound)) }
     row(tr("Captions (CC)"), settings.captions) { change(settings.copy(captions = !settings.captions)) }
+    if (multi.hasCustomMix) row(tr("Reset stream volumes"), false) { multi.resetMix() }
     row(tr("Load all again"), false) { multi.tiles.forEach { it.reload() } }
 }

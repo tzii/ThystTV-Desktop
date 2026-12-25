@@ -1025,5 +1025,11 @@
 "None of the channels you follow has announced a stream.": "Takip ettiğin kanalların hiçbiri yayın duyurmadı.",
 "Always on top": "Her zaman üstte",
 "Keep on top": "Üstte tut",
-"Don’t keep on top": "Üstte tutmayı bırak"
+"Don’t keep on top": "Üstte tutmayı bırak",
+"Mute {0}": "{0} sesini kapat",
+"Unmute {0}": "{0} sesini aç",
+"Volume of {0}, {1} percent": "{0} ses düzeyi, yüzde {1}",
+"Reset stream volumes": "Yayın ses düzeylerini sıfırla",
+"{0}, chat": "{0}, sohbet",
+"{0}, with sound": "{0}, sesli"
 }

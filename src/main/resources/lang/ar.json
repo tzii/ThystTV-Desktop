@@ -1025,5 +1025,11 @@
 "None of the channels you follow has announced a stream.": "لم تعلن أي قناة تتابعها عن بث.",
 "Always on top": "دائماً في المقدمة",
 "Keep on top": "تثبيت في المقدمة",
-"Don’t keep on top": "إلغاء التثبيت في المقدمة"
+"Don’t keep on top": "إلغاء التثبيت في المقدمة",
+"Mute {0}": "كتم صوت {0}",
+"Unmute {0}": "إلغاء كتم صوت {0}",
+"Volume of {0}, {1} percent": "مستوى صوت {0}، {1} بالمئة",
+"Reset stream volumes": "إعادة ضبط مستويات صوت البثوث",
+"{0}, chat": "{0}، المحادثة",
+"{0}, with sound": "{0}، مع الصوت"
 }

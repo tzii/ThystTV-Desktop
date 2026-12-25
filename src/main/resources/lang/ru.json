@@ -1025,5 +1025,11 @@
 "None of the channels you follow has announced a stream.": "Ни один из отслеживаемых каналов не объявил трансляцию.",
 "Always on top": "Поверх других окон",
 "Keep on top": "Закрепить поверх окон",
-"Don’t keep on top": "Открепить окно"
+"Don’t keep on top": "Открепить окно",
+"Mute {0}": "Выключить звук {0}",
+"Unmute {0}": "Включить звук {0}",
+"Volume of {0}, {1} percent": "Громкость {0}, {1} процентов",
+"Reset stream volumes": "Сбросить громкость трансляций",
+"{0}, chat": "{0}, чат",
+"{0}, with sound": "{0}, со звуком"
 }

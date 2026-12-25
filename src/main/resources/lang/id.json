@@ -1025,5 +1025,11 @@
 "None of the channels you follow has announced a stream.": "Tidak ada channel yang kamu ikuti yang mengumumkan stream.",
 "Always on top": "Selalu di atas",
 "Keep on top": "Tampilkan selalu di atas",
-"Don’t keep on top": "Jangan tampilkan selalu di atas"
+"Don’t keep on top": "Jangan tampilkan selalu di atas",
+"Mute {0}": "Bisukan {0}",
+"Unmute {0}": "Bunyikan {0}",
+"Volume of {0}, {1} percent": "Volume {0}, {1} persen",
+"Reset stream volumes": "Atur ulang volume siaran",
+"{0}, chat": "{0}, obrolan",
+"{0}, with sound": "{0}, dengan suara"
 }

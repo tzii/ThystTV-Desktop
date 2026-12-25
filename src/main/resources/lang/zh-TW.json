@@ -1025,5 +1025,11 @@
 "None of the channels you follow has announced a stream.": "你追隨的頻道都沒有預告直播。",
 "Always on top": "視窗置頂",
 "Keep on top": "置頂視窗",
-"Don’t keep on top": "取消置頂"
+"Don’t keep on top": "取消置頂",
+"Mute {0}": "將 {0} 靜音",
+"Unmute {0}": "取消 {0} 靜音",
+"Volume of {0}, {1} percent": "{0} 的音量，百分之 {1}",
+"Reset stream volumes": "重設各直播音量",
+"{0}, chat": "{0}，聊天室",
+"{0}, with sound": "{0}，有聲音"
 }
