@@ -1,6 +1,7 @@
 package thysttv
 
 import androidx.compose.runtime.mutableStateOf
+import androidx.compose.ui.graphics.asComposeImageBitmap
 import androidx.compose.ui.ExperimentalComposeUiApi
 import androidx.compose.ui.ImageComposeScene
 import androidx.compose.ui.geometry.Offset
@@ -277,6 +278,24 @@ class NativeChatTest {
         assertSame(image.frames[1], image.frameAt(50))
         assertSame(image.frames[1], image.frameAt(149))
         assertSame(image.frames[0], image.frameAt(150))
+    }
+
+    @Test fun framesThatOnlyHoldWhatChangedAreWhole() {
+        // Four frames of 4x4 pixels. The later ones change 2x2 of them, one has holes and one is taken away again.
+        val gif = java.util.Base64.getDecoder().decode(
+            "R0lGODlhBAAEAPEAAAAAAP8AAAD/AAAA/yH5BAUFAAAALAAAAAAEAAQAAAIKTJgwYcKECQECBQAh+QQFBQAAACwBAAEAAgACAAACAxQIFQAh+QQJBQAAACwCAAAAAgACAAACA9y4FQAh+QQFBQAAACwAAAIAAgACAAACA5QoFQA7")
+        val frames = assertNotNull(ChatImages.decode(gif)).frames
+        org.jetbrains.skia.Codec.makeFromData(org.jetbrains.skia.Data.makeFromBytes(gif)).use { codec ->
+            assertEquals(4, frames.size)
+            assertTrue(codec.framesInfo.any { it.requiredFrame >= 0 }, "They build on each other")
+            for ((index, frame) in frames.withIndex()) {
+                val alone = org.jetbrains.skia.Bitmap().apply { allocPixels(codec.imageInfo) }
+                codec.readPixels(alone, index)
+                fun pixels(image: androidx.compose.ui.graphics.ImageBitmap) = IntArray(16).also { image.readPixels(it) }.toList()
+                assertEquals(pixels(alone.asComposeImageBitmap()), pixels(frame), "Frame $index")
+            }
+            assertEquals(4, frames.map { frame -> IntArray(16).also { frame.readPixels(it) }.toList() }.distinct().size)
+        }
     }
 }
 

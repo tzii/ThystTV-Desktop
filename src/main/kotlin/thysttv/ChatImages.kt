@@ -198,20 +198,29 @@ internal object ChatImages {
             val size = codec.width.toLong() * codec.height * 4
             // Very long animations keep their first frames instead of using unbounded memory.
             val count = codec.frameCount.coerceAtLeast(1).coerceAtMost((ONE_IMAGE / size).toInt().coerceAtLeast(1))
-            val frames = ArrayList<ImageBitmap>(count)
+            val infos = if (count > 1) codec.framesInfo else emptyArray()
+            val frames = ArrayList<Bitmap>(count)
             val ends = IntArray(count)
             var clock = 0
             for (index in 0 until count) {
                 val bitmap = Bitmap()
-                bitmap.allocPixels(codec.imageInfo)
-                codec.readPixels(bitmap, index)
+                // Most frames only hold what changed. Without the frame below it, each would be drawn again from the first one on.
+                val below = infos.getOrNull(index)?.requiredFrame ?: -1
+                val pixels = if (below in 0 until index) frames[below].readPixels() else null
+                if (pixels != null) {
+                    bitmap.installPixels(codec.imageInfo, pixels, codec.imageInfo.minRowBytes)
+                    codec.readPixels(bitmap, index, below)
+                } else {
+                    bitmap.allocPixels(codec.imageInfo)
+                    codec.readPixels(bitmap, index)
+                }
                 bitmap.setImmutable()
-                frames += bitmap.asComposeImageBitmap()
+                frames += bitmap
                 // Browsers show frames of 10 ms or less for 100 ms.
-                clock += (if (count > 1) codec.getFrameInfo(index).duration else 100).let { if (it <= 10) 100 else it }
+                clock += (if (count > 1) infos[index].duration else 100).let { if (it <= 10) 100 else it }
                 ends[index] = clock
             }
-            ChatImage(frames, ends)
+            ChatImage(frames.map { it.asComposeImageBitmap() }, ends)
         }
     }
 }
