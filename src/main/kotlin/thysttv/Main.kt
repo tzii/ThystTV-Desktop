@@ -183,6 +183,9 @@ fun main(args: Array<String>) {
             /** Several streams at once, which have their own players, and the player that the first of them went on with. */
             var multi by remember { mutableStateOf<MultiStream?>(null) }
             var addingStream by remember { mutableStateOf(false) }
+            val multiGroups = remember { MultiGroupState(MultiGroupStore()) }
+            var showingGroups by remember { mutableStateOf(false) }
+            var savingGroupMembers by remember { mutableStateOf<List<MultiGroupMember>?>(null) }
             var lent by remember { mutableStateOf<MpvMediampPlayer?>(null) }
             LaunchedEffect(wantLocalPlayer) {
                 if (!wantLocalPlayer) return@LaunchedEffect
@@ -418,6 +421,8 @@ fun main(args: Array<String>) {
                 twitchAccount.stopWatching()
                 wantLocalPlayer = false
                 confirmClose = false
+                showingGroups = false
+                savingGroupMembers = null
                 playerScope.launch { fullscreenWindow.forget() }
                 beforeMini = null
                 // The next window has the usual size and place again, also under a maximized one.
@@ -492,6 +497,45 @@ fun main(args: Array<String>) {
                     else twitchProgress.positionFor(twitchAccount.session ?: signedOutProgress, play.item.id, play.item.vodDurationMillis)
                 open = OpenPlayback(play.asItem(), resume, nextRequestId++, twitch = TwitchMedia(play))
                 if (play.returnLive == null) twitchAccount.watched(play.item)
+            }
+
+            /** Opens 1..4 live streams from a saved group directly into the player or multi-stream stage. */
+            fun openSeveralGroup(items: List<HelixItem>) {
+                val streams = items.filter { it.live && it.login.isNotBlank() }.distinctBy { it.login.lowercase() }.take(MULTI_MOST)
+                if (streams.isEmpty()) return
+                if (streams.size == 1) { openTwitch(TwitchPlay(streams.single())); return }
+                saveCheckpoint()
+                flushWatchTime()
+                twitchAccount.stopWatching()
+                leaveMulti()
+                val next = MultiStream(playerScope, StreamDecks { playerReady; MpvDeck(MpvMediampPlayer(Any(), playerScope.coroutineContext)) })
+                next.set(settings.volume, settings.evenSound, settings.captions, settings.multiMost)
+                streams.forEach(next::add)
+                wantLocalPlayer = false
+                open = null
+                multi = next
+                addingStream = false
+            }
+
+            val launchSingle by rememberUpdatedState<(HelixItem) -> Unit> { stream -> openTwitch(TwitchPlay(stream)) }
+            val launchMulti by rememberUpdatedState<(List<HelixItem>) -> Unit> { streams -> openSeveralGroup(streams) }
+            val groupLauncher = remember(playerScope) {
+                MultiGroupLauncher(
+                    scope = playerScope,
+                    resolve = { group ->
+                        val gql = TwitchGql()
+                        resolveLiveGroup(group, gql::live, gql::liveByLogins)
+                    },
+                    onOpenSingle = { launchSingle(it) },
+                    onOpenMulti = { launchMulti(it) },
+                )
+            }
+            LaunchedEffect(current?.requestId, multi) {
+                if (current != null || multi != null) {
+                    groupLauncher.cancel()
+                    showingGroups = false
+                    savingGroupMembers = null
+                }
             }
 
             fun seekTwitchLive(target: Long) {
@@ -614,6 +658,7 @@ fun main(args: Array<String>) {
             }
             LaunchedEffect(hidden) {
                 if (!hidden) return@LaunchedEffect
+                groupLauncher.cancel()
                 // Give the memory of the window and the players back to Windows.
                 delay(5_000)
                 System.gc()
@@ -952,7 +997,7 @@ fun main(args: Array<String>) {
                 exitApplication()
             }
             val watching = current != null || multi != null
-            val dialogOpen = activeDialog != null || shellView != ShellView.Browse && !watching || updates.showing || restoring != null || twitchAccount.downloading != null || twitchAccount.showDownloads || confirmClose || addingStream
+            val dialogOpen = activeDialog != null || shellView != ShellView.Browse && !watching || updates.showing || restoring != null || twitchAccount.downloading != null || twitchAccount.showDownloads || confirmClose || addingStream || showingGroups || savingGroupMembers != null || groupLauncher.pickingLive != null
             val handleKey by rememberUpdatedState<(KeyEvent) -> Boolean> { event ->
                 if (event.type != KeyEventType.KeyDown || event.isAltPressed || event.isMetaPressed ||
                     event.isShiftPressed || dialogOpen || pickingFile || pickingChat || pickingFeed || pickingFolder || fileError || chatFileError || feedError) false
@@ -1242,7 +1287,10 @@ fun main(args: Array<String>) {
                                 onMini = { mini = !mini }, onMiniChat = { switchMiniChat() },
                                 alwaysOnTop = onTop, onAlwaysOnTop = { togglePin() },
                                 onSleepTimer = { sleepDeadline = if (it == 0) 0 else System.nanoTime() + it * 60_000_000_000L }, sleepLabel = sleepLabel,
-                                fullscreen = isFull, mini = mini, tabs = tabs, chatKeys = chatKeys, layouts = chatLayoutStore)
+                                fullscreen = isFull, mini = mini, tabs = tabs, chatKeys = chatKeys, layouts = chatLayoutStore,
+                                onSaveGroup = if (!multiGroups.full) ({
+                                    savingGroupMembers = several.tiles.mapNotNull { MultiGroupMember.of(it.now.current(it.item)) }
+                                }) else null)
                         } else if (current == null) {
                             browseState.SaveableStateProvider("library") {
                                 LibraryUi(
@@ -1270,6 +1318,13 @@ fun main(args: Array<String>) {
                                     },
                                     alwaysOnTop = onTop,
                                     onAlwaysOnTop = { togglePin() },
+                                    multiGroups = multiGroups,
+                                    groupLauncher = groupLauncher,
+                                    onOpenGroups = {
+                                        groupLauncher.cancel()
+                                        groupLauncher.clearNotice()
+                                        showingGroups = true
+                                    },
                                     shellViewContent = { destination ->
                                         when (destination) {
                                             ShellView.Settings -> DesktopSettingsView(settings, { saveSettings(it) }, ads = { AdBlockSection(ads, ::saveAds) { settingProxy = true } }) {
@@ -1576,6 +1631,32 @@ fun main(args: Array<String>) {
                                     }
                                 },
                             ) }
+                        }
+                        if (showingGroups || savingGroupMembers != null || groupLauncher.pickingLive != null) {
+                            val groupLook = if (watching) LocalLook.current.forVideo else LocalLook.current
+                            CompositionLocalProvider(LocalLook provides groupLook) {
+                                androidx.compose.material3.MaterialTheme(groupLook.scheme, typography = ThystType.material, shapes = ThystShapes) {
+                                    MultiGroupsDialog(
+                                        groupsState = multiGroups,
+                                        launcher = groupLauncher,
+                                        account = twitchAccount,
+                                        settings = settings,
+                                        initialEditor = savingGroupMembers?.let { members ->
+                                            val suggested = members.take(3).joinToString(" & ") { it.label }.take(MultiGroups.MAX_NAME)
+                                            suggested to members
+                                        },
+                                        onOpened = {
+                                            showingGroups = false
+                                            savingGroupMembers = null
+                                        },
+                                        onDismiss = {
+                                            groupLauncher.cancel()
+                                            showingGroups = false
+                                            savingGroupMembers = null
+                                        },
+                                    )
+                                }
+                            }
                         }
                         picture?.let { CompositionLocalProvider(LocalLook provides LocalLook.current.forVideo) { PictureNotice(it) { picture = null } } }
                         twitchAccount.downloading?.let { item ->

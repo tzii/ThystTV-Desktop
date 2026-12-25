@@ -950,6 +950,9 @@ internal fun TwitchAccountUi(
     shellViewContent: (@Composable (ShellView) -> Unit)? = null,
     alwaysOnTop: Boolean = false,
     onAlwaysOnTop: (() -> Unit)? = null,
+    multiGroups: MultiGroupState? = null,
+    groupLauncher: MultiGroupLauncher? = null,
+    onOpenGroups: (() -> Unit)? = null,
 ) {
     val look = LocalLook.current
     val user = account.session
@@ -1147,12 +1150,13 @@ internal fun TwitchAccountUi(
                         onOpenFolder = if (user != null && canWatch) ({ folderDialog = true }) else null,
                         alwaysOnTop = alwaysOnTop,
                         onAlwaysOnTop = onAlwaysOnTop,
+                        onOpenGroups = onOpenGroups,
                     )
 
                     Row(Modifier.fillMaxSize()) {
                         if (room == null || viewportWidth >= 900.dp) {
                             Column(Modifier.weight(1f).fillMaxHeight().padding(horizontal = gutter)) {
-                                Catalog(account, user, settings, isCompact, viewportWidth)
+                                Catalog(account, user, settings, isCompact, viewportWidth, multiGroups, groupLauncher, onOpenGroups)
                             }
                         }
                         if (room != null && user != null) {
@@ -1332,6 +1336,7 @@ private fun AmethystTopBar(
     onOpenFolder: (() -> Unit)?,
     alwaysOnTop: Boolean = false,
     onAlwaysOnTop: (() -> Unit)? = null,
+    onOpenGroups: (() -> Unit)? = null,
 ) {
     val look = LocalLook.current
     var navMenuOpen by remember { mutableStateOf(false) }
@@ -1445,6 +1450,11 @@ private fun AmethystTopBar(
             if (alwaysOnTop && onAlwaysOnTop != null) {
                 THint(tr("Don’t keep on top"), below = true) {
                     TIconButton(TIcon.Pin, tr("Don’t keep on top"), active = true, size = 32.dp, iconSize = 16.dp, onClick = onAlwaysOnTop)
+                }
+            }
+            if (onOpenGroups != null) {
+                THint(tr("Stream groups"), below = true) {
+                    TIconButton(TIcon.Tiles, tr("Stream groups"), size = 32.dp, iconSize = 16.dp, onClick = onOpenGroups)
                 }
             }
 
@@ -1742,6 +1752,9 @@ private fun ColumnScope.Catalog(
     settings: DesktopSettings,
     isCompact: Boolean,
     viewportWidth: androidx.compose.ui.unit.Dp,
+    multiGroups: MultiGroupState? = null,
+    groupLauncher: MultiGroupLauncher? = null,
+    onOpenGroups: (() -> Unit)? = null,
 ) {
     val look = LocalLook.current
     val scope = rememberCoroutineScope()
@@ -1774,7 +1787,27 @@ private fun ColumnScope.Catalog(
         }
     }
 
-    BrowseBar(account)
+    BrowseBar(
+        account = account,
+        groups = multiGroups?.groups.orEmpty(),
+        launchingGroupId = groupLauncher?.launchingId,
+        onLaunchGroup = groupLauncher?.let { launcher -> { group -> launcher.launch(group) } },
+        onMoreGroups = onOpenGroups,
+    )
+
+    val groupNotice = groupLauncher?.notice.takeIf { account.page.section == TwitchSection.Following }
+    if (groupNotice != null) {
+        Row(
+            Modifier.fillMaxWidth().padding(bottom = 10.dp)
+                .clip(ThystShape.sm).background(look.card)
+                .padding(start = 12.dp, end = 6.dp, top = 6.dp, bottom = 6.dp),
+            verticalAlignment = Alignment.CenterVertically,
+            horizontalArrangement = Arrangement.spacedBy(8.dp),
+        ) {
+            Text(groupNotice, color = Quiet, style = ThystType.bodySmall, modifier = Modifier.weight(1f))
+            TIconButton(TIcon.Close, tr("Close"), size = 24.dp, iconSize = 12.dp, tint = Quiet) { groupLauncher?.clearNotice() }
+        }
+    }
 
     if (browserError) Text(tr("Couldn’t open your default browser."), color = Warning, style = ThystType.bodySmall, modifier = Modifier.padding(bottom = 8.dp))
 

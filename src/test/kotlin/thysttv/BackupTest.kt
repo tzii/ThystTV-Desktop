@@ -28,19 +28,26 @@ class BackupTest {
     @Test fun savesEverythingButTheSignInAndWhatBelongsToThisPc() {
         fill(40)
         ChatLayoutStore(data.resolve("chat-layouts")).save("sample", DesktopChatLayout(.2f, .3f, 1f))
+        MultiGroupStore(data.resolve(MultiGroupStore.FILE_NAME)).save(
+            MultiGroups().create("Squad", listOf(MultiGroupMember("1", "alice", "Alice")), id = "squad"),
+        )
         assertTrue(backup.save(file))
         val text = file.readText()
         assertFalse("secret" in text || "downloads on this PC" in text)
-        assertTrue("volume=40" in text && "chat-layouts/channel-" in text)
+        assertTrue("volume=40" in text && "chat-layouts/channel-" in text && MultiGroupStore.FILE_NAME in text)
     }
 
     @Test fun theNextStartReplacesWhatIsThere() {
         fill(40)
         val layouts = ChatLayoutStore(data.resolve("chat-layouts"))
         layouts.save("sample", DesktopChatLayout(.2f, .3f, 1f))
+        val groups = MultiGroupStore(data.resolve(MultiGroupStore.FILE_NAME))
+        val savedGroups = MultiGroups().create("Squad", listOf(MultiGroupMember("1", "alice", "Alice")), id = "squad")
+        groups.save(savedGroups)
         backup.save(file)
         fill(90)
         layouts.save("other", DesktopChatLayout(.5f, .5f, 1f))
+        groups.save(MultiGroups())
         data.resolve("watch-stats-v1.txt").writeText("newer than the backup")
         assertTrue(backup.restoreLater(file))
         val settings = DesktopSettingsStore(data.resolve("settings-v1.txt"))
@@ -51,6 +58,7 @@ class BackupTest {
         assertEquals(ThemeChoice.Light, settings.load().theme)
         assertEquals(.3f, layouts.load("sample")?.y)
         assertEquals(null, layouts.load("other"))
+        assertEquals(savedGroups, groups.load())
         assertFalse(data.resolve("watch-stats-v1.txt").exists())
         assertEquals("secret sign-in", data.resolve("twitch-session-v1.bin").readText())
         assertTrue("volume=90" in backup.previous.readText())

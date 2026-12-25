@@ -286,6 +286,26 @@ internal class TwitchGql(private val post: suspend (String) -> HelixReply = { gq
             data.users().mapNotNull { it.obj("stream")?.let(::stream) }
         }.sortedByDescending { it.viewers ?: 0 }
 
+    /** The given channels (by login) that are live now, with the most watched first. */
+    suspend fun liveByLogins(logins: List<String>): List<HelixItem> {
+        val clean = logins.map { it.lowercase() }.filter(loginName::matches).distinct()
+        if (clean.isEmpty()) return emptyList()
+        return coroutineScope {
+            val free = Semaphore(4)
+            clean.chunked(100).map { chunk ->
+                async {
+                    free.withPermit {
+                        val data = query(
+                            "query(\$l:[String!]){users(logins:\$l){stream{$STREAM}}}",
+                            "l" to JsonArray(chunk.map(::JsonPrimitive)),
+                        )
+                        data.users().mapNotNull { it.obj("stream")?.let(::stream) }
+                    }
+                }
+            }.awaitAll().flatten()
+        }.sortedByDescending { it.viewers ?: 0 }
+    }
+
     suspend fun channel(login: String): HelixItem? {
         val data = query("query(\$l:String!){user(login:\$l){$CHANNEL}}", "l" to login(login))
         return data.obj("user")?.let(::channel)
