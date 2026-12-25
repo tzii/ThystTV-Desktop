@@ -155,6 +155,7 @@ internal fun TwitchChatContent(
     composing: ChatComposing? = null,
     moderator: ChatModerator? = null,
     rules: ChatRulesStore = ChatRulesStore.shared,
+    replay: Boolean = false,
 ) {
     val sieve = remember(rules.rules) { ChatSieve(rules.rules) }
     @Suppress("NAME_SHADOWING")
@@ -169,10 +170,11 @@ internal fun TwitchChatContent(
     val list = rememberLazyListState()
     val ticker = rememberChatTicker()
     val place = LocalChatPlace.current
-    val arrivals = remember { ChatArrivals() }
-    remember(state.lines) { arrivals.see(state.lines) }
+    val arrivals = remember(replay) { ChatArrivals() }
+    remember(state.lines, arrivals) { arrivals.see(state.lines, resetOnRewind = replay) }
     // The list keeps its place by message, so without this a new message would leave it one line behind.
     var following by remember { mutableStateOf(true) }
+    LaunchedEffect(replay) { following = true }
     LaunchedEffect(list) {
         snapshotFlow { list.isScrollInProgress to list.canScrollBackward }.collect { (moving, away) -> if (moving) following = !away }
     }
@@ -277,10 +279,14 @@ internal class ChatArrivals(private val clock: () -> Long = { System.nanoTime() 
     private val known = HashMap<String, Arrival>()
     private var count = 0L
 
-    fun see(lines: List<TwitchChatLine>) {
+    fun see(lines: List<TwitchChatLine>, resetOnRewind: Boolean = false) {
         val at = clock()
+        if (resetOnRewind) {
+            val shown = lines.mapTo(HashSet(lines.size * 2)) { it.id }
+            known.keys.retainAll(shown)
+        }
         for (line in lines) if (line.id !in known) known[line.id] = Arrival(at, count++ % 2 == 1L)
-        if (known.size > lines.size * 2 + 200) lines.mapTo(HashSet()) { it.id }.let { shown -> known.keys.retainAll(shown) }
+        if (!resetOnRewind && known.size > lines.size * 2 + 200) lines.mapTo(HashSet()) { it.id }.let { shown -> known.keys.retainAll(shown) }
     }
 
     fun odd(id: String) = known[id]?.odd == true

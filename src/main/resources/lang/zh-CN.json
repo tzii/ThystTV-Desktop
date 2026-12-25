@@ -1015,5 +1015,6 @@
 "Remind me 5 minutes before, if ThystTV is running": "提前 5 分钟提醒（需 ThystTV 正在运行）",
 "Now": "现在",
 "Schedule": "日程",
-"None of the channels you follow has announced a stream.": "你关注的频道都没有预告直播。"
+"None of the channels you follow has announced a stream.": "你关注的频道都没有预告直播。",
+"No chat was saved for this part of the stream.": "这段直播没有保存聊天记录。"
 }

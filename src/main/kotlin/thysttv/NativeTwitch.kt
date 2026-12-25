@@ -75,7 +75,7 @@ internal data class TwitchPlay(
 internal val signedOutProgress = TwitchSession("signedout", "", "1", "guest", emptySet(), Long.MAX_VALUE)
 
 /** What the player has kept of a live stream, on the player's own clock. */
-internal data class LiveWindow(val startMillis: Long = 0, val endMillis: Long = 0, val positionMillis: Long = 0) {
+internal data class LiveWindow(val startMillis: Long = 0, val endMillis: Long = 0, val positionMillis: Long = 0, val valid: Boolean = true) {
     val availableMillis get() = (endMillis - startMillis).coerceAtLeast(0)
     val behindMillis get() = (endMillis - positionMillis).coerceIn(0, availableMillis)
     val atLive get() = behindMillis < AT_LIVE
@@ -117,7 +117,7 @@ internal class LiveTimeline(private val clock: () -> Long = { System.nanoTime() 
         last = position
         lastAt = now
         val root = try { state?.let(Json::parseToJsonElement) as? JsonObject } catch (_: IllegalArgumentException) { null }
-            ?: return LiveWindow(position, position, position)
+            ?: return LiveWindow(position, position, position, valid = false)
         fun JsonObject.millis(key: String) = (get(key) as? JsonPrimitive)?.doubleOrNull?.let { (it * 1000).toLong() }
         val range = (root["seekable-ranges"] as? JsonArray).orEmpty().mapNotNull { it as? JsonObject }
             .filter { (it.millis("start") ?: Long.MAX_VALUE) <= position }.maxByOrNull { it.millis("start") ?: 0 }
@@ -126,7 +126,7 @@ internal class LiveTimeline(private val clock: () -> Long = { System.nanoTime() 
         // For some streams mpv never reports "cache-end". Near the end of an ad the newest data is already on the
         // stream's own clock, hours away, while no more can be loaded than was broadcast since the stream was opened.
         val end = (root.millis("cache-end") ?: range?.millis("end"))?.takeIf { it - position in 0..now - openedAt + PLAYLIST }
-        return LiveWindow(start, end ?: position, position)
+        return LiveWindow(start, end ?: position, position, valid = end != null)
     }
 
     private companion object {
@@ -615,6 +615,8 @@ internal fun NativeTwitchChat(
     settings: DesktopSettings,
     modifier: Modifier = Modifier,
     now: ChannelNow? = null,
+    /** When rewinding a live stream, replays buffered chat from this window instead of spoiling live chat. */
+    liveWindow: LiveWindow? = null,
     /** Opens Twitch's own chat, the only place where a viewer can vote. */
     onTwitchChat: () -> Unit = {},
     onRaid: (ChannelEvent.Raid) -> Unit = {},
@@ -624,9 +626,27 @@ internal fun NativeTwitchChat(
     val people = chatPeople(settings)
     var attempt by remember(play) { mutableIntStateOf(0) }
     var state by remember(play, attempt) { mutableStateOf(TwitchChatState(if (play.live) tr("Connecting…") else tr("Loading chat…"))) }
+    val chatRewind = remember(play) { if (play.live) LiveChatRewind() else null }
+    var rewindRevision by remember(play) { mutableIntStateOf(0) }
     if (play.live) {
         LaunchedEffect(item.login, attempt, settings.removedMessages) {
-            anonymousChat(item.login, keepRemoved = settings.removedMessages, history = { if (settings.recentMessages) recentMessages(it) else emptyList() }).collect { state = it }
+            chatRewind?.resetConnection(settings.removedMessages)
+            anonymousChat(
+                item.login,
+                keepRemoved = settings.removedMessages,
+                history = { if (settings.recentMessages) recentMessages(it) else emptyList() },
+                onModeration = { event -> chatRewind?.enqueueModeration(event) },
+            ).collect {
+                chatRewind?.ingest(it, settings.removedMessages)
+                state = it
+                rewindRevision++
+            }
+        }
+        LaunchedEffect(chatRewind, liveWindow) {
+            if (chatRewind != null) {
+                if (liveWindow != null) chatRewind.sync(liveWindow) else chatRewind.clearWindow()
+                rewindRevision++
+            }
         }
     } else {
         val video = if (play.clip) item.sourceVodId else item.id
@@ -642,20 +662,25 @@ internal fun NativeTwitchChat(
             }
         }
     }
+    val rewound = play.live && liveWindow != null && chatRewind?.isRewound(liveWindow) == true
+    val shown = remember(state, liveWindow, rewindRevision, chatRewind) {
+        chatRewind?.snapshot(state, liveWindow) ?: state
+    }
     val composing = remember(play) { ChatComposing() }
-    val writer = session?.takeIf { play.live && CHAT_WRITE_SCOPE in it.scopes && item.broadcasterId.isNotBlank() }
+    val writer = session?.takeIf { play.live && !rewound && CHAT_WRITE_SCOPE in it.scopes && item.broadcasterId.isNotBlank() }
     Column(modifier.fillMaxSize()) {
-        if (now != null) ChannelCards(now, settings.voteCards, onRaid, modifier = Modifier.padding(horizontal = 4.dp), onVote = onTwitchChat)
+        if (now != null && !rewound) ChannelCards(now, settings.voteCards, onRaid, modifier = Modifier.padding(horizontal = 4.dp), onVote = onTwitchChat)
         // Another channel starts without the viewer who was looked up in this one.
         key(item.login) { TwitchChatContent(
-            state, item.login, {}, { attempt++ }, Modifier.weight(1f),
+            shown, item.login, {}, { attempt++ }, Modifier.weight(1f),
             // Recorded timestamps would show how far the video goes.
             settings.copy(timestamps = settings.timestamps && (play.live || !settings.spoilerShield)), compact = true,
             composer = writer?.let { account -> {
-                OwnChatComposer(account, item.broadcasterId, state, assets, people, settings, composing)
+                OwnChatComposer(account, item.broadcasterId, shown, assets, people, settings, composing)
             } },
             assets = assets, people = people, me = session?.login, composing = composing.takeIf { writer != null },
             moderator = rememberModerator(writer, item.broadcasterId),
+            replay = !play.live || rewound,
         ) }
     }
 }

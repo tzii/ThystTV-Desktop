@@ -1015,5 +1015,6 @@
 "Remind me 5 minutes before, if ThystTV is running": "Напомнить за 5 минут, если ThystTV запущен",
 "Now": "Сейчас",
 "Schedule": "Расписание",
-"None of the channels you follow has announced a stream.": "Ни один из отслеживаемых каналов не объявил трансляцию."
+"None of the channels you follow has announced a stream.": "Ни один из отслеживаемых каналов не объявил трансляцию.",
+"No chat was saved for this part of the stream.": "Для этой части трансляции чат не сохранился."
 }
