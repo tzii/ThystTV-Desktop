@@ -83,6 +83,14 @@ internal fun worthLoading(all: List<TwitchQuality>, pixels: Int, most: Int = 0):
     return allowed.filter { it.height!! <= enough }
 }
 
+/** Scales a per-tile volume (0..100) against the master volume (0..100). Non-zero inputs never silently round to 0. */
+internal fun mixedVolume(master: Int, tileMix: Int): Int {
+    val m = master.coerceIn(0, 100)
+    val t = tileMix.coerceIn(0, 100)
+    if (m == 0 || t == 0) return 0
+    return ((m * t + 50) / 100).coerceIn(1, 100)
+}
+
 /** A player for one tile. Behind an interface, so that what a tile does can be tested without Twitch and a screen. */
 internal interface StreamDeck {
     /** Loads the address and returns once its picture is there. */
@@ -104,8 +112,10 @@ internal interface StreamDeck {
 
 internal class MpvDeck(val player: MpvMediampPlayer) : StreamDeck {
     val handle = player.impl as MPVHandle
+    private var lastEven: Boolean? = null
 
     override suspend fun play(address: String) {
+        lastEven = null
         configureMediaSource(handle, bundled = true)
         // Live only, and nobody rewinds here, so nothing that was played is kept.
         for ((name, value) in listOf("cache-on-disk" to "no", "cache" to "yes", "demuxer-seekable-cache" to "no", "demuxer-max-bytes" to "24MiB",
@@ -124,7 +134,10 @@ internal class MpvDeck(val player: MpvMediampPlayer) : StreamDeck {
 
     override fun sound(volume: Int, even: Boolean) {
         if (volume > 0) {
-            handle.setPropertyString("af", if (even) EVEN_SOUND else "")
+            if (even != lastEven) {
+                handle.setPropertyString("af", if (even) EVEN_SOUND else "")
+                lastEven = even
+            }
             handle.setPropertyString("volume", volume.toString())
         }
         handle.setPropertyBoolean("mute", volume <= 0)
@@ -192,6 +205,12 @@ internal class StreamTile(
     var pixels by mutableIntStateOf(0)
     var most by mutableIntStateOf(0)
     var volume by mutableIntStateOf(0)
+    /** Independent per-tile volume (0..100), scaled by the master volume. */
+    var mixVolume by mutableIntStateOf(100)
+    var mixMuted by mutableStateOf(true)
+    internal var lastNonZeroMixVolume: Int = 100
+    val effectiveMix: Int get() = if (mixMuted) 0 else mixVolume.coerceIn(0, 100)
+    val tileAudible: Boolean get() = effectiveMix > 0
     var evenSound by mutableStateOf(false)
     var captions by mutableStateOf(false)
     var paused by mutableStateOf(false)
@@ -325,7 +344,7 @@ internal class StreamTile(
                 val patience = if ((wanted?.height ?: 0) > (playing.height ?: 0)) 1_500L else 6_000L
                 if (wanted?.name == playing.name) fits = clock() else if (clock() - fits > patience) return Next.Load
             } else if (clock() - fits > 60_000) return Next.Load // The addresses were given up after another quality failed.
-            deck.captions(captions && volume > 0)
+            deck.captions(captions)
             // Such as after a long damaged part. Another player is ready behind the picture, so nothing stands still.
             if (decoder.lost(deck.hardware())) return Next.Load
             if (clock() - adsAt > (if (volume > 0) 5_000 else 15_000)) {
@@ -348,7 +367,7 @@ internal class StreamTile(
     }
 }
 
-/** Up to four live streams at once. One of them is heard, and its chat is shown. */
+/** Up to four live streams at once, with independent per-stream volume/mute and one focused chat. */
 @Stable
 internal class MultiStream(
     private val scope: CoroutineScope,
@@ -384,16 +403,36 @@ internal class MultiStream(
     fun replace(tile: StreamTile, item: HelixItem) {
         val at = list.indexOf(tile)
         if (at < 0 || item.login.isBlank()) return
-        list.firstOrNull { it !== tile && it.item.login.equals(item.login, true) }?.let { activate(it); remove(tile); return }
-        val heard = active === tile
+        list.firstOrNull { it !== tile && it.item.login.equals(item.login, true) }?.let { existing ->
+            if (active === tile) active = existing
+            if (tile.tileAudible && !existing.tileAudible) {
+                existing.mixMuted = false
+                existing.mixVolume = tile.mixVolume.coerceIn(1, 100)
+                existing.lastNonZeroMixVolume = tile.lastNonZeroMixVolume.coerceIn(1, 100)
+            }
+            remove(tile)
+            return
+        }
+        val wasActive = active === tile
+        val oldMuted = tile.mixMuted
+        val oldVolume = tile.mixVolume
+        val oldLast = tile.lastNonZeroMixVolume
         stop(tile)
         val next = start(TwitchMedia(TwitchPlay(item)), at)
-        if (heard) activate(next)
+        next.mixMuted = oldMuted
+        next.mixVolume = oldVolume
+        next.lastNonZeroMixVolume = oldLast
+        if (wasActive) active = next
+        share()
     }
 
     private fun start(media: TwitchMedia, at: Int, deck: StreamDeck? = null): StreamTile {
         val tile = makeTile(media)
         deck?.let(tile::adopt)
+        val first = list.isEmpty()
+        tile.mixMuted = !first
+        tile.mixVolume = 100
+        tile.lastNonZeroMixVolume = 100
         list.add(at, tile)
         if (active == null) active = tile
         share()
@@ -404,8 +443,21 @@ internal class MultiStream(
     fun remove(tile: StreamTile) {
         val at = list.indexOf(tile)
         if (at < 0) return
+        val wasOnlyAudible = tile.tileAudible && list.count { it.tileAudible } == 1
         stop(tile)
         if (active === tile) active = list.getOrNull(at.coerceAtMost(list.lastIndex))
+        if (list.size == 1) {
+            // With one stream left, per-tile controls hide so the master volume slider controls it at full range.
+            val lone = list.single()
+            lone.mixMuted = false
+            lone.mixVolume = 100
+            lone.lastNonZeroMixVolume = 100
+        } else if (wasOnlyAudible) {
+            active?.let { next ->
+                next.mixMuted = false
+                if (next.mixVolume <= 0) next.mixVolume = next.lastNonZeroMixVolume.coerceIn(1, 100)
+            }
+        }
         share()
     }
 
@@ -414,9 +466,81 @@ internal class MultiStream(
         jobs.remove(tile)?.cancel()
     }
 
+    /** Focuses [tile] for chat and Focus layout. Moves sound only when the previously active tile was the sole audible stream. */
     fun activate(tile: StreamTile) {
         if (tile !in list || active === tile) return
+        val prev = active
+        val wasSoloActive = prev != null && prev.tileAudible && list.count { it.tileAudible } == 1
         active = tile
+        if (wasSoloActive) {
+            list.forEach { other ->
+                if (other === tile) {
+                    other.mixMuted = false
+                    if (other.mixVolume <= 0) other.mixVolume = other.lastNonZeroMixVolume.coerceIn(1, 100)
+                } else {
+                    other.mixMuted = true
+                }
+            }
+        }
+        share()
+    }
+
+    /** Focuses [tile] and solos its audio, muting all other tiles (used by keys 1–4). */
+    fun solo(tile: StreamTile) {
+        if (tile !in list) return
+        active = tile
+        list.forEach { other ->
+            if (other === tile) {
+                other.mixMuted = false
+                if (other.mixVolume <= 0) other.mixVolume = other.lastNonZeroMixVolume.coerceIn(1, 100)
+            } else {
+                other.mixMuted = true
+            }
+        }
+        share()
+    }
+
+    /** Adjusts [tile]'s independent mix level (0..100) without disturbing other tiles or active chat focus. */
+    fun setTileVolume(tile: StreamTile, level: Int) {
+        if (tile !in list) return
+        val clamped = level.coerceIn(0, 100)
+        if (clamped == 0) {
+            tile.mixVolume = 0
+            tile.mixMuted = true
+        } else {
+            tile.mixVolume = clamped
+            tile.lastNonZeroMixVolume = clamped
+            tile.mixMuted = false
+        }
+        share()
+    }
+
+    /** Toggles [tile]'s independent mute state, restoring its previous non-zero volume on unmute. */
+    fun toggleTileMute(tile: StreamTile) {
+        if (tile !in list) return
+        if (tile.tileAudible) {
+            tile.lastNonZeroMixVolume = tile.mixVolume.coerceIn(1, 100)
+            tile.mixMuted = true
+        } else {
+            tile.mixMuted = false
+            if (tile.mixVolume <= 0) tile.mixVolume = tile.lastNonZeroMixVolume.coerceIn(1, 100)
+        }
+        share()
+    }
+
+    /** True when the user has customized per-tile volumes or is listening to more than one stream. */
+    val hasCustomMix: Boolean
+        get() = list.count { it.tileAudible } > 1 ||
+            list.any { it.mixVolume != 100 } ||
+            (active != null && !active!!.tileAudible)
+
+    /** Resets all tiles to 100% and solos the active tile. */
+    fun resetMix() {
+        list.forEach { tile ->
+            tile.mixVolume = 100
+            tile.lastNonZeroMixVolume = 100
+            tile.mixMuted = tile !== active
+        }
         share()
     }
 
@@ -430,17 +554,18 @@ internal class MultiStream(
         share()
     }
 
-    /** While the window can't be seen, only the one that is heard goes on. */
+    /** While the window can't be seen, only audible tiles and the active tile stay running. */
     fun rest(wanted: Boolean) { resting = wanted; share() }
 
     private fun share() = list.forEach { tile ->
-        val heard = tile === active
-        tile.volume = if (heard) volume else 0
-        tile.evenSound = evenSound && heard
-        tile.captions = captions
+        val focused = tile === active
+        val level = mixedVolume(volume, tile.effectiveMix)
+        tile.volume = level
+        tile.evenSound = evenSound && level > 0
+        tile.captions = captions && focused
         tile.most = most
         tile.paused = paused
-        tile.resting = resting && !heard
+        tile.resting = resting && !focused && level <= 0
     }
 
     override fun close() {

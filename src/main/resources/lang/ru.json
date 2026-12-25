@@ -1015,5 +1015,11 @@
 "Remind me 5 minutes before, if ThystTV is running": "Напомнить за 5 минут, если ThystTV запущен",
 "Now": "Сейчас",
 "Schedule": "Расписание",
-"None of the channels you follow has announced a stream.": "Ни один из отслеживаемых каналов не объявил трансляцию."
+"None of the channels you follow has announced a stream.": "Ни один из отслеживаемых каналов не объявил трансляцию.",
+"Mute {0}": "Выключить звук {0}",
+"Unmute {0}": "Включить звук {0}",
+"Volume of {0}, {1} percent": "Громкость {0}, {1} процентов",
+"Reset stream volumes": "Сбросить громкость трансляций",
+"{0}, chat": "{0}, чат",
+"{0}, with sound": "{0}, со звуком"
 }

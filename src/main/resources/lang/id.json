@@ -1015,5 +1015,11 @@
 "Remind me 5 minutes before, if ThystTV is running": "Ingatkan 5 menit sebelumnya, jika ThystTV berjalan",
 "Now": "Sekarang",
 "Schedule": "Jadwal",
-"None of the channels you follow has announced a stream.": "Tidak ada channel yang kamu ikuti yang mengumumkan stream."
+"None of the channels you follow has announced a stream.": "Tidak ada channel yang kamu ikuti yang mengumumkan stream.",
+"Mute {0}": "Bisukan {0}",
+"Unmute {0}": "Bunyikan {0}",
+"Volume of {0}, {1} percent": "Volume {0}, {1} persen",
+"Reset stream volumes": "Atur ulang volume siaran",
+"{0}, chat": "{0}, obrolan",
+"{0}, with sound": "{0}, dengan suara"
 }

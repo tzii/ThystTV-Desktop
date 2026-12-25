@@ -1,6 +1,9 @@
 package thysttv
 
 import androidx.compose.foundation.layout.Box
+import androidx.compose.runtime.getValue
+import androidx.compose.runtime.mutableStateOf
+import androidx.compose.runtime.setValue
 import androidx.compose.runtime.snapshots.Snapshot
 import androidx.compose.ui.ExperimentalComposeUiApi
 import androidx.compose.ui.ImageComposeScene
@@ -337,5 +340,190 @@ class StreamTileTest {
         time.pass(70_000)
         assertNotSame<Any?>(rich, multi.active!!.shown)
         assertTrue(rich.stopped)
+    }
+
+    @Test fun perTileVolumeAndMuteAllowCustomMultiAudioMixAndSolo() {
+        val (a, b, c) = open("a", "b", "c")
+        assertEquals(listOf(80, 0, 0), listOf(a, b, c).map { it.deck!!.heard })
+        assertFalse(multi.hasCustomMix)
+
+        // Unmute b at 50% -> both a (80) and b (40) play simultaneously, without stealing active focus from a.
+        multi.setTileVolume(b, 50)
+        time.pass(10)
+        assertSame(a, multi.active)
+        assertEquals(listOf(80, 40, 0), listOf(a, b, c).map { it.deck!!.heard })
+        assertTrue(multi.hasCustomMix)
+
+        // Clicking c in custom multi-audio mode switches chat/focus without destroying the audio balance.
+        multi.activate(c)
+        time.pass(10)
+        assertSame(c, multi.active)
+        assertEquals(listOf(80, 40, 0), listOf(a, b, c).map { it.deck!!.heard })
+
+        // Master volume scales all audible tiles proportionally; master 0 mutes all.
+        multi.set(50, false, false, 0)
+        time.pass(10)
+        assertEquals(listOf(50, 25, 0), listOf(a, b, c).map { it.deck!!.heard })
+        multi.set(0, false, false, 0)
+        time.pass(10)
+        assertEquals(listOf(0, 0, 0), listOf(a, b, c).map { it.deck!!.heard })
+        multi.set(80, false, false, 0)
+        time.pass(10)
+        assertEquals(listOf(80, 40, 0), listOf(a, b, c).map { it.deck!!.heard })
+
+        // Toggling mute on b remembers its 50% level.
+        multi.toggleTileMute(b)
+        time.pass(10)
+        assertEquals(0, b.deck!!.heard)
+        multi.toggleTileMute(b)
+        time.pass(10)
+        assertEquals(40, b.deck!!.heard)
+
+        // Keys 1-4 call solo(): immediately focuses and solos that tile.
+        multi.solo(b)
+        time.pass(10)
+        assertSame(b, multi.active)
+        assertEquals(listOf(0, 40, 0), listOf(a, b, c).map { it.deck!!.heard })
+
+        // Reset restores 100% on the active tile and mutes others.
+        multi.resetMix()
+        time.pass(10)
+        assertEquals(listOf(0, 80, 0), listOf(a, b, c).map { it.deck!!.heard })
+        assertFalse(multi.hasCustomMix)
+    }
+
+    @Test fun audibleSecondaryTilesKeepPlayingWhileWindowIsMinimizedAndSurviveRaid() {
+        val (a, b, c) = open("a", "b", "c")
+        multi.setTileVolume(b, 60)
+        time.pass(10)
+
+        // Minimizing rests muted tile c, but keeps both active a and audible b alive.
+        multi.rest(true)
+        time.pass(1_500)
+        assertNotNull(a.shown)
+        assertNotNull(b.shown)
+        assertNull(c.shown)
+        multi.rest(false)
+        time.pass(1_500)
+        assertNotNull(c.shown)
+
+        // Raiding b to d preserves b's 60% unmuted mix level.
+        multi.replace(b, item("d"))
+        time.pass(1)
+        val d = multi.tiles[1]
+        d.pixels = 700
+        time.pass(2_000)
+        assertEquals("d", d.item.login)
+        assertEquals(48, d.deck!!.heard)
+        assertEquals(80, a.deck!!.heard)
+    }
+
+    @Test fun mixedVolumeNeverSilentlyRoundsSmallNonZeroValuesToZero() {
+        assertEquals(0, mixedVolume(0, 100))
+        assertEquals(0, mixedVolume(80, 0))
+        assertEquals(1, mixedVolume(10, 5))
+        assertEquals(40, mixedVolume(80, 50))
+        assertEquals(100, mixedVolume(100, 100))
+    }
+
+    @Test fun closingDownToOneTileResetsMixAndActivatePreservesSilenceAndCustomMix() {
+        val (a, b, c) = open("a", "b", "c")
+        // Mute a, unmute b at 40%: a is active & muted, b is audible.
+        multi.toggleTileMute(a)
+        multi.setTileVolume(b, 40)
+        time.pass(10)
+        assertEquals(listOf(0, 32, 0), listOf(a, b, c).map { it.deck!!.heard })
+
+        // Clicking c for chat must NOT mute b or unmute c because active tile a wasn't the sole audible tile.
+        multi.activate(c)
+        time.pass(10)
+        assertSame(c, multi.active)
+        assertEquals(listOf(0, 32, 0), listOf(a, b, c).map { it.deck!!.heard })
+
+        // Mute b too (all muted): clicking a keeps silence.
+        multi.toggleTileMute(b)
+        time.pass(10)
+        multi.activate(a)
+        time.pass(10)
+        assertSame(a, multi.active)
+        assertEquals(listOf(0, 0, 0), listOf(a, b, c).map { it.deck!!.heard })
+
+        // Closing b and c down to a single tile resets a to unmuted 100% so it isn't silently muted with no tile bar.
+        multi.remove(b)
+        multi.remove(c)
+        time.pass(10)
+        assertSame(a, multi.active)
+        assertTrue(a.tileAudible)
+        assertEquals(100, a.mixVolume)
+        assertEquals(80, a.deck!!.heard)
+    }
+
+    @Test fun raidOntoAlreadyOpenTileRespectsCustomMix() {
+        val (a, b, c) = open("a", "b", "c")
+        multi.toggleTileMute(a)
+        multi.setTileVolume(b, 50)
+        time.pass(10)
+        // a (active, muted) raids c (already open, muted): b must stay audible and c stays muted.
+        multi.replace(a, item("c"))
+        time.pass(10)
+        assertSame(c, multi.active)
+        assertEquals(listOf(40, 0), listOf(b, c).map { it.deck!!.heard })
+
+        // Now b (audible at 50%) raids c (muted): c becomes audible at 50% and drops down to 1 tile -> reset to 100%.
+        val d = assertNotNull(multi.add(item("d")))
+        d.pixels = 700
+        time.pass(1_500)
+        multi.replace(b, item("c"))
+        time.pass(10)
+        assertEquals(40, c.deck!!.heard)
+        assertEquals(0, d.deck!!.heard)
+    }
+
+    @OptIn(ExperimentalComposeUiApi::class)
+    @Test fun clickingPerTileMuteButtonDoesNotStealFocusAndTitleStripStillClicksAndDoubleClicks() {
+        val (a, b) = open("a", "b")
+        var full = 0
+        var masterMuted by mutableStateOf(true)
+        var unmuteCalls = 0
+        val scene = ImageComposeScene(800, 225)
+        var frame = 0L
+        fun draw(times: Int = 4) = repeat(times) { scene.render(frame).close(); frame += 16_000_000 }
+        fun click(x: Float, y: Float) {
+            for (type in listOf(PointerEventType.Press, PointerEventType.Release))
+                scene.sendPointerEvent(type, Offset(x, y), timeMillis = frame / 1_000_000, button = PointerButton.Primary)
+            draw()
+        }
+        try {
+            scene.setContent {
+                MultiStage(
+                    multi, MultiLook.Grid, {}, { full++ }, {},
+                    masterMuted = masterMuted,
+                    onUnmuteMaster = { if (masterMuted) { masterMuted = false; unmuteCalls++ } },
+                ) { _, place -> Box(place) }
+            }
+            draw()
+            assertSame(a, multi.active)
+            // Dragging b's slider while master is muted must unmute master idempotently (once, never toggling back off).
+            scene.sendPointerEvent(PointerEventType.Press, Offset(460f, 18f), timeMillis = frame / 1_000_000, button = PointerButton.Primary)
+            scene.sendPointerEvent(PointerEventType.Move, Offset(480f, 18f), timeMillis = frame / 1_000_000, button = PointerButton.Primary)
+            scene.sendPointerEvent(PointerEventType.Release, Offset(480f, 18f), timeMillis = frame / 1_000_000, button = PointerButton.Primary)
+            draw()
+            assertFalse(masterMuted, "Master must stay unmuted after drag")
+            assertEquals(1, unmuteCalls)
+            assertSame(a, multi.active, "Dragging b's slider must not steal focus from a")
+            assertTrue(b.tileAudible)
+
+            // Clicking b's mute button mutes b without stealing focus.
+            click(420f, 18f)
+            assertSame(a, multi.active)
+            assertFalse(b.tileAudible)
+
+            // Clicking b's title text (x=540, y=18) activates b, and a second click goes fullscreen.
+            click(540f, 18f)
+            assertSame(b, multi.active)
+            assertEquals(0, full)
+            click(540f, 18f)
+            assertEquals(1, full, "Double-clicking the title strip goes fullscreen")
+        } finally { scene.close() }
     }
 }

@@ -1015,5 +1015,11 @@
 "Remind me 5 minutes before, if ThystTV is running": "ذكّرني قبل 5 دقائق إذا كان ThystTV يعمل",
 "Now": "الآن",
 "Schedule": "الجدول",
-"None of the channels you follow has announced a stream.": "لم تعلن أي قناة تتابعها عن بث."
+"None of the channels you follow has announced a stream.": "لم تعلن أي قناة تتابعها عن بث.",
+"Mute {0}": "كتم صوت {0}",
+"Unmute {0}": "إلغاء كتم صوت {0}",
+"Volume of {0}, {1} percent": "مستوى صوت {0}، {1} بالمئة",
+"Reset stream volumes": "إعادة ضبط مستويات صوت البثوث",
+"{0}, chat": "{0}، المحادثة",
+"{0}, with sound": "{0}، مع الصوت"
 }

@@ -1015,5 +1015,11 @@
 "Remind me 5 minutes before, if ThystTV is running": "Recordármelo 5 minutos antes, si ThystTV está abierto",
 "Now": "Ahora",
 "Schedule": "Calendario",
-"None of the channels you follow has announced a stream.": "Ninguno de los canales que sigues ha anunciado un directo."
+"None of the channels you follow has announced a stream.": "Ninguno de los canales que sigues ha anunciado un directo.",
+"Mute {0}": "Silenciar a {0}",
+"Unmute {0}": "Activar sonido de {0}",
+"Volume of {0}, {1} percent": "Volumen de {0}, {1} por ciento",
+"Reset stream volumes": "Restablecer el volumen de los directos",
+"{0}, chat": "{0}, chat",
+"{0}, with sound": "{0}, con sonido"
 }

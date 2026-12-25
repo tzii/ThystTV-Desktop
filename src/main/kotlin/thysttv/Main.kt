@@ -357,6 +357,7 @@ fun main(args: Array<String>) {
             }
 
             fun toggleMute() = saveSettings(settings.toggleMute())
+            fun unmute() { if (settings.muted) saveSettings(settings.toggleMute()) }
 
             fun leaveMulti() {
                 multi?.close()
@@ -943,7 +944,7 @@ fun main(args: Array<String>) {
                         Shortcut.Picture -> if (watching) { takePicture(); true } else false
                     } else when (event.key) {
                         Key.One, Key.Two, Key.Three, Key.Four -> multi?.let { several ->
-                            several.tiles.getOrNull(listOf(Key.One, Key.Two, Key.Three, Key.Four).indexOf(event.key))?.let { several.activate(it); true }
+                            several.tiles.getOrNull(listOf(Key.One, Key.Two, Key.Three, Key.Four).indexOf(event.key))?.let { several.solo(it); true }
                         } ?: false
                         Key.DirectionUp, Key.DirectionDown -> if (watching && playbackMode != "Chat only") {
                             val change = if (event.key == Key.DirectionUp) 5 else -5
@@ -1182,7 +1183,7 @@ fun main(args: Array<String>) {
                                 onPage = { goBack(); twitchAccount.drill(TwitchSection.Videos, it) },
                                 onTwitchChat = { twitchChat.show(it.login) }, onPicture = { takePicture() },
                                 openTeam = { name, label -> goBack(); twitchAccount.openTeam(name, label) },
-                                onBack = { goBack() }, onFullscreen = { toggleFullscreen() }, onMute = { toggleMute() },
+                                onBack = { goBack() }, onFullscreen = { toggleFullscreen() }, onMute = { toggleMute() }, onUnmute = { unmute() },
                                 onMini = { mini = !mini }, onMiniChat = { switchMiniChat() },
                                 onSleepTimer = { sleepDeadline = if (it == 0) 0 else System.nanoTime() + it * 60_000_000_000L }, sleepLabel = sleepLabel,
                                 fullscreen = isFull, mini = mini, tabs = tabs, layouts = chatLayoutStore)
