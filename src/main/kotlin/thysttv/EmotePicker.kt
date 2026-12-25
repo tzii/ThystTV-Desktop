@@ -2,7 +2,6 @@ package thysttv
 
 import androidx.compose.foundation.background
 import androidx.compose.foundation.Canvas
-import androidx.compose.foundation.border
 import androidx.compose.foundation.clickable
 import androidx.compose.foundation.hoverable
 import androidx.compose.foundation.interaction.MutableInteractionSource
@@ -12,13 +11,13 @@ import androidx.compose.foundation.lazy.grid.GridCells
 import androidx.compose.foundation.lazy.grid.LazyVerticalGrid
 import androidx.compose.foundation.lazy.grid.items
 import androidx.compose.foundation.lazy.grid.rememberLazyGridState
-import androidx.compose.foundation.shape.RoundedCornerShape
 import androidx.compose.foundation.text.BasicTextField
 import androidx.compose.material3.Text
 import androidx.compose.runtime.*
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.draw.clip
+import androidx.compose.ui.draw.shadow
 import androidx.compose.ui.focus.FocusRequester
 import androidx.compose.ui.focus.focusRequester
 import androidx.compose.ui.geometry.Offset
@@ -35,17 +34,13 @@ import androidx.compose.ui.input.pointer.PointerIcon
 import androidx.compose.ui.input.pointer.pointerHoverIcon
 import androidx.compose.ui.semantics.Role
 import androidx.compose.ui.semantics.contentDescription
-import androidx.compose.ui.semantics.selected
 import androidx.compose.ui.semantics.semantics
-import androidx.compose.ui.text.TextStyle
-import androidx.compose.ui.text.font.FontWeight
 import androidx.compose.ui.text.style.TextOverflow
 import androidx.compose.ui.unit.IntOffset
 import androidx.compose.ui.unit.IntRect
 import androidx.compose.ui.unit.IntSize
 import androidx.compose.ui.unit.LayoutDirection
 import androidx.compose.ui.unit.dp
-import androidx.compose.ui.unit.sp
 import androidx.compose.ui.window.Popup
 import androidx.compose.ui.window.PopupPositionProvider
 import androidx.compose.ui.window.PopupProperties
@@ -152,7 +147,7 @@ internal fun EmotePicker(groups: List<EmoteGroup>, recent: List<String>, animate
     Popup(remember { AboveAnchor(8) }, onClose, PopupProperties(focusable = true)) {
         LaunchedEffect(Unit) { search.requestFocus() }
         Column(
-            Modifier.width(332.dp).height(312.dp).clip(RoundedCornerShape(12.dp)).background(look.raised).border(1.dp, look.line, RoundedCornerShape(12.dp))
+            Modifier.width(332.dp).height(312.dp).shadow(8.dp, ThystShape.xl).clip(ThystShape.xl).background(look.raised)
                 .onPreviewKeyEvent { event ->
                     val pressed = event.type == KeyEventType.KeyDown
                     when (event.key) {
@@ -163,20 +158,15 @@ internal fun EmotePicker(groups: List<EmoteGroup>, recent: List<String>, animate
                 }.padding(10.dp),
             verticalArrangement = Arrangement.spacedBy(8.dp),
         ) {
-            BasicTextField(query, { query = it.take(60) }, singleLine = true, textStyle = TextStyle(color = look.text, fontSize = 13.sp), cursorBrush = SolidColor(look.accent),
+            BasicTextField(query, { query = it.take(60) }, singleLine = true, textStyle = ThystType.bodySmall.copy(color = look.text), cursorBrush = SolidColor(look.accent),
                 modifier = Modifier.fillMaxWidth().height(34.dp).keepTyping().focusRequester(search).semantics { contentDescription = tr("Find an emote") }) { field ->
-                Box(Modifier.fillMaxSize().clip(RoundedCornerShape(9.dp)).background(look.control).padding(horizontal = 11.dp), contentAlignment = Alignment.CenterStart) {
-                    if (query.isEmpty()) Text(tr("Find an emote"), color = look.quiet, fontSize = 13.sp)
+                Box(Modifier.fillMaxSize().clip(ThystShape.sm).background(look.control).padding(horizontal = 11.dp), contentAlignment = Alignment.CenterStart) {
+                    if (query.isEmpty()) Text(tr("Find an emote"), color = look.quiet, style = ThystType.bodySmall)
                     field()
                 }
             }
-            if (query.isBlank()) Row(horizontalArrangement = Arrangement.spacedBy(5.dp)) {
-                for (group in tabs) {
-                    val active = group === tab
-                    Text(group.name, Modifier.clip(RoundedCornerShape(9.dp)).background(if (active) look.accent else look.control).pointerHoverIcon(PointerIcon.Hand)
-                        .clickable(role = Role.Tab) { chosen = group.name }.semantics { selected = active }.padding(horizontal = 10.dp, vertical = 6.dp),
-                        color = if (active) look.onAccent else look.text, fontSize = 12.sp, fontWeight = FontWeight.SemiBold)
-                }
+            if (query.isBlank() && tab != null) {
+                TSegmentedControl(tabs, tab, { it.name }, compact = true) { chosen = it.name }
             }
             LazyVerticalGrid(GridCells.Adaptive(44.dp), Modifier.weight(1f).fillMaxWidth(), grid) {
                 items(shown, key = { it.first }) { (name, emote) ->
@@ -186,14 +176,14 @@ internal fun EmotePicker(groups: List<EmoteGroup>, recent: List<String>, animate
                         if (over) hovered = name
                         onDispose { if (hovered == name) hovered = null }
                     }
-                    Box(Modifier.size(44.dp).clip(RoundedCornerShape(8.dp)).background(if (over) look.controlHover else Color.Transparent).hoverable(touched)
+                    Box(Modifier.size(44.dp).clip(ThystShape.sm).background(if (over) look.controlHover else Color.Transparent).hoverable(touched)
                         .pointerHoverIcon(PointerIcon.Hand).clickable(role = Role.Button) { onPick(name) }.semantics { contentDescription = name }.padding(6.dp), contentAlignment = Alignment.Center) {
                         EmotePicture(emote, animate, ticker)
                     }
                 }
             }
             Text(hovered ?: if (shown.isEmpty()) tr("No emote with that name.") else tr("Pick one to add it to your message."),
-                color = look.quiet, fontSize = 12.sp, maxLines = 1, overflow = TextOverflow.Ellipsis)
+                color = look.quiet, style = ThystType.caption, maxLines = 1, overflow = TextOverflow.Ellipsis)
         }
     }
 }
@@ -207,7 +197,7 @@ internal fun EmotePicture(emote: ChatEmote, animate: Boolean, ticker: ChatTicker
 
 @Composable
 internal fun EmoteButton(color: Color, onClick: () -> Unit) {
-    Canvas(Modifier.size(34.dp).clip(RoundedCornerShape(10.dp)).pointerHoverIcon(PointerIcon.Hand).clickable(role = Role.Button, onClick = onClick)
+    Canvas(Modifier.size(34.dp).clip(ThystShape.lg).pointerHoverIcon(PointerIcon.Hand).clickable(role = Role.Button, onClick = onClick)
         .semantics { contentDescription = tr("Emotes") }.padding(8.dp)) {
         val line = 1.5.dp.toPx()
         drawCircle(color, size.minDimension / 2 - line / 2, style = Stroke(line))

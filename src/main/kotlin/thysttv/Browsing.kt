@@ -306,26 +306,32 @@ private fun LinkedText(text: String, modifier: Modifier = Modifier) {
 
 /** What a channel tells about itself on Twitch. */
 @Composable
-internal fun AboutPage(about: ChannelAbout, openTeam: (String, String) -> Unit, modifier: Modifier) {
+internal fun AboutPage(about: ChannelAbout, openTeam: (String, String) -> Unit, modifier: Modifier, embedded: Boolean = false) {
     val look = LocalLook.current
     Column(modifier.verticalScroll(rememberScrollState()).padding(bottom = 22.dp), verticalArrangement = Arrangement.spacedBy(14.dp)) {
+        val summaryModifier = if (embedded) Modifier.fillMaxWidth()
+        else Modifier.fillMaxWidth().clip(ThystShape.lg).background(look.card).padding(18.dp)
         Row(
-            Modifier.fillMaxWidth().clip(ThystShape.lg).background(look.card).padding(18.dp),
+            summaryModifier,
             horizontalArrangement = Arrangement.spacedBy(18.dp),
         ) {
-            Picture(about.channel.thumbnail, Modifier.size(84.dp).clip(ThystShape.pill))
+            if (!embedded) Picture(about.channel.thumbnail, Modifier.size(84.dp).clip(ThystShape.pill))
             Column(Modifier.weight(1f), verticalArrangement = Arrangement.spacedBy(6.dp)) {
-                Text(
-                    listOfNotNull(about.role, about.followers?.let { tr("{0} followers", counted(it)) }).joinToString("  ·  "),
-                    color = look.text, style = ThystType.title,
+                val highlights = listOfNotNull(about.role, about.followers?.let { tr("{0} followers", counted(it)) })
+                if (highlights.isNotEmpty()) {
+                    FlowRow(horizontalArrangement = Arrangement.spacedBy(12.dp), verticalArrangement = Arrangement.spacedBy(4.dp)) {
+                        highlights.forEach { Text(it, color = look.text, style = ThystType.title) }
+                    }
+                }
+                val history = listOfNotNull(
+                    about.created?.let { tr("On Twitch since {0}", shownDay(it)) },
+                    if (about.channel.live) tr("Live now") else about.lastLive?.let { tr("Last live on {0}", shownDay(it)) },
                 )
-                Text(
-                    listOfNotNull(
-                        about.created?.let { tr("On Twitch since {0}", shownDay(it)) },
-                        if (about.channel.live) tr("Live now") else about.lastLive?.let { tr("Last live on {0}", shownDay(it)) },
-                    ).joinToString("  ·  "),
-                    color = look.quiet, style = ThystType.bodySmall,
-                )
+                if (history.isNotEmpty()) {
+                    FlowRow(horizontalArrangement = Arrangement.spacedBy(12.dp), verticalArrangement = Arrangement.spacedBy(4.dp)) {
+                        history.forEach { Text(it, color = look.quiet, style = ThystType.bodySmall) }
+                    }
+                }
                 if (about.description.isNotEmpty()) SelectionContainer { LinkedText(about.description) }
                 FlowRow(horizontalArrangement = Arrangement.spacedBy(6.dp), verticalArrangement = Arrangement.spacedBy(6.dp)) {
                     about.team?.let { (name, label) -> TButton(tr("Team: {0}", label), ButtonVariant.Subtle, compact = true) { openTeam(name, label) } }
@@ -333,12 +339,12 @@ internal fun AboutPage(about: ChannelAbout, openTeam: (String, String) -> Unit, 
                 }
             }
         }
-        FlowRow(horizontalArrangement = Arrangement.spacedBy(14.dp), verticalArrangement = Arrangement.spacedBy(14.dp)) {
+        if (embedded && about.panels.isNotEmpty()) HorizontalDivider(color = look.line)
+        FlowRow(horizontalArrangement = Arrangement.spacedBy(18.dp), verticalArrangement = Arrangement.spacedBy(14.dp)) {
             about.panels.forEach { panel ->
-                Column(
-                    Modifier.width(340.dp).clip(ThystShape.lg).background(look.card).padding(14.dp),
-                    verticalArrangement = Arrangement.spacedBy(8.dp),
-                ) {
+                val panelModifier = if (embedded) Modifier.width(340.dp)
+                else Modifier.width(340.dp).clip(ThystShape.lg).background(look.card).padding(14.dp)
+                Column(panelModifier, verticalArrangement = Arrangement.spacedBy(8.dp)) {
                     if (panel.title.isNotEmpty()) Text(panel.title, color = look.text, style = ThystType.title)
                     val open = panel.link?.let { { openInBrowser(it) } }
                     Picture(

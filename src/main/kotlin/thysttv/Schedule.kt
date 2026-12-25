@@ -126,8 +126,11 @@ internal fun SchedulePage(
                     TChannelAvatar(channel.title, login = channel.login)
                     Column(Modifier.weight(1f)) {
                         Text(channel.title, color = look.text, style = ThystType.body, maxLines = 1, overflow = TextOverflow.Ellipsis)
-                        val about = listOf(if (hidden(channel)) tr("Title hidden") else channel.subtitle, channel.gameName).filter { it.isNotBlank() }.joinToString(" · ")
-                        if (about.isNotEmpty()) Text(about, color = look.quiet, style = ThystType.bodySmall, maxLines = 1, overflow = TextOverflow.Ellipsis)
+                        val shownTitle = if (hidden(channel)) tr("Title hidden") else channel.subtitle
+                        if (shownTitle.isNotBlank() || channel.gameName.isNotBlank()) Row(horizontalArrangement = Arrangement.spacedBy(10.dp)) {
+                            if (shownTitle.isNotBlank()) Text(shownTitle, Modifier.weight(1f, fill = false), color = look.quiet, style = ThystType.bodySmall, maxLines = 1, overflow = TextOverflow.Ellipsis)
+                            if (channel.gameName.isNotBlank()) Text(channel.gameName, color = look.quiet, style = ThystType.caption, maxLines = 1, overflow = TextOverflow.Ellipsis)
+                        }
                     }
                     if (stream.remindable(now)) {
                         val on = reminders.any { it.id == stream.id }

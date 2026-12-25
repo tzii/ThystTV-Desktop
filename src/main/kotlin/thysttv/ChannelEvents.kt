@@ -3,7 +3,6 @@ package thysttv
 import androidx.compose.foundation.background
 import androidx.compose.foundation.layout.*
 import androidx.compose.foundation.rememberScrollState
-import androidx.compose.foundation.shape.RoundedCornerShape
 import androidx.compose.foundation.verticalScroll
 import androidx.compose.material3.LinearProgressIndicator
 import androidx.compose.material3.Text
@@ -11,11 +10,9 @@ import androidx.compose.runtime.*
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.draw.clip
-import androidx.compose.ui.graphics.Color
 import androidx.compose.ui.text.font.FontWeight
 import androidx.compose.ui.text.style.TextOverflow
 import androidx.compose.ui.unit.dp
-import androidx.compose.ui.unit.sp
 import kotlinx.coroutines.*
 import kotlinx.coroutines.channels.ClosedReceiveChannelException
 import kotlinx.coroutines.flow.Flow
@@ -289,7 +286,7 @@ internal fun ChannelCards(now: ChannelNow, votes: Boolean, onRaid: (ChannelEvent
     Column(modifier.fillMaxWidth(), verticalArrangement = Arrangement.spacedBy(6.dp)) {
         Expiring(now.raid, now.clock) { card, _ ->
             CardFrame(tr("Raiding {0} with {1} viewers", card.item.name, number(card.item.viewers.toLong())), null, now.raid::close) {
-                Choice(tr("Watch {0}", card.item.name), true, tr("Go to the raided channel")) { onRaid(card.item) }
+                TButton(tr("Watch {0}", card.item.name), ButtonVariant.Primary, compact = true, description = tr("Go to the raided channel")) { onRaid(card.item) }
             }
         }
         if (votes) for (slot in listOf(now.poll, now.prediction)) Expiring(slot, now.clock) { card, time -> VoteCard(card, time, slot::close, onVote) }
@@ -333,29 +330,30 @@ private fun VoteCard(card: ChannelCard<ChannelEvent.Vote>, time: Long, onClose: 
                 val won = if (vote.prediction) vote.winner != null && vote.winner == choice.id && status == tr("Result")
                     else !vote.open && most > 0 && choice.amount == most
                 Column(verticalArrangement = Arrangement.spacedBy(3.dp)) {
-                    Row(verticalAlignment = Alignment.CenterVertically) {
-                        Text((if (won) "🏆 " else "") + choice.title, Modifier.weight(1f), color = if (won) cardMint else cardPaper, fontSize = 13.sp,
-                            maxLines = 2, overflow = TextOverflow.Ellipsis)
+                    Row(verticalAlignment = Alignment.CenterVertically, horizontalArrangement = Arrangement.spacedBy(5.dp)) {
+                        if (won) TIconGlyph(TIcon.Check, cardMint, size = 13.dp)
+                        Text(choice.title, Modifier.weight(1f), color = if (won) cardMint else cardPaper, style = ThystType.bodySmall,
+                            fontWeight = if (won) FontWeight.SemiBold else FontWeight.Normal, maxLines = 2, overflow = TextOverflow.Ellipsis)
                         Text("${(share * 100).roundToInt()}%  " + if (vote.prediction) tr("{0} points · {1}", number(choice.amount), number(choice.people ?: 0)) else number(choice.amount),
-                            Modifier.padding(start = 8.dp), color = cardQuiet, fontSize = 11.sp, maxLines = 1)
+                            Modifier.padding(start = 6.dp), color = cardQuiet, style = ThystType.caption, maxLines = 1)
                     }
                     LinearProgressIndicator({ share.toFloat() }, Modifier.fillMaxWidth().height(3.dp), color = if (won) cardMint else LocalLook.current.accent,
                         trackColor = LocalLook.current.controlHover, gapSize = 0.dp, drawStopIndicator = {})
                 }
             }
         }
-        if (vote.open) Choice(if (vote.prediction) tr("Predict on Twitch") else tr("Vote on Twitch"), false, tr("Open Twitch’s own chat for this channel"), onVote)
+        if (vote.open) TButton(if (vote.prediction) tr("Predict on Twitch") else tr("Vote on Twitch"), ButtonVariant.Subtle, compact = true, description = tr("Open Twitch’s own chat for this channel"), onClick = onVote)
     }
 }
 
 @Composable
 private fun CardFrame(title: String, status: String?, onClose: () -> Unit, content: @Composable ColumnScope.() -> Unit) {
-    Column(Modifier.fillMaxWidth().clip(RoundedCornerShape(10.dp)).background(LocalLook.current.control.copy(alpha = .94f)).padding(10.dp),
+    Column(Modifier.fillMaxWidth().clip(ThystShape.lg).background(LocalLook.current.control.copy(alpha = .94f)).padding(10.dp),
         verticalArrangement = Arrangement.spacedBy(8.dp)) {
         Row(verticalAlignment = Alignment.CenterVertically, horizontalArrangement = Arrangement.spacedBy(6.dp)) {
-            Text(title, Modifier.weight(1f), color = cardPaper, fontSize = 13.sp, fontWeight = FontWeight.SemiBold, maxLines = 3, overflow = TextOverflow.Ellipsis)
-            status?.let { Text(it, color = cardMint, fontSize = 12.sp, fontWeight = FontWeight.SemiBold) }
-            Choice("✕", false, tr("Close this card"), onClose)
+            Text(title, Modifier.weight(1f), color = cardPaper, style = ThystType.label, maxLines = 3, overflow = TextOverflow.Ellipsis)
+            status?.let { Text(it, color = cardMint, style = ThystType.caption.copy(fontWeight = FontWeight.SemiBold)) }
+            TIconButton(TIcon.Close, tr("Close this card"), size = 26.dp, iconSize = 13.dp, onClick = onClose)
         }
         content()
     }

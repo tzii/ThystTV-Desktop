@@ -2,23 +2,21 @@ package thysttv
 
 import androidx.compose.foundation.Image
 import androidx.compose.foundation.background
-import androidx.compose.foundation.border
 import androidx.compose.foundation.layout.*
 import androidx.compose.foundation.lazy.LazyColumn
 import androidx.compose.foundation.lazy.items
 import androidx.compose.foundation.shape.CircleShape
-import androidx.compose.foundation.shape.RoundedCornerShape
 import androidx.compose.material3.*
 import androidx.compose.runtime.*
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.draw.clip
+import androidx.compose.ui.draw.shadow
 import androidx.compose.ui.graphics.ImageBitmap
 import androidx.compose.ui.input.key.Key
 import androidx.compose.ui.input.key.KeyEventType
 import androidx.compose.ui.input.key.key
 import androidx.compose.ui.input.key.type
-import androidx.compose.ui.text.font.FontWeight
 import androidx.compose.ui.text.style.TextOverflow
 import androidx.compose.ui.text.input.TextFieldValue
 import androidx.compose.ui.unit.*
@@ -106,7 +104,7 @@ internal fun shownDay(at: Instant): String = day.withLocale(textLocale).format(a
 private fun ChatCard(onClose: () -> Unit, content: @Composable ColumnScope.() -> Unit) {
     val look = LocalLook.current
     Popup(OverChat, onClose, PopupProperties(focusable = true), onPreviewKeyEvent = { (it.key == Key.Escape).also { escape -> if (escape && it.type == KeyEventType.KeyDown) onClose() } }) {
-        Column(Modifier.widthIn(max = 340.dp).heightIn(max = 380.dp).clip(RoundedCornerShape(12.dp)).background(look.raised).border(1.dp, look.line, RoundedCornerShape(12.dp)).padding(12.dp),
+        Column(Modifier.widthIn(max = 340.dp).heightIn(max = 380.dp).shadow(8.dp, ThystShape.xl).clip(ThystShape.xl).background(look.raised).padding(12.dp),
             verticalArrangement = Arrangement.spacedBy(10.dp), content = content)
     }
 }
@@ -120,12 +118,12 @@ internal fun ChatThreadCard(line: TwitchChatLine, lines: List<TwitchChatLine>, c
     val thread = remember(line, lines) { chatThread(line, lines) }
     ChatCard(onClose) {
         Row(verticalAlignment = Alignment.CenterVertically) {
-            Text(tr("Conversation"), Modifier.weight(1f), color = look.text, fontSize = 15.sp, fontWeight = FontWeight.SemiBold)
-            ChatAction("✕", onClick = onClose)
+            Text(tr("Conversation"), Modifier.weight(1f), color = look.text, style = ThystType.title)
+            TIconButton(TIcon.Close, tr("Close"), size = 28.dp, iconSize = 14.dp, onClick = onClose)
         }
         LazyColumn(Modifier.weight(1f, fill = false).fillMaxWidth(), reverseLayout = true, verticalArrangement = Arrangement.spacedBy(6.dp, Alignment.Bottom)) {
             items(thread.asReversed(), key = { it.id }) { message(it) }
-            thread.first().reply?.takeIf { it.author.isNotEmpty() }?.let { earlier -> item("earlier") { Text("${earlier.author}  ${earlier.text}", color = look.quiet, fontSize = 13.sp, lineHeight = 18.sp) } }
+            thread.first().reply?.takeIf { it.author.isNotEmpty() }?.let { earlier -> item("earlier") { Text("${earlier.author}  ${earlier.text}", color = look.quiet, style = ThystType.bodySmall) } }
         }
         val last = thread.lastOrNull { !it.removed }
         if (composing != null && last != null) ChatAction(tr("Reply to {0}", last.author)) { composing.answer(last); onClose() }
@@ -169,8 +167,8 @@ internal fun ChatEmoteCard(
             Row(verticalAlignment = Alignment.CenterVertically, horizontalArrangement = Arrangement.spacedBy(12.dp)) {
                 Box(Modifier.size(56.dp)) { EmotePicture(ChatEmote(pick.emote.url ?: chatEmoteUrl(pick.emote.id).orEmpty()), animate, ticker, Modifier.fillMaxSize()) }
                 Column(Modifier.widthIn(max = 200.dp)) {
-                    Text(pick.name, color = look.text, fontSize = 15.sp, fontWeight = FontWeight.SemiBold, maxLines = 2, overflow = TextOverflow.Ellipsis)
-                    Text(if (page != null) tr(pick.scope, page.first.label) else emoteOriginText(origin), color = look.quiet, fontSize = 12.sp, lineHeight = 16.sp)
+                    Text(pick.name, color = look.text, style = ThystType.title, maxLines = 2, overflow = TextOverflow.Ellipsis)
+                    Text(if (page != null) tr(pick.scope, page.first.label) else emoteOriginText(origin), color = look.quiet, style = ThystType.caption)
                 }
             }
             FlowRow(horizontalArrangement = Arrangement.spacedBy(6.dp), verticalArrangement = Arrangement.spacedBy(6.dp)) {
@@ -211,7 +209,7 @@ private fun ModeratorActions(line: TwitchChatLine, login: String, moderator: Cha
             ChatAction(if (sure) tr("Really ban?") else tr("Ban")) { if (sure) run(ModeratorAct.ban(login, null, userId = line.userId), true) else sure = true }
         }
     }
-    said?.let { Text(it, color = LocalLook.current.quiet, fontSize = 12.sp) }
+    said?.let { Text(it, color = LocalLook.current.quiet, style = ThystType.caption) }
 }
 
 /** Who wrote a message, what else they said here, and what can be done with it. */
@@ -234,11 +232,11 @@ internal fun ChatPersonCard(
                 val picture by produceState<ImageBitmap?>(null, person?.picture) { value = person?.picture?.ifEmpty { null }?.let { fetchThumbnail(it) } }
                 Box(Modifier.size(42.dp).clip(CircleShape).background(look.control)) { picture?.let { Image(it, null, Modifier.fillMaxSize()) } }
                 Column(Modifier.weight(1f)) {
-                    Text(if (login.isEmpty() || login.equals(line.author, true)) line.author else "${line.author} ($login)", color = look.text, fontSize = 15.sp, fontWeight = FontWeight.SemiBold,
+                    Text(if (login.isEmpty() || login.equals(line.author, true)) line.author else "${line.author} ($login)", color = look.text, style = ThystType.title,
                         maxLines = 1, overflow = TextOverflow.Ellipsis)
-                    Text(person?.created?.let { tr("On Twitch since {0}", shownDay(it)) } ?: " ", color = look.quiet, fontSize = 12.sp, maxLines = 1)
+                    Text(person?.created?.let { tr("On Twitch since {0}", shownDay(it)) } ?: " ", color = look.quiet, style = ThystType.caption, maxLines = 1)
                 }
-                ChatAction("✕", onClick = onClose)
+                TIconButton(TIcon.Close, tr("Close"), size = 28.dp, iconSize = 14.dp, onClick = onClose)
             }
             LazyColumn(Modifier.weight(1f, fill = false).fillMaxWidth(), reverseLayout = true, verticalArrangement = Arrangement.spacedBy(6.dp, Alignment.Bottom)) {
                 items(said.asReversed(), key = { it.id }) { message(it) }
@@ -273,14 +271,14 @@ internal fun ViewerListDialog(login: String, load: suspend () -> ChannelViewers?
     }
     AlertDialog(onClose, title = { Text(tr("People in @{0}’s chat", login)) }, text = {
         Column(verticalArrangement = Arrangement.spacedBy(10.dp)) {
-            Text(status, color = LocalLook.current.quiet, fontSize = 13.sp)
+            Text(status, color = LocalLook.current.quiet, style = ThystType.bodySmall)
             OutlinedTextField(query, { query = it.take(60) }, Modifier.fillMaxWidth().keepTyping(), singleLine = true, placeholder = { Text(tr("Find a name")) })
             LazyColumn(Modifier.fillMaxWidth().height(320.dp)) {
                 for ((label, names) in found?.groups.orEmpty()) {
                     val shown = names.filter { it.contains(query.trim(), true) }
                     if (shown.isEmpty()) continue
-                    item(label) { Text("${tr(label)}  ${shown.size}", Modifier.padding(top = 8.dp, bottom = 4.dp), color = LocalLook.current.accent, fontSize = 13.sp, fontWeight = FontWeight.Bold) }
-                    items(shown, key = { "$label/$it" }) { Text(it, Modifier.padding(vertical = 3.dp), fontSize = 14.sp) }
+                    item(label) { Text("${tr(label)}  ${shown.size}", Modifier.padding(top = 8.dp, bottom = 4.dp), color = LocalLook.current.accent, style = ThystType.label) }
+                    items(shown, key = { "$label/$it" }) { Text(it, Modifier.padding(vertical = 3.dp), style = ThystType.body) }
                 }
             }
         }

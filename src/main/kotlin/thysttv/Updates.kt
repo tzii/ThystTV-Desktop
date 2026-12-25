@@ -17,7 +17,6 @@ import androidx.compose.runtime.mutableStateOf
 import androidx.compose.runtime.setValue
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.unit.dp
-import androidx.compose.ui.unit.sp
 import kotlinx.coroutines.CancellationException
 import kotlinx.coroutines.CoroutineScope
 import kotlinx.coroutines.Dispatchers
@@ -365,12 +364,12 @@ internal fun UpdateDialog(updates: AppUpdates, recording: Boolean, onRestart: ()
             Column(Modifier.fillMaxWidth(), verticalArrangement = Arrangement.spacedBy(10.dp)) {
                 when (state) {
                     is UpdateState.Available -> {
-                        Text(tr("You have {0}. The download is {1}.", AppVersion.current, sizeText(state.release.size)), color = LocalLook.current.quiet, fontSize = 13.sp)
+                        Text(tr("You have {0}. The download is {1}.", AppVersion.current, sizeText(state.release.size)), color = LocalLook.current.quiet, style = ThystType.bodySmall)
                         if (state.release.notes.isNotEmpty()) ReleaseNotes(state.release.notes, Modifier.heightIn(max = 300.dp).verticalScroll(rememberScrollState()))
                     }
                     is UpdateState.Downloading -> {
                         LinearProgressIndicator({ state.done }, Modifier.fillMaxWidth())
-                        Text(if (state.done < 1f) tr("You can keep watching.") else tr("Unpacking…"), color = LocalLook.current.quiet, fontSize = 13.sp)
+                        Text(if (state.done < 1f) tr("You can keep watching.") else tr("Unpacking…"), color = LocalLook.current.quiet, style = ThystType.bodySmall)
                     }
                     is UpdateState.Ready -> Text(if (recording) tr("Finish your recording first, then restart ThystTV from Settings.") else tr("ThystTV closes, replaces its files and starts again. Your data stays."))
                     is UpdateState.Failed -> Text(state.message)

@@ -30,6 +30,7 @@ enum class ThemeChoice { System, Dark, Black, Light;
 /** Consistent shape scale across the desktop shell, cards, controls, and overlays. */
 internal object ThystShape {
     val xs = RoundedCornerShape(5.dp)
+    val inner = RoundedCornerShape(6.dp)
     val sm = RoundedCornerShape(8.dp)
     val md = RoundedCornerShape(9.dp)
     val lg = RoundedCornerShape(10.dp)

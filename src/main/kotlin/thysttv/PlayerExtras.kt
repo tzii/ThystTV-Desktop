@@ -57,7 +57,7 @@ internal fun PlayerHeaderActions(
             label = if (following) tr("Following") else tr("Follow"),
             variant = ButtonVariant.Subtle,
             icon = if (following) TIcon.HeartFilled else TIcon.Heart,
-            active = following,
+            active = false,
             compact = true,
             description = if (account.followsOnTwitch(item)) tr("Unfollow on Twitch ↗") else if (following) tr("Stop following on this PC") else tr("Follow on this PC"),
         ) { account.toggleFollow(item) }
@@ -173,7 +173,7 @@ internal fun ChannelControls(account: TwitchAccountState, play: TwitchPlay, sett
             label = if (following) tr("Following") else tr("Follow"),
             variant = ButtonVariant.Subtle,
             icon = if (following) TIcon.HeartFilled else TIcon.Heart,
-            active = following,
+            active = false,
             compact = true,
             description = if (account.followsOnTwitch(item)) tr("Unfollow on Twitch ↗") else if (following) tr("Stop following on this PC") else tr("Follow on this PC"),
         ) { account.toggleFollow(item) }

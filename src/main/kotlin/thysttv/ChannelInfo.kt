@@ -137,7 +137,9 @@ internal fun ChannelInfoDialog(
                 TChannelAvatar(name, size = 40.dp, login = item.login)
                 Column(Modifier.weight(1f), verticalArrangement = Arrangement.spacedBy(2.dp)) {
                     Text(name, color = look.text, style = ThystType.heading, maxLines = 1, overflow = TextOverflow.Ellipsis)
-                    if (!meta.isNullOrBlank()) Text(meta, color = look.quiet, style = ThystType.caption, maxLines = 1, overflow = TextOverflow.Ellipsis)
+                    if (!meta.isNullOrBlank()) {
+                        Text(meta.replace(" · ", "   "), color = look.quiet, style = ThystType.caption, maxLines = 1, overflow = TextOverflow.Ellipsis)
+                    }
                 }
                 TButton(tr("Channel page"), ButtonVariant.Secondary, compact = true, onClick = onPage)
                 TIconButton(TIcon.Close, tr("Close"), size = 32.dp, iconSize = 16.dp, onClick = onDismiss)
@@ -146,7 +148,7 @@ internal fun ChannelInfoDialog(
             Column(Modifier.weight(1f, fill = false).padding(horizontal = 18.dp).padding(top = 14.dp), verticalArrangement = Arrangement.spacedBy(14.dp)) {
                 if (!title.isNullOrBlank()) SelectionContainer { Text(title, color = look.text, style = ThystType.title) }
                 val found = about
-                if (found != null) AboutPage(found, openTeam, Modifier.weight(1f, fill = false))
+                if (found != null) AboutPage(found, openTeam, Modifier.weight(1f, fill = false), embedded = true)
                 else if (problem == null) LinearProgressIndicator(Modifier.fillMaxWidth().padding(bottom = 22.dp), color = look.accent)
                 else Row(Modifier.padding(bottom = 18.dp), verticalAlignment = Alignment.CenterVertically, horizontalArrangement = Arrangement.spacedBy(10.dp)) {
                     Text(problem.orEmpty(), color = look.warning, style = ThystType.bodySmall)

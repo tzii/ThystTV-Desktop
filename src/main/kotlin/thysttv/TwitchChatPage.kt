@@ -75,7 +75,7 @@ internal fun TwitchChatSection(page: TwitchChatPage) {
     val scope = rememberCoroutineScope()
     if (!kept && result == null) return
     SettingLine()
-    SettingRow(tr("Twitch’s own chat window"), result ?: tr("Remembers its sign-in on this PC")) {
+    SettingRow(tr("Twitch’s own chat window"), result ?: tr("Remembers its sign-in on this PC"), inlineDetail = result != null) {
         if (kept) TButton(tr("Forget it"), compact = true, enabled = !busy) {
             busy = true
             scope.launch {

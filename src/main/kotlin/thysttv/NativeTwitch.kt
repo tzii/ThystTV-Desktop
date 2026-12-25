@@ -1,7 +1,11 @@
 package thysttv
 
 import androidx.compose.foundation.background
+import androidx.compose.foundation.border
 import androidx.compose.foundation.clickable
+import androidx.compose.foundation.interaction.MutableInteractionSource
+import androidx.compose.foundation.interaction.collectIsFocusedAsState
+import androidx.compose.foundation.interaction.collectIsHoveredAsState
 import androidx.compose.foundation.layout.*
 import androidx.compose.foundation.shape.CircleShape
 import androidx.compose.material3.DropdownMenu
@@ -388,17 +392,21 @@ internal fun RowScope.LiveRewind(media: TwitchMedia, onLiveSeek: (Long) -> Unit)
 @Composable
 private fun RewindStepChip(label: String, description: String, onClick: () -> Unit) {
     val look = LocalLook.current
+    val source = remember { MutableInteractionSource() }
+    val hover by source.collectIsHoveredAsState()
+    val focus by source.collectIsFocusedAsState()
     Box(
         Modifier
             .clip(ThystShape.xs)
-            .background(look.control)
+            .background(if (hover || focus) look.text.copy(alpha = .09f) else Color.Transparent)
+            .then(if (focus) Modifier.border(1.5.dp, look.accent, ThystShape.xs) else Modifier)
             .semantics { contentDescription = description }
             .pointerHoverIcon(PointerIcon.Hand)
-            .clickable(role = Role.Button, onClick = onClick)
-            .padding(horizontal = 7.dp, vertical = 3.dp),
+            .clickable(interactionSource = source, indication = null, role = Role.Button, onClick = onClick)
+            .padding(horizontal = 6.dp, vertical = 4.dp),
         contentAlignment = Alignment.Center,
     ) {
-        Text(label, color = look.text, style = ThystType.tabular)
+        Text(label, color = if (hover || focus) look.text else look.quiet, style = ThystType.tabular)
     }
 }
 

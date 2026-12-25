@@ -128,14 +128,7 @@ internal fun LibraryUi(
                 )
                 Spacer(Modifier.weight(1f))
                 if (!compact) LibrarySearch(query, search) { query = it }
-                Row(
-                    Modifier.padding(start = 4.dp),
-                    horizontalArrangement = Arrangement.spacedBy(6.dp),
-                    verticalAlignment = Alignment.CenterVertically,
-                ) {
-                    Box(Modifier.size(7.dp).background(LocalLook.current.good, CircleShape))
-                    Text("Offline preview", color = Fog, style = ThystType.caption, maxLines = 1)
-                }
+                Text("Offline preview", color = Fog, style = ThystType.caption, maxLines = 1, modifier = Modifier.padding(start = 4.dp))
             }
             if (compact) Box(Modifier.fillMaxWidth().padding(start = gutter, end = gutter, bottom = 8.dp)) {
                 LibrarySearch(query, search) { query = it }
@@ -172,8 +165,7 @@ internal fun LibraryUi(
                             horizontalArrangement = Arrangement.spacedBy(12.dp),
                             verticalAlignment = Alignment.CenterVertically,
                         ) {
-                            Column(Modifier.weight(1f), verticalArrangement = Arrangement.spacedBy(5.dp)) {
-                                Text("Continue watching", color = Lilac, style = ThystType.overline)
+                            Column(Modifier.weight(1f), verticalArrangement = Arrangement.spacedBy(6.dp)) {
                                 Text(item.title, color = White, style = ThystType.title, maxLines = 1, overflow = TextOverflow.Ellipsis)
                                 if (!spoilerShield) LibraryProgress(position, item.durationMillis)
                             }
@@ -265,8 +257,12 @@ private fun LibrarySearch(query: String, search: FocusRequester, change: (String
         modifier = Modifier.widthIn(max = 270.dp).fillMaxWidth().height(34.dp).keepTyping()
             .focusRequester(search).onFocusChanged { focused = it.isFocused }
             .semantics { contentDescription = "Search title or channel" }
-            .clip(ThystShape.sm).background(Surface)
-            .border(1.dp, if (focused) Lilac else look.line, ThystShape.sm),
+            .clip(ThystShape.sm).background(look.control)
+            .then(when {
+                focused -> Modifier.border(1.5.dp, Lilac, ThystShape.sm)
+                look.light -> Modifier.border(1.dp, look.outline.copy(alpha = 0.45f), ThystShape.sm)
+                else -> Modifier
+            }),
         decorationBox = { input ->
             Row(
                 Modifier.fillMaxSize().padding(horizontal = 10.dp),
@@ -285,18 +281,6 @@ private fun LibrarySearch(query: String, search: FocusRequester, change: (String
                 }
             }
         },
-    )
-}
-
-/** Compatibility wrapper delegating to [TButton] with restrained hierarchy. */
-@Composable
-internal fun LibraryAction(label: String, active: Boolean, click: () -> Unit) {
-    TButton(
-        label = label,
-        variant = if (active) ButtonVariant.Primary else ButtonVariant.Secondary,
-        active = active,
-        compact = true,
-        onClick = click,
     )
 }
 
@@ -323,7 +307,7 @@ private fun LibraryCard(item: DemoItem, saved: Boolean, position: Long, spoilerS
     val hover by interaction.collectIsHoveredAsState()
     Column(
         Modifier.fillMaxWidth().clip(ThystShape.md).background(if (hover) look.cardHover else Surface)
-            .border(1.dp, when { focus -> White; hover -> Lilac.copy(alpha = 0.6f); else -> look.line }, ThystShape.md),
+            .then(if (focus) Modifier.border(1.5.dp, Lilac, ThystShape.md) else Modifier),
     ) {
         Box(
             Modifier.fillMaxWidth().aspectRatio(16f / 9f)
@@ -336,7 +320,7 @@ private fun LibraryCard(item: DemoItem, saved: Boolean, position: Long, spoilerS
             Poster(item.isVod)
             if (item.isVod) {
                 TMediaPill(
-                    if (spoilerShield) "VOD" else "VOD  ·  ${clock(item.durationMillis)}",
+                    if (spoilerShield) "VOD" else clock(item.durationMillis),
                     Modifier.align(Alignment.TopStart).padding(10.dp),
                 )
             } else {
@@ -354,11 +338,11 @@ private fun LibraryCard(item: DemoItem, saved: Boolean, position: Long, spoilerS
             }
         }
         Column(Modifier.padding(14.dp), verticalArrangement = Arrangement.spacedBy(5.dp)) {
-            Text(item.channel, color = Lilac, style = ThystType.caption.copy(fontWeight = FontWeight.SemiBold), maxLines = 1, overflow = TextOverflow.Ellipsis)
+            Text(item.channel, color = Fog, style = ThystType.caption.copy(fontWeight = FontWeight.Medium), maxLines = 1, overflow = TextOverflow.Ellipsis)
             Text(item.title, color = White, style = ThystType.title, maxLines = 1, overflow = TextOverflow.Ellipsis)
             Text(item.description, color = Fog, style = ThystType.bodySmall, maxLines = 2, minLines = 2, overflow = TextOverflow.Ellipsis)
             Row(Modifier.fillMaxWidth().padding(top = 4.dp), horizontalArrangement = Arrangement.spacedBy(8.dp)) {
-                TButton(if (position > 0) "Resume" else "Play", ButtonVariant.Primary, icon = TIcon.Play, compact = true) { open(position > 0) }
+                TButton(if (position > 0) "Resume" else "Play", ButtonVariant.Secondary, icon = TIcon.Play, compact = true) { open(position > 0) }
                 if (position > 0) TButton("Start over", ButtonVariant.Subtle, compact = true) { open(false) }
                 TButton(if (saved) "Saved" else "Save", ButtonVariant.Subtle, icon = TIcon.Saved, active = saved, compact = true, onClick = bookmark)
             }

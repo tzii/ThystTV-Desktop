@@ -19,7 +19,6 @@ import androidx.compose.ui.text.input.KeyboardType
 import androidx.compose.ui.text.input.PasswordVisualTransformation
 import androidx.compose.ui.text.input.VisualTransformation
 import androidx.compose.ui.unit.dp
-import androidx.compose.ui.unit.sp
 import kotlinx.coroutines.CoroutineScope
 import kotlinx.coroutines.Deferred
 import kotlinx.coroutines.Dispatchers
@@ -155,7 +154,7 @@ internal fun ProxyDialog(saved: PlaylistProxy, onSave: (PlaylistProxy) -> Boolea
         text = {
             Column(Modifier.verticalScroll(rememberScrollState()), verticalArrangement = Arrangement.spacedBy(10.dp)) {
                 Text(tr("Only for live streams. Whoever runs the address or the proxy can see which channels you open."),
-                    color = LocalLook.current.quiet, fontSize = 12.sp, lineHeight = 16.sp)
+                    color = LocalLook.current.quiet, style = ThystType.caption)
                 SettingSwitch(tr("Load playlists from another address"), draft.useAddress) { draft = draft.copy(useAddress = it) }
                 Field(tr("Address with {0}", PlaylistProxy.CHANNEL), draft.address, wrong = draft.address.isNotBlank() && draft.addressError != null) { draft = draft.copy(address = it.trim()) }
                 Text(tr("HTTP proxy"))
@@ -170,7 +169,7 @@ internal fun ProxyDialog(saved: PlaylistProxy, onSave: (PlaylistProxy) -> Boolea
                 SettingSwitch(tr("Use it to ask Twitch for access to a stream"), draft.proxyToken) { draft = draft.copy(proxyToken = it) }
                 SettingSwitch(tr("Use it for the list of qualities"), draft.proxyPlaylist) { draft = draft.copy(proxyPlaylist = it) }
                 val problem = draft.addressError ?: draft.hostError ?: if (failed) tr("Couldn’t save the proxy on this PC.") else null
-                if (problem != null) Text(problem, color = LocalLook.current.warning, fontSize = 12.sp)
+                if (problem != null) Text(problem, color = LocalLook.current.warning, style = ThystType.caption)
             }
         },
         confirmButton = {

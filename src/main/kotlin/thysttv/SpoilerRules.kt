@@ -9,7 +9,6 @@ import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.text.style.TextOverflow
 import androidx.compose.ui.unit.dp
-import androidx.compose.ui.unit.sp
 import kotlinx.serialization.json.*
 import java.nio.file.Path
 
@@ -125,7 +124,7 @@ internal fun SpoilerMenu(shield: SpoilerShield, item: HelixItem, view: SpoilerVi
     DropdownMenu(open, dismiss) {
         val category = choosing
         if (category != null) {
-            Text(tr("Hide spoilers from {0}", if (category) item.gameName else item.login), Modifier.padding(horizontal = 12.dp, vertical = 8.dp), fontSize = 12.sp)
+            Text(tr("Hide spoilers from {0}", if (category) item.gameName else item.login), Modifier.padding(horizontal = 12.dp, vertical = 8.dp), style = ThystType.caption)
             for ((label, days) in ShieldDurations) DropdownMenuItem({ Text(tr(label)) }, { shield.protect(item, category, days); dismiss() })
             return@DropdownMenu
         }
@@ -157,22 +156,26 @@ internal fun SpoilerShieldContent(shield: SpoilerShield, everywhere: Boolean, on
         if (text.isNotEmpty()) { shield.update(rules.with(SpoilerRule(category, "", text))); name = "" }
     }
     Column(Modifier.fillMaxWidth().verticalScroll(rememberScrollState()), verticalArrangement = Arrangement.spacedBy(10.dp)) {
-        Text(tr("Titles and previews stay hidden for what you choose here. Channel and category names stay visible."), fontSize = 13.sp)
+        Text(tr("Titles and previews stay hidden for what you choose here. Channel and category names stay visible."), style = ThystType.bodySmall)
         SettingSwitch(tr("Hide spoilers everywhere"), everywhere, onEverywhere)
         SettingSwitch(tr("Hide titles"), rules.hideTitles) { shield.update(rules.copy(hideTitles = it)) }
         SettingSwitch(tr("Hide previews"), rules.hideThumbnails) { shield.update(rules.copy(hideThumbnails = it)) }
         HorizontalDivider()
         OutlinedTextField(name, { name = it.take(60) }, Modifier.fillMaxWidth().keepTyping(), singleLine = true, label = { Text(tr("Channel or category name")) })
         Row(horizontalArrangement = Arrangement.spacedBy(8.dp)) {
-            OutlinedButton({ add(false) }, enabled = name.isNotBlank()) { Text(tr("Add channel")) }
-            OutlinedButton({ add(true) }, enabled = name.isNotBlank()) { Text(tr("Add category")) }
+            TButton(tr("Add channel"), ButtonVariant.Secondary, compact = true, enabled = name.isNotBlank()) { add(false) }
+            TButton(tr("Add category"), ButtonVariant.Secondary, compact = true, enabled = name.isNotBlank()) { add(true) }
         }
-        if (rules.rules.isEmpty()) Text(tr("Nothing is hidden yet. Use Spoilers on any stream or video, or add a name here."), fontSize = 13.sp)
+        if (rules.rules.isEmpty()) Text(tr("Nothing is hidden yet. Use Spoilers on any stream or video, or add a name here."), style = ThystType.bodySmall, color = LocalLook.current.quiet)
         for (rule in rules.rules) Row(Modifier.fillMaxWidth(), verticalAlignment = Alignment.CenterVertically) {
             Column(Modifier.weight(1f)) {
-                Text(rule.name.ifBlank { rule.login }, maxLines = 1, overflow = TextOverflow.Ellipsis)
-                val limit = rule.expiresAt?.let { " · " + tr("{0} left", timeLeft(it - now)) }.orEmpty()
-                Text((if (rule.category) tr("Category") else tr("Channel")) + limit, fontSize = 12.sp, color = MaterialTheme.colorScheme.onSurfaceVariant)
+                Text(rule.name.ifBlank { rule.login }, style = ThystType.body, maxLines = 1, overflow = TextOverflow.Ellipsis)
+                Row(horizontalArrangement = Arrangement.spacedBy(8.dp)) {
+                    Text(if (rule.category) tr("Category") else tr("Channel"), style = ThystType.caption, color = MaterialTheme.colorScheme.onSurfaceVariant)
+                    rule.expiresAt?.let {
+                        Text(tr("{0} left", timeLeft(it - now)), style = ThystType.caption, color = MaterialTheme.colorScheme.onSurfaceVariant)
+                    }
+                }
             }
             TextButton({ shield.update(rules.without(rule)) }) { Text(tr("Remove")) }
         }
