@@ -17,6 +17,7 @@ concurrency:
 
 jobs:
   test:
+    needs: player-libs
     runs-on: windows-latest
     timeout-minutes: 30
     steps:
@@ -31,11 +32,26 @@ jobs:
         with:
           cache-provider: basic
       # The checks against real Twitch (THYSTTV_LIVE_SMOKE) only run on a developer's PC.
+      # --rerun, because the saved cache can hold the result of an earlier run.
       - name: Test the app
-        run: ./gradlew.bat test --console=plain
+        run: ./gradlew.bat test --rerun --console=plain
       - name: Summary
         if: always()
         run: python tools/test-summary.py
+      - uses: actions/download-artifact@9000827ccba6bdab643e8b6fd33ac0654aef8333 # v8.0.2
+        with:
+          name: player-libs
+          path: build/player-libs
+      - name: Play with the player files
+        shell: bash
+        env:
+          THYSTTV_NATIVE_SMOKE: "1"
+        run: ./gradlew test --rerun --tests '*SoundAndCaptionsTest' --tests '*FixturePlaybackTest' --console=plain
+      # Windows can't read files that Gradle still has open, so without this the cache is never saved.
+      - name: Stop Gradle
+        if: always()
+        shell: bash
+        run: ./gradlew --stop
 
   player-libs:
     uses: ./.github/workflows/player-libs.yml
@@ -60,6 +76,7 @@ jobs:
       - uses: gradle/actions/setup-gradle@e8fca55a592a1b6a1217db26eec54c8faaf5aceb # v6.5.0
         with:
           cache-provider: basic
+          cache-read-only: true # The test job saves it, with everything both need.
       - name: Test the player helper
         shell: bash
         run: |
@@ -69,11 +86,6 @@ jobs:
         with:
           name: player-libs
           path: build/player-libs
-      - name: Play with the player files
-        shell: bash
-        env:
-          THYSTTV_NATIVE_SMOKE: "1"
-        run: ./gradlew test --tests '*SoundAndCaptionsTest' --tests '*FixturePlaybackTest' --console=plain
       # Also starts the packaged app once.
       - name: Build the ZIP
         shell: bash
