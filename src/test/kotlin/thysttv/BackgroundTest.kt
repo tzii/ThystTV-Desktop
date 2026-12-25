@@ -39,6 +39,14 @@ class OtherCopyTest {
 
 /** Uses a key of its own in the registry, never the list that Windows starts programs from. */
 class WindowsStartTest {
+    @Test fun startingWithWindowsUsesTheOptionsOfTheLauncher() {
+        val launcher = java.io.File("packaging/Start-ThystTV.cmd").readLines().first { it.startsWith("set \"JAVA_OPTS=") }
+        val options = launcher.substringAfter("JAVA_OPTS=").removeSuffix("\"").split(' ')
+        assertTrue("-XX:G1PeriodicGCInterval=60000" in options, "$options")
+        val used = WindowsStart.javaOptions(java.nio.file.Path.of("ThystTV")).lines()
+        for (option in options) assertTrue(option in used, option)
+    }
+
     private val root = "Software\\ThystTV-Test-${UUID.randomUUID()}"
     private val folder = Files.createTempDirectory("windows start")
     private val options = folder.resolve("data/start.txt")

@@ -14,7 +14,8 @@ if exist "update\install-update.cmd" "update\install-update.cmd"
 
 :ready
 set "JAVA_EXE=java.exe"
-set "JAVA_OPTS=-Dskiko.rendering.windows.direct3DSynchronousLiveResize=true"
+rem After a minute without a collection Java makes one, and gives Windows back the memory that starting took.
+set "JAVA_OPTS=-Dskiko.rendering.windows.direct3DSynchronousLiveResize=true -XX:G1PeriodicGCInterval=60000"
 if defined JAVA_HOME if exist "%JAVA_HOME%\bin\java.exe" set "JAVA_EXE=%JAVA_HOME%\bin\java.exe"
 if not exist "runtime\bin\java.exe" goto run
 set "JAVA_EXE=%CD%\runtime\bin\java.exe"

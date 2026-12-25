@@ -110,7 +110,7 @@ internal class WindowsStart(
 
         fun javaOptions(folder: Path): String {
             fun quoted(text: String) = "\"" + text.replace("\\", "\\\\") + "\""
-            return listOf("-Dskiko.rendering.windows.direct3DSynchronousLiveResize=true",
+            return listOf("-Dskiko.rendering.windows.direct3DSynchronousLiveResize=true", "-XX:G1PeriodicGCInterval=60000",
                 quoted("-XX:SharedArchiveFile=" + folder.resolve("runtime\\startup.jsa")),
                 "-cp", quoted("$folder\\app\\*"), "thysttv.MainKt", IN_BACKGROUND).joinToString("\r\n", postfix = "\r\n")
         }
