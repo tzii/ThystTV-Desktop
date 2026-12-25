@@ -160,6 +160,7 @@ internal fun MultiPage(
     sleepLabel: String?,
     fullscreen: Boolean, mini: Boolean, tabs: Int,
     layouts: ChatLayoutStore,
+    onSaveGroup: (() -> Unit)? = null,
 ) {
     val tile = multi.active ?: return
     val item = tile.now.current(tile.item)
@@ -193,6 +194,11 @@ internal fun MultiPage(
         onInfo = if (item.broadcasterId.isBlank()) null else ({ showInfo = true }),
         headerActions = {
             if (!multi.full) TButton(tr("Add a stream"), ButtonVariant.Subtle, icon = TIcon.Plus, compact = true) { onPicking(true) }
+            if (multi.tiles.isNotEmpty() && onSaveGroup != null) {
+                THint(tr("Save as group…"), below = true) {
+                    TIconButton(TIcon.Saved, tr("Save as group…"), size = 32.dp, iconSize = 16.dp, onClick = onSaveGroup)
+                }
+            }
             if (multi.tiles.size > 1) TIconButton(if (focus) TIcon.Tiles else TIcon.TilesFocus, if (focus) tr("Show all in the same size") else tr("Show one large"), size = 32.dp, iconSize = 16.dp) {
                 change(settings.copy(multiLook = if (focus) MultiLook.Grid else MultiLook.Focus))
             }

@@ -135,14 +135,21 @@ internal val TwitchSection.tabs: List<TwitchSection> get() =
 
 /** Compact tabs, sorting, and filters row rendered only when the active section has sub-controls. */
 @Composable
-internal fun BrowseBar(account: TwitchAccountState) {
+internal fun BrowseBar(
+    account: TwitchAccountState,
+    groups: List<MultiGroup> = emptyList(),
+    launchingGroupId: String? = null,
+    onLaunchGroup: ((MultiGroup) -> Unit)? = null,
+    onMoreGroups: (() -> Unit)? = null,
+) {
     val page = account.page
     val options = page.options
     var filtering by remember(page) { mutableStateOf(false) }
     if (filtering) FilterDialog(account) { filtering = false }
     fun use(next: BrowseOptions) = account.arrange(next)
     val filters = if (page.section == TwitchSection.Popular) account.shelf.filters else emptyList()
-    if (page.section.tabs.isEmpty() && page.section != TwitchSection.Popular && page.section != TwitchSection.Channels) return
+    val shownGroups = if (page.section == TwitchSection.Following && onLaunchGroup != null) groups else emptyList()
+    if (page.section.tabs.isEmpty() && page.section != TwitchSection.Popular && page.section != TwitchSection.Channels && shownGroups.isEmpty()) return
     FlowRow(
         Modifier.fillMaxWidth().padding(bottom = 12.dp),
         horizontalArrangement = Arrangement.spacedBy(8.dp),
@@ -185,6 +192,27 @@ internal fun BrowseBar(account: TwitchAccountState) {
                 active = filter.page == page,
                 compact = true,
             ) { account.load(filter.page) }
+        }
+        val visibleGroups = shownGroups.take(MultiGroups.MAX_BAR_CHIPS)
+        visibleGroups.forEach { group ->
+            TButton(
+                label = group.name,
+                variant = ButtonVariant.Subtle,
+                icon = TIcon.Tiles,
+                active = launchingGroupId == group.id,
+                enabled = launchingGroupId == null,
+                compact = true,
+                description = tr("Watch {0}", group.name),
+            ) { onLaunchGroup?.invoke(group) }
+        }
+        val extraGroups = shownGroups.size - visibleGroups.size
+        if (extraGroups > 0 && onMoreGroups != null) {
+            TButton(
+                label = tr("Show {0} more", extraGroups),
+                variant = ButtonVariant.Ghost,
+                compact = true,
+                onClick = onMoreGroups,
+            )
         }
     }
 }

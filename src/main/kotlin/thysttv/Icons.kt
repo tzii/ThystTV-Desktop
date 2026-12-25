@@ -75,6 +75,7 @@ internal enum class TIcon {
     Tiles,
     TilesFocus,
     Schedule,
+    Edit,
 }
 
 @Composable
@@ -483,6 +484,17 @@ internal fun TIconGlyph(
                 line(3.8f, 9.8f, 20.2f, 9.8f)
                 line(8.2f, 5.8f, 10.2f, 9.8f)
                 line(13.8f, 5.8f, 15.8f, 9.8f)
+            }
+            TIcon.Edit -> {
+                path {
+                    moveTo(16.2f * u, 4.2f * u)
+                    lineTo(19.8f * u, 7.8f * u)
+                    lineTo(8.6f * u, 19f * u)
+                    lineTo(4.4f * u, 19.6f * u)
+                    lineTo(5f * u, 15.4f * u)
+                    close()
+                }
+                line(13.8f, 6.6f, 17.4f, 10.2f)
             }
         }
     }

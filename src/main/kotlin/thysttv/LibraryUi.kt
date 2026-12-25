@@ -65,6 +65,9 @@ internal fun LibraryUi(
     activeShellView: ShellView = ShellView.Browse,
     onSelectShellView: ((ShellView) -> Unit)? = null,
     shellViewContent: (@Composable (ShellView) -> Unit)? = null,
+    multiGroups: MultiGroupState? = null,
+    groupLauncher: MultiGroupLauncher? = null,
+    onOpenGroups: (() -> Unit)? = null,
 ) {
     var savedOnly by rememberSaveable { mutableStateOf(false) }
     var query by rememberSaveable { mutableStateOf("") }
@@ -88,6 +91,9 @@ internal fun LibraryUi(
             activeShellView = activeShellView,
             onSelectShellView = onSelectShellView,
             shellViewContent = shellViewContent,
+            multiGroups = multiGroups,
+            groupLauncher = groupLauncher,
+            onOpenGroups = onOpenGroups,
         )
         return
     }
