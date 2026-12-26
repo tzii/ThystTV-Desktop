@@ -9,7 +9,9 @@ import androidx.compose.ui.Modifier
 import androidx.compose.ui.graphics.Color
 import androidx.compose.ui.unit.Density
 import androidx.compose.ui.use
+import kotlinx.coroutines.CompletableDeferred
 import kotlinx.coroutines.runBlocking
+import kotlinx.coroutines.withTimeout
 import java.nio.file.Files
 import java.nio.file.Path
 import java.util.concurrent.atomic.AtomicInteger
@@ -63,6 +65,22 @@ class ChatHighlightsTest {
         assertEquals(1, found.moments.size, "${found.moments}")
         assertTrue(found.moments.single().positionMillis in 4_940_000..5_000_000)
         assertTrue(pages.get() < 25, "${pages.get()}")
+    }
+
+    @Test fun pendingPagesDoNotGrowTheFirstBatches() = runBlocking {
+        val pending = CompletableDeferred<Unit>()
+        val initial = java.util.concurrent.ConcurrentLinkedQueue<Int>()
+        val highlights = ChatHighlights(pace = ChatPace(most = 100_000)) { offsets ->
+            // Hold all four workers at their first request after the single probe.
+            if (offsets.first() > 0 && !pending.isCompleted) {
+                initial.add(offsets.size)
+                if (initial.size == 4) pending.complete(Unit)
+                pending.await()
+            }
+            offsets.map { VodCommentPage(listOf(line(it.toInt(), it.toInt())), "more") }
+        }
+        withTimeout(5_000) { highlights.load(3_600_000) }
+        assertEquals(listOf(1, 1, 1, 1), initial.toList())
     }
 
     @Test fun anEvenChatAndTheHellosAtTheStartAreNoHighlights() {
