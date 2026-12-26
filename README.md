@@ -1,4 +1,4 @@
-# ThystTV Desktop 0.8.2 Preview
+# ThystTV Desktop 0.9.0 Preview
 
 ThystTV for Windows x64. Watch Twitch streams, recordings and clips in a native player with chat floating on the video, without signing in. It is a separate app from [ThystTV for Android](https://github.com/tzii/ThystTV); see [ANDROID-PARITY.md](ANDROID-PARITY.md) for what has been ported and what hasn't.
 
