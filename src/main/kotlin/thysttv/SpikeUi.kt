@@ -326,53 +326,58 @@ internal fun SpikeUi(
                     verticalAlignment = Alignment.CenterVertically,
                     horizontalArrangement = Arrangement.spacedBy(6.dp),
                 ) {
-                    if (fullscreen && onBack != null) {
-                        TIconButton(TIcon.Back, tr("Back to library"), size = 32.dp, iconSize = 17.dp, strokeWidth = 2.0f, onClick = onBack)
-                    }
-                    if (!chatOnly) {
-                        // Sole filled amethyst primary control in the player
-                        TIconButton(
-                            icon = if (playing) TIcon.Pause else TIcon.Play,
-                            contentDescription = if (playing) tr("Pause") else tr("Play"),
-                            highlight = true,
-                            size = 34.dp,
-                            iconSize = 16.dp,
-                            shape = CircleShape,
-                            onClick = onPlayPause,
-                        )
-                        TIconButton(TIcon.Replay, tr("Restart playback"), size = 32.dp, iconSize = 17.dp, strokeWidth = 2.0f, onClick = onRestart)
-                        TIconButton(
-                            icon = when {
-                                quiet -> TIcon.VolumeMute
-                                level < 50 -> TIcon.VolumeLow
-                                else -> TIcon.VolumeHigh
-                            },
-                            contentDescription = if (quiet) tr("Unmute stream") else tr("Mute stream"),
-                            size = 32.dp,
-                            iconSize = 17.dp,
-                            strokeWidth = 2.0f,
-                            onClick = onMute,
-                        )
-                        if (onVolume != null && stageWidth >= 520.dp) {
-                            InlineVolumeControl(level, onVolume, compact = !wide)
-                        }
-                        if (wide && currentChapter != null && onChapter != null && chapters.isNotEmpty()) {
-                            ChapterPickerButton(currentChapter, chapters, onChapter)
-                        }
-                        if (wide && !spoilerShield && highlights != null && onSeek != null && durationMillis > 0) HighlightsButton(highlights, onSeek)
-                    }
+                    // What is on the right gets its space first, so that no button is pushed out of the window.
+                    BoxWithConstraints(Modifier.weight(1f)) {
+                        val room = maxWidth
+                        Row(verticalAlignment = Alignment.CenterVertically, horizontalArrangement = Arrangement.spacedBy(6.dp)) {
+                            if (fullscreen && onBack != null) {
+                                TIconButton(TIcon.Back, tr("Back to library"), size = 32.dp, iconSize = 17.dp, strokeWidth = 2.0f, onClick = onBack)
+                            }
+                            if (!chatOnly) {
+                                // Sole filled amethyst primary control in the player
+                                TIconButton(
+                                    icon = if (playing) TIcon.Pause else TIcon.Play,
+                                    contentDescription = if (playing) tr("Pause") else tr("Play"),
+                                    highlight = true,
+                                    size = 34.dp,
+                                    iconSize = 16.dp,
+                                    shape = CircleShape,
+                                    onClick = onPlayPause,
+                                )
+                                TIconButton(TIcon.Replay, tr("Restart playback"), size = 32.dp, iconSize = 17.dp, strokeWidth = 2.0f, onClick = onRestart)
+                                TIconButton(
+                                    icon = when {
+                                        quiet -> TIcon.VolumeMute
+                                        level < 50 -> TIcon.VolumeLow
+                                        else -> TIcon.VolumeHigh
+                                    },
+                                    contentDescription = if (quiet) tr("Unmute stream") else tr("Mute stream"),
+                                    size = 32.dp,
+                                    iconSize = 17.dp,
+                                    strokeWidth = 2.0f,
+                                    onClick = onMute,
+                                )
+                                if (onVolume != null && room >= 250.dp) {
+                                    InlineVolumeControl(level, onVolume, compact = !wide)
+                                }
+                                // The gear menu has the chapters too.
+                                if (wide && room >= 350.dp && currentChapter != null && onChapter != null && chapters.isNotEmpty()) {
+                                    ChapterPickerButton(currentChapter, chapters, onChapter, Modifier.weight(1f, fill = false))
+                                }
+                                if (wide && room >= 290.dp && !spoilerShield && highlights != null && onSeek != null && durationMillis > 0) HighlightsButton(highlights, onSeek)
+                            }
 
-                    if (fullscreen && wide) {
-                        Text(
-                            status,
-                            Modifier.weight(1f).padding(horizontal = 8.dp),
-                            color = Muted,
-                            style = ThystType.caption,
-                            maxLines = 1,
-                            overflow = TextOverflow.Ellipsis,
-                        )
-                    } else {
-                        Spacer(Modifier.weight(1f))
+                            if (fullscreen && wide) {
+                                Text(
+                                    status,
+                                    Modifier.weight(1f).padding(horizontal = 8.dp),
+                                    color = Muted,
+                                    style = ThystType.caption,
+                                    maxLines = 1,
+                                    overflow = TextOverflow.Ellipsis,
+                                )
+                            }
+                        }
                     }
 
                     // Restrained, visually grouped secondary controls: Preferences | Window
@@ -395,7 +400,7 @@ internal fun SpikeUi(
                     }
                     if (settingsMenu != null || onPlaybackMode != null) {
                         PlayerSettingsGearMenu(
-                            qualityLabel = sourceLabel.takeIf { wide && it.isNotBlank() && !it.contains("HLS") },
+                            qualityLabel = sourceLabel.takeIf { wide && (!dockedChatOpen || stageWidth >= 1000.dp) && it.isNotBlank() && !it.contains("HLS") },
                             playbackMode = playbackMode,
                             hasChat = hasChat,
                             onPlaybackMode = onPlaybackMode,
@@ -884,9 +889,9 @@ private fun SeekOrRewindRow(
 }
 
 @Composable
-private fun ChapterPickerButton(currentChapter: String, chapters: List<Pair<String, Long>>, onChapter: (Long) -> Unit) {
+private fun ChapterPickerButton(currentChapter: String, chapters: List<Pair<String, Long>>, onChapter: (Long) -> Unit, modifier: Modifier = Modifier) {
     var open by remember { mutableStateOf(false) }
-    Box {
+    Box(modifier) {
         TButton(
             label = currentChapter,
             variant = ButtonVariant.Ghost,
