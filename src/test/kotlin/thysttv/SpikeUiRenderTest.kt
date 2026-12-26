@@ -18,6 +18,9 @@ import androidx.compose.ui.input.key.KeyEventType
 import androidx.compose.ui.layout.ContentScale
 import androidx.compose.ui.layout.onGloballyPositioned
 import androidx.compose.ui.layout.positionInRoot
+import androidx.compose.ui.semantics.SemanticsNode
+import androidx.compose.ui.semantics.SemanticsProperties
+import androidx.compose.ui.semantics.getOrNull
 import androidx.compose.ui.unit.Density
 import androidx.compose.ui.unit.dp
 import androidx.compose.ui.unit.toSize
@@ -113,6 +116,39 @@ class SpikeUiRenderTest {
         for (window in listOf(LiveWindow(), behind)) assertEquals(1, bottoms(1144, 712, window).size, "One line in the window's first size")
         bottoms(800, 712, behind)
         bottoms(560, 600, behind)
+    }
+
+    /** The chapter's name and the chat next to the video take space from the buttons. The last ones must keep theirs. */
+    @OptIn(androidx.compose.ui.InternalComposeUiApi::class)
+    @Test
+    fun everyButtonOfARecordingKeepsItsSize() {
+        fun buttons(width: Int, chapter: String, full: Boolean = false): Map<String, androidx.compose.ui.geometry.Rect> {
+            val scene = ImageComposeScene(width, 712)
+            try {
+                scene.setContent {
+                    SpikeUi("Fixture", true, false, full, {}, {}, {}, {}, onBack = {}, localFile = true, durationMillis = 7_200_000, onSeek = {}, onToggleSpoilers = {}, speed = 1f, onSpeed = {},
+                        sourceLabel = "Auto · 1080p60", onVolume = {}, showSleepTimer = true, onSleepTimer = {}, settingsMenu = {}, onMini = {}, onAlwaysOnTop = {},
+                        defaultDocked = true, liveChat = { Box(it) }, chapters = listOf(chapter to 0L, "Second" to 60_000L), onChapter = {},
+                        highlights = ChatHighlights(retryMillis = 0) { offsets -> offsets.map { null } }) { Box(it.background(Color.Green)) }
+                }
+                scene.render().close()
+                fun all(node: SemanticsNode): List<SemanticsNode> = listOf(node) + node.children.flatMap(::all)
+                return scene.semanticsOwners.first().unmergedRootSemanticsNode.let(::all).mapNotNull { node ->
+                    node.config.getOrNull(SemanticsProperties.ContentDescription)?.firstOrNull()?.let { it to node.boundsInRoot }
+                }.toMap()
+            } finally { scene.close() }
+        }
+        val always = listOf("Pause", "Restart playback", "Mute stream", "Sleep timer: off", "Playback settings", "Keep on top", "Mini player", "Fullscreen")
+        for (chapter in listOf("Chess", "Animals, Aquariums, and Zoos and a much longer name than that")) for (width in listOf(1600, 1144, 1000, 999, 900, 860, 859, 800, 720, 640)) {
+            val found = buttons(width, chapter)
+            for (name in always) {
+                val place = requireNotNull(found[name]) { "$name is missing at $width" }
+                assertTrue(place.width >= 28 && place.right <= width, "$name at $width: $place")
+            }
+        }
+        // In the window's first size there is room for all of them.
+        assertTrue(buttons(1144, "Animals, Aquariums, and Zoos").let { found -> found.keys.any { it.startsWith("Chapter: ") } && "Highlights" in found })
+        assertTrue(buttons(1920, "Animals, Aquariums, and Zoos", full = true).getValue("Exit fullscreen").width >= 28)
     }
 
     @OptIn(androidx.compose.ui.InternalComposeUiApi::class)
