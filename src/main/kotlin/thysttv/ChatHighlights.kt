@@ -73,21 +73,23 @@ internal class ChatHighlights private constructor(
         }
         state.value = look(length, step)
         val order = coarseFirst((length + step - 1) / step).iterator()
-        var asked = 0
-        /** What to ask for next. The first few are single pages, because those may already hold all of a quiet chat. */
+        val answered = AtomicInteger()
+        /** In-flight pages may already cover the rest of a quiet chat. Grow batches only as answers arrive. */
         fun claim(): List<Int> = synchronized(lock) {
-            val most = (1 + asked / AT_ONCE).coerceAtMost(TOGETHER)
+            val most = (1 + answered.get() / AT_ONCE).coerceAtMost(TOGETHER)
             buildList {
                 while (size < most && order.hasNext()) {
                     val from = order.next() * step
                     if (rate(from, minOf(from + step, length)) == null) add(from)
                 }
-            }.also { asked += it.size }
+            }
         }
         val failures = AtomicInteger()
         suspend fun next(): Boolean {
             val wanted = claim().ifEmpty { return false }
-            if (read(wanted) { state.value = look(length, step) }) failures.set(0) else failures.incrementAndGet()
+            val received = read(wanted) { state.value = look(length, step) }
+            answered.addAndGet(received)
+            if (received > 0) failures.set(0) else failures.incrementAndGet()
             return failures.get() < MOST_FAILURES
         }
         // The first page alone, because it tells whether there is a chat at all.
@@ -96,8 +98,8 @@ internal class ChatHighlights private constructor(
         state.value = look(length, step).let { if (failures.get() >= MOST_FAILURES) it.copy(failed = true) else it.copy(done = 1f) }
     }
 
-    /** Asks up to three times for what is missing. Returns whether any of it came. */
-    private suspend fun read(wanted: List<Int>, changed: () -> Unit): Boolean {
+    /** Asks up to three times for what is missing. Returns the number of pages received. */
+    private suspend fun read(wanted: List<Int>, changed: () -> Unit): Int {
         var missing = wanted
         for (attempt in 0..2) {
             if (attempt > 0) delay(retryMillis shl (attempt - 1))
@@ -107,7 +109,7 @@ internal class ChatHighlights private constructor(
             changed()
             if (missing.isEmpty()) break
         }
-        return missing.size < wanted.size
+        return wanted.size - missing.size
     }
 
     /**
