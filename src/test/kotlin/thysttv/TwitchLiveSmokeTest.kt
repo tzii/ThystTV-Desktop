@@ -68,9 +68,10 @@ class TwitchBrowsingTest {
         requireTwitch()
         val gql = TwitchGql()
         val options = BrowseOptions(languages = setOf("EN"), tags = setOf("English"), videos = VideoOrder.Views, type = VideoType.Broadcasts, clips = ClipPeriod.Week)
-        val stream = gql.streams().items.first { it.gameId != null }
-        val game = assertNotNull(stream.gameId)
-        val channel = stream.broadcasterId
+        val channel = gql.streams().items.first().broadcasterId
+        // The biggest single stream can be a lone event in a category with no English streams.
+        // Exercise category pagination with the most popular category across all channels.
+        val game = gql.games().items.first().id
         val lists = mapOf<String, suspend (String?) -> CatalogRows>(
             "popular" to { gql.streams(after = it) },
             "popular, filtered" to { gql.streams(options = options.copy(streams = StreamOrder.Recent), after = it) },
