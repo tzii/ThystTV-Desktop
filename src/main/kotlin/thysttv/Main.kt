@@ -178,17 +178,16 @@ fun main(args: Array<String>) {
             var usual by remember { mutableStateOf<Pair<DpSize, WindowPosition>?>(if (firstPlace.x == null) null else DpSize(firstPlace.width.dp, firstPlace.height.dp) to firstPlace.position) }
             // Twitch browsing/video uses a separate backend. Instantiate just one native player
             // only after the user requests valid local/sample playback; retain it across visits.
-            var wantLocalPlayer by remember { mutableStateOf(false) }
-            var playerResult by remember { mutableStateOf<Result<MpvMediampPlayer>?>(null) }
-            /** Several streams at once, which have their own players, and the player that the first of them went on with. */
+            val playerSlot = remember { PlayerSlot<MpvMediampPlayer> { it.close() } }
+            /** Several streams at once, which have their own players. */
             var multi by remember { mutableStateOf<MultiStream?>(null) }
             var addingStream by remember { mutableStateOf(false) }
             val multiGroups = remember { MultiGroupState(MultiGroupStore()) }
             var showingGroups by remember { mutableStateOf(false) }
             var savingGroupMembers by remember { mutableStateOf<List<MultiGroupMember>?>(null) }
-            var lent by remember { mutableStateOf<MpvMediampPlayer?>(null) }
-            LaunchedEffect(wantLocalPlayer) {
-                if (!wantLocalPlayer) return@LaunchedEffect
+            LaunchedEffect(playerSlot.active, playerSlot.generation) {
+                if (!playerSlot.active) return@LaunchedEffect
+                val generation = playerSlot.generation
                 val prepared = runCatching {
                     playerReady
                     if (System.getProperty("thysttv.mpv.logs") == "true") {
@@ -200,13 +199,12 @@ fun main(args: Array<String>) {
                 }
                 // The effect owns disposal even if its result never reaches a recomposition.
                 try {
-                    playerResult = prepared
-                    awaitCancellation()
+                    if (playerSlot.publish(generation, prepared)) awaitCancellation()
                 } finally {
-                    prepared.getOrNull()?.takeIf { it !== lent }?.close()
+                    playerSlot.finish(generation, prepared)
                 }
             }
-            val player = playerResult?.getOrNull()
+            val player = playerSlot.current
             val playerState = player?.state?.collectAsState()?.value
             val store = remember { DemoLibraryStore() }
             val browseState = rememberSaveableStateHolder()
@@ -222,6 +220,9 @@ fun main(args: Array<String>) {
             var rewinding by remember(activeDvr) { mutableStateOf(false) }
             DisposableEffect(activeDvr) {
                 onDispose { runCatching { activeDvr?.close() } }
+            }
+            DisposableEffect(twitch) {
+                onDispose { twitch?.close() }
             }
             var importedChat by remember(current?.local?.resumeKey) { mutableStateOf(current?.chat) }
             var enableRoom by remember(current?.requestId, twitchAccount.epoch) { mutableStateOf(false) }
@@ -389,7 +390,6 @@ fun main(args: Array<String>) {
             fun leaveMulti() {
                 multi?.close()
                 multi = null
-                lent = null
                 addingStream = false
             }
 
@@ -419,7 +419,7 @@ fun main(args: Array<String>) {
                 val maximized = if (mini) beforeMini?.second == true else windowState.placement == WindowPlacement.Maximized || isFull && fullscreenWindow.wasMaximized
                 goBack()
                 twitchAccount.stopWatching()
-                wantLocalPlayer = false
+                playerSlot.release()
                 confirmClose = false
                 showingGroups = false
                 savingGroupMembers = null
@@ -476,13 +476,14 @@ fun main(args: Array<String>) {
                 val next = MultiStream(playerScope, StreamDecks { playerReady; MpvDeck(MpvMediampPlayer(Any(), playerScope.coroutineContext)) })
                 next.set(settings.volume, settings.evenSound, settings.captions, settings.multiMost)
                 if (playing != null) {
-                    lent = playing
-                    playerResult = null
                     speedControl?.set(1f)
                     (playing.impl as? MPVHandle)?.let { PicturePlace().send(it) }
                     next.adopt(twitch!!, MpvDeck(playing))
-                } else next.add(item)
-                wantLocalPlayer = false
+                    playerSlot.release(lend = playing)
+                } else {
+                    playerSlot.release()
+                    next.add(item)
+                }
                 open = null
                 multi = next
                 addingStream = true
@@ -492,7 +493,7 @@ fun main(args: Array<String>) {
                 saveCheckpoint()
                 flushWatchTime()
                 twitchAccount.stopWatching()
-                wantLocalPlayer = true
+                playerSlot.acquire()
                 val resume = play.startMillis ?: if (!play.keepsPosition) 0L
                     else twitchProgress.positionFor(twitchAccount.session ?: signedOutProgress, play.item.id, play.item.vodDurationMillis)
                 open = OpenPlayback(play.asItem(), resume, nextRequestId++, twitch = TwitchMedia(play))
@@ -511,7 +512,7 @@ fun main(args: Array<String>) {
                 val next = MultiStream(playerScope, StreamDecks { playerReady; MpvDeck(MpvMediampPlayer(Any(), playerScope.coroutineContext)) })
                 next.set(settings.volume, settings.evenSound, settings.captions, settings.multiMost)
                 streams.forEach(next::add)
-                wantLocalPlayer = false
+                playerSlot.release()
                 open = null
                 multi = next
                 addingStream = false
@@ -1140,7 +1141,7 @@ fun main(args: Array<String>) {
                     val resume = localResume.positionFor(file)
                     sleepDeadline = 0
                     twitchAccount.stopWatching()
-                    wantLocalPlayer = true
+                    playerSlot.acquire()
                     open = OpenPlayback(file.asItem(), resume, nextRequestId++, file, chat = chat)
                 }
                 LaunchedEffect(openingDownload) {
@@ -1214,7 +1215,7 @@ fun main(args: Array<String>) {
                         flushWatchTime()
                         sleepDeadline = 0
                         twitchAccount.stopWatching()
-                        wantLocalPlayer = true
+                        playerSlot.acquire()
                         open = OpenPlayback(localFeedItem(), 0, nextRequestId++, dvr = feed)
                     } catch (e: CancellationException) {
                         throw e
@@ -1298,7 +1299,7 @@ fun main(args: Array<String>) {
                                     bookmarks = library.bookmarks,
                                     resumePositions = DemoLibrary.items.associate { it.id to library.resumeFor(it) },
                                     onOpen = { item, resume ->
-                                        wantLocalPlayer = true
+                                        playerSlot.acquire()
                                         open = OpenPlayback(item, if (resume) library.resumeFor(item) else 0, nextRequestId++)
                                     },
                                     onBookmark = { saveState(library.toggleBookmark(it)) },
@@ -1350,7 +1351,7 @@ fun main(args: Array<String>) {
                                 )
                             }
                         } else {
-                            val error = playerResult?.exceptionOrNull()?.let { tr("Player unavailable: {0}", it.message ?: it.javaClass.simpleName) }
+                            val error = playerSlot.result?.exceptionOrNull()?.let { tr("Player unavailable: {0}", it.message ?: it.javaClass.simpleName) }
                                 ?: fixtureError ?: playerState?.errorOrNull?.let {
                                     if (twitch != null) (if (twitch.failures < 5) null else tr("Playback stopped. Use Restart to try again."))
                                     else if (current.local != null) tr("Can't play this video. Check the file or try another format.")
@@ -1622,7 +1623,7 @@ fun main(args: Array<String>) {
                                         if (player == null || playbackMode != "Video") {
                                             Box(Modifier.fillMaxSize().background(Color(0xFF13151F)), contentAlignment = Alignment.Center) {
                                                 Text(when {
-                                                    playerResult == null -> tr("Starting player…")
+                                                    playerSlot.result == null -> tr("Starting player…")
                                                     player == null -> tr("Player unavailable")
                                                     else -> playbackMode
                                                 })
