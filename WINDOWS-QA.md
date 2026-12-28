@@ -4,7 +4,7 @@ Use the exact ZIP that will be shared. Note its SHA-256, the Windows version, GP
 
 1. **Start:** extract the whole ZIP and open `Start-ThystTV.cmd`. After a download with a browser, Windows warns once about an unknown publisher. Opening it again meanwhile only says that ThystTV is already open. Close it and start it once more. After closing the app, no `javaw`, `java` or `ThystTV.PlayerHost` process of it is left. `%TEMP%` has no new `mediamp-mpv` folder.
 2. **Signed out:** Popular, Games and search load, and go on while you scroll. A language filter changes the list and can be saved. A channel’s **About** page shows its panels. A live stream plays with chat, rewinds and returns to live. A recording plays with its chat, jumps between chapters, and resumes after reopening. A clip plays. **Even sound** makes quiet talk louder and can be turned off again. On a channel that sends captions, **CC** appears and shows them.
-3. **Window:** resize, maximize, fullscreen, mini player and back, at 100% and 150% scale, and on two monitors with different scales if possible. No control ends up outside the window, also once a live stream shows its rewind bar.
+3. **Window:** resize, maximize, fullscreen, mini player and back, at 100% and 150% scale, and on two monitors with different scales if possible. No control ends up outside the window, also once a live stream shows its rewind bar, and in a recording with chapters and the chat next to it.
 4. **Local file:** open an MP4, seek, set the volume to 29%, mute and unmute, close and reopen. It resumes.
 5. **Downloads:** save part of a recording and record a live stream, then play both with their chat. On an offline channel’s page choose **Record** and let it wait: it starts within a minute of going live. Close the app while recording and choose to stop: the recording is complete at the next start.
 6. **Notices:** turn on go-live notices in Settings, follow a channel that is offline, and wait until it goes live. A Windows notification appears within two minutes, and clicking it opens the stream. Windows names the sender "OpenJDK Platform binary".
@@ -12,10 +12,10 @@ Use the exact ZIP that will be shared. Note its SHA-256, the Windows version, GP
 8. **Twitch's own chat:** open a live stream and choose **Twitch chat** next to the player. The window opens at the side and asks to sign in to Twitch. After signing in, Channel Points show and a poll or prediction takes a vote. A link opens in the browser. Close and reopen it: still signed in. Closing the app closes it. **Forget it** in Settings signs it out.
 9. **Looks and backup:** try each theme, with a stream open too. Save a backup, change a setting and a follow, restore the backup: after the restart both are as before.
 10. **Update:** with an older ZIP, choose **Check for updates** and install the newer version. The app restarts as that version with follows and settings kept.
-11. **Rewind on disk:** set **Rewind live streams** to 30 minutes, open a stream, wait a few minutes and go back to the start of the bar. It plays, and **Go live** returns. After leaving the stream, its file is gone.
+11. **Rewind on disk:** set **Rewind live streams** to 30 minutes, open a stream, wait a few minutes and go back to the start of the bar. It plays, and **Go live** returns. After leaving the stream, its file is gone. Let another stream run for more than 30 minutes: the file's size on disk stops growing.
 12. **Language:** choose another language in Settings. Every page follows at once, without cut-off buttons. Try Arabic too: sentences with names and numbers keep their order.
 13. **Moderating, with a test account that is a moderator in a test room:** sign in with **Allow moderating**. Time out another test account from its message's card and with `/timeout`, undo it, and turn slow mode on and off.
-14. **Several streams:** open a stream, choose **Watch several streams at once** and add three more. Click each: sound and chat follow. Try one large, fullscreen, the mini player, pause, and minimizing. Every picture stays sharp for its size, and leaving goes back to the library.
+14. **Several streams:** open a stream, choose **Watch several streams at once** and add three more. Click each: sound and chat follow. Try one large, fullscreen, the mini player, pause, and minimizing. Every picture stays sharp for its size, and leaving goes back to the library. Give two streams a different volume and mute one: the others stay as they are. Save them as a group, restart the app and open it from **Stream groups**: whoever is live plays.
 15. **Next to the clock:** turn on **Keep running when I close the window** and **Start with Windows**. Close the window during fullscreen and from the mini player: a click on the icon next to the clock opens it in its usual size, and so does opening ThystTV again. Sign out of Windows and in: ThystTV is next to the clock, without a window. **Close ThystTV** in the icon's menu ends it. Turn both off: Windows no longer lists it under startup apps.
 16. **Recording every stream:** choose it in the **Record** dialog of a channel that is offline, close the window and wait until it goes live. The recording starts within two minutes, and the channel's next stream is recorded too. End ThystTV in the Task Manager while it records: at the next two starts the recording is in the list and plays.
 17. **Chat and keys:** hide a word and a person, and add a word that stands out. Search the chat of a long recording and jump to a message. Change a key, and save a picture with **S**: the picture has no chat on it.
@@ -24,6 +24,24 @@ Use the exact ZIP that will be shared. Note its SHA-256, the Windows version, GP
 ## Results
 
 These name the steps by the numbers above.
+
+**26 December 2026, the ZIP of the 0.9.0 draft release** (SHA-256 `e4fe496bed3c6a0d7ee7aebfda1d4fa6323db9d8f927bac4011dd91f5b22c1f9`), Windows 11 (26300), 150% scale, one monitor. Steps 10 and 11 used this ZIP. The others used one built on this PC from the same commit, with the same app and player files. A test driver did the clicking, signed out and with the PC locked:
+
+- Step 1 passes by the launcher, except for the warning after a download with a browser. Nothing was left behind after closing.
+- Step 2 passes, except for captions, which were not tried. **Even sound** was not judged by ear.
+- **Step 3 fails:** in a recording with chapters, with the chat next to it, **Fullscreen** has no room in the window's first size and **Mini player** almost none. 0.8.2 already cut **Fullscreen** short. The keys still work. Other scales and a second monitor were not tried.
+- Step 5: saving part of a recording passes, and so does closing the app while it records. The saved recording plays. Waiting for an offline channel was not tried.
+- Step 8: the window with Twitch's own chat starts, and closing the app closes it. Nobody signed in.
+- Step 9: the light, dark and black themes were tried in the library. Backups were not tried with the ZIP.
+- Step 10 passes from the real 0.8.2, with the files of this release served on the same PC. The settings and a file of the user's own in the folder were kept, and 0.9.0 started by itself. A follow, the history and changed keys from 0.8.2 were kept too, checked by opening its data in 0.9.0.
+- Step 11 passes. After 31 minutes the start of the file was given back (1,429 MB written, 1,274 MB on the disk). Going back 30 minutes played, **Go live** returned, and the file was gone after leaving. In another run the file was missing from its folder while the stream played, in 0.8.2 and 0.9.0 at the same time. Without it no space can be given back. That didn't happen again in 18 more loads, and the cause is not known.
+- Step 12: the library was opened in Arabic, German and Japanese.
+- Step 14 passes with four real streams, a saved group and a volume for each. Minimizing was not tried.
+- Step 15: closing to the clock, coming back by the icon and by a second start, and **Close ThystTV** pass. Starting with Windows was not tried.
+- Step 16: after ending the app during a recording, the recording was in the list at the next two starts. Recording every stream was not tried.
+- Step 17: only **S** was tried, and it saves a picture.
+- Steps 4, 6, 7, 13 and 18 were not done with this ZIP.
+- The full test suite passes, with real streams and the player.
 
 **23 December 2026, the ZIP of the 0.8.0 release** (SHA-256 `6faddf870f9a0f9c7823182249813c4c268b2fbddbe6a00a06d7695d04ee055e`), Windows 11 (26300), 150% scale, one monitor:
 
