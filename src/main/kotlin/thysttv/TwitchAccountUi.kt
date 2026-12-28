@@ -1857,14 +1857,19 @@ private fun ColumnScope.Catalog(
             }
             BoxWithConstraints(Modifier.fillMaxWidth().weight(1f)) {
                 val gridWidth = maxWidth
-                val columnCount = when {
-                    isGamesGrid && isCompact -> (gridWidth / 132.dp).toInt().coerceAtLeast(2)
-                    isGamesGrid -> (gridWidth / 172.dp).toInt().coerceIn(3, 7)
-                    isCompact -> (gridWidth / 240.dp).toInt().coerceAtLeast(1)
-                    viewportWidth >= 1680.dp -> (gridWidth / 330.dp).toInt().coerceAtLeast(4)
-                    viewportWidth >= 1020.dp && account.rows.size in 4..6 -> 3
-                    else -> (gridWidth / 290.dp).toInt().coerceAtLeast(2)
-                }
+                val section = account.page.section
+                val rows = if (section == TwitchSection.Following) account.shelf.favoritesFirst(account.rows) else account.rows
+                val multiSpotlight = !isCompact && spotlights(rows, section, account.shelf.favorites, gridWidth.value, 1).size >= 2
+                val columnCount = catalogColumnCount(
+                    gridWidth = gridWidth.value,
+                    viewportWidth = viewportWidth.value,
+                    rowCount = rows.size,
+                    isGamesGrid = isGamesGrid,
+                    isCompact = isCompact,
+                    multiSpotlight = multiSpotlight,
+                )
+                val spotlights = if (isCompact) emptyList() else spotlights(rows, section, account.shelf.favorites, gridWidth.value, columnCount)
+                val spotlightLayout = if (spotlights.isNotEmpty()) spotlightMetrics(gridWidth.value, spotlights.size) else null
                 // Compute one exact integer dp height for all game covers in a row so rounding never creates a 2px baseline offset.
                 val uniformGameCoverHeight = if (isGamesGrid) {
                     val colWidth = ((gridWidth.value - gap.value * (columnCount - 1)) / columnCount).coerceAtLeast(100f)
@@ -1879,21 +1884,28 @@ private fun ColumnScope.Catalog(
                     verticalArrangement = Arrangement.spacedBy(if (isGamesGrid) 18.dp else 20.dp),
                     horizontalArrangement = Arrangement.spacedBy(gap),
                 ) {
-                    // This runs again on its own when the rows change, also to none.
-                    val section = account.page.section
-                    val rows = if (section == TwitchSection.Following) account.shelf.favoritesFirst(account.rows) else account.rows
-                    val spotlights = if (isCompact) emptyList() else spotlights(rows, section, account.shelf.favorites, gridWidth.value, columnCount)
-                    if (spotlights.isNotEmpty()) item("spotlight", { GridItemSpan(maxLineSpan) }) {
+                    if (spotlights.isNotEmpty() && spotlightLayout != null) item("spotlight", { GridItemSpan(maxLineSpan) }) {
                         Row(horizontalArrangement = Arrangement.spacedBy(SPOTLIGHT_GAP.dp)) {
                             for (spotlight in spotlights) key(spotlight.id) {
                                 Spotlight(
-                                    spotlight, account.shield.view(spotlight, settings.spoilerShield),
-                                    following = account.isFollowing(spotlight), onTwitch = account.followsOnTwitch(spotlight),
+                                    item = spotlight,
+                                    shield = account.shield,
+                                    shieldAll = settings.spoilerShield,
+                                    metrics = spotlightLayout,
+                                    allowChat = allowChat,
+                                    following = account.isFollowing(spotlight),
+                                    onTwitch = account.followsOnTwitch(spotlight),
+                                    notices = account.notices(spotlight, settings),
+                                    onNotices = { account.toggleNotices(spotlight) },
                                     favorite = account.favorite(spotlight),
+                                    onOpen = { browse(spotlight) },
                                     onWatch = { account.play(spotlight) },
                                     onFollow = { account.toggleFollow(spotlight) },
                                     onFavorite = { account.toggleFavorite(spotlight) },
-                                    onAbout = { account.drill(TwitchSection.About, spotlight) },
+                                    drill = { account.drill(it, spotlight) },
+                                    chat = { account.chatRoom = spotlight },
+                                    onDownload = { account.downloading = spotlight },
+                                    onSeveral = { account.several = spotlight },
                                     modifier = Modifier.weight(1f),
                                 )
                             }
@@ -2207,40 +2219,179 @@ private fun CatalogCard(
     }
 }
 
-internal const val SPOTLIGHT_GAP = 24
-/** The picture, and enough beside it for a title and the buttons. */
-private const val SPOTLIGHT_WIDTH = 700
+internal const val SPOTLIGHT_GAP = 16
+private const val SPOTLIGHT_MIN_WIDTH = 720f
+private const val SPOTLIGHT_TWO_WIDTH = 1160f
+private const val SPOTLIGHT_THREE_WIDTH = 1980f
+private const val SPOTLIGHT_FULL_THUMB_WIDTH = 434f
+private const val SPOTLIGHT_MULTI_THUMB_SHARE = 0.54f
+private const val SPOTLIGHT_SINGLE_HEIGHT = 252f
+private const val SPOTLIGHT_BOTTOM_PADDING = 8f
+
+internal data class SpotlightMetrics(
+    val cardWidth: Float,
+    val thumbWidth: Float,
+    val thumbHeight: Float,
+    val compact: Boolean,
+)
+
+/** Number of columns in the browse grid. Skips the 4–6 item three-column rule when two or more spotlights share the top row. */
+internal fun catalogColumnCount(
+    gridWidth: Float,
+    viewportWidth: Float,
+    rowCount: Int,
+    isGamesGrid: Boolean,
+    isCompact: Boolean,
+    multiSpotlight: Boolean = false,
+): Int = when {
+    isGamesGrid && isCompact -> (gridWidth / 132f).toInt().coerceAtLeast(2)
+    isGamesGrid -> (gridWidth / 172f).toInt().coerceIn(3, 7)
+    isCompact -> (gridWidth / 240f).toInt().coerceAtLeast(1)
+    viewportWidth >= 1680f -> (gridWidth / 330f).toInt().coerceAtLeast(4)
+    !multiSpotlight && viewportWidth >= 1020f && rowCount in 4..6 -> 3
+    else -> (gridWidth / 290f).toInt().coerceAtLeast(2)
+}
 
 /**
  * What is shown large above the other [rows]: on Following the first favorites that are live, otherwise the first stream.
  * They share one row however many there are, so the rest of the page stays where it is. Favorites beyond that stay in the grid.
  */
 internal fun spotlights(rows: List<HelixItem>, section: TwitchSection, favorites: Set<String>, width: Float, columns: Int): List<HelixItem> {
-    if (width < 720 || section != TwitchSection.Following && section != TwitchSection.Popular) return emptyList()
+    if (width < SPOTLIGHT_MIN_WIDTH || section != TwitchSection.Following && section != TwitchSection.Popular) return emptyList()
     fun HelixItem.streams() = kind == HelixKind.STREAM && live
-    val fit = ((width + SPOTLIGHT_GAP) / (SPOTLIGHT_WIDTH + SPOTLIGHT_GAP)).toInt().coerceIn(1, 3)
+    val fit = when {
+        width >= SPOTLIGHT_THREE_WIDTH -> 3
+        width >= SPOTLIGHT_TWO_WIDTH -> 2
+        else -> 1
+    }
     val chosen = if (section == TwitchSection.Following) rows.takeWhile { it.broadcasterId in favorites && it.streams() }.take(fit) else emptyList()
     return chosen.ifEmpty { rows.take(1).filter { it.streams() && rows.size > columns } }
+}
+
+/** Proportional thumbnail and card sizes so one spotlight keeps its large layout while two or three share the top row cleanly. */
+internal fun spotlightMetrics(gridWidth: Float, count: Int): SpotlightMetrics {
+    val n = count.coerceIn(1, 3)
+    val cardWidth = ((gridWidth - SPOTLIGHT_GAP * (n - 1)) / n).coerceAtLeast(0f)
+    if (n == 1) {
+        val thumbHeight = SPOTLIGHT_SINGLE_HEIGHT - SPOTLIGHT_BOTTOM_PADDING
+        return SpotlightMetrics(cardWidth, thumbHeight * (16f / 9f), thumbHeight, compact = false)
+    }
+    val thumbWidth = minOf(SPOTLIGHT_FULL_THUMB_WIDTH, cardWidth * SPOTLIGHT_MULTI_THUMB_SHARE)
+    val thumbHeight = thumbWidth * (9f / 16f)
+    return SpotlightMetrics(cardWidth, thumbWidth, thumbHeight, compact = true)
 }
 
 /** A live channel shown large at the top of Following and Popular. */
 @OptIn(ExperimentalLayoutApi::class)
 @Composable
-private fun Spotlight(
-    item: HelixItem, spoilers: SpoilerView, following: Boolean, onTwitch: Boolean, favorite: Boolean?,
-    onWatch: () -> Unit, onFollow: () -> Unit, onFavorite: () -> Unit, onAbout: () -> Unit, modifier: Modifier = Modifier,
+internal fun Spotlight(
+    item: HelixItem,
+    shield: SpoilerShield,
+    shieldAll: Boolean,
+    metrics: SpotlightMetrics,
+    allowChat: Boolean,
+    following: Boolean,
+    onTwitch: Boolean,
+    notices: Boolean?,
+    onNotices: () -> Unit,
+    favorite: Boolean?,
+    onOpen: () -> Unit,
+    onWatch: () -> Unit,
+    onFollow: () -> Unit,
+    onFavorite: () -> Unit,
+    drill: (TwitchSection) -> Unit,
+    chat: () -> Unit,
+    onDownload: (() -> Unit)?,
+    onSeveral: (() -> Unit)?,
+    modifier: Modifier = Modifier,
 ) {
     val look = LocalLook.current
+    val spoilers = shield.view(item, shieldAll)
     val picture = rememberPicture(if (spoilers.thumbnail) "" else item.thumbnail)
     val source = remember { MutableInteractionSource() }
     val hover by source.collectIsHoveredAsState()
-    val lift by animateFloatAsState(if (hover) 1f else 0f, tween(200))
+    val focused by source.collectIsFocusedAsState()
+    val lift by animateFloatAsState(if (hover || focused) 1f else 0f, tween(200))
+    var menuOpen by remember { mutableStateOf(false) }
+    var spoilerMenu by remember { mutableStateOf(false) }
+    val headline = streamHeadline(item)
+
+    @Composable
+    fun HeaderAndTitle() {
+        Row(verticalAlignment = Alignment.CenterVertically, horizontalArrangement = Arrangement.spacedBy(10.dp)) {
+            TChannelAvatar(item.title, size = 36.dp, login = item.login)
+            Column(Modifier.weight(1f)) {
+                Text(item.title, color = look.text, style = ThystType.title, maxLines = 1, overflow = TextOverflow.Ellipsis)
+                if (item.gameName.isNotBlank()) Text(item.gameName, color = look.quiet, style = ThystType.bodySmall, maxLines = 1, overflow = TextOverflow.Ellipsis)
+            }
+        }
+        if (!spoilers.title && headline.isNotBlank()) {
+            THint(headline, below = true) {
+                Text(
+                    headline,
+                    color = look.text,
+                    style = if (metrics.compact) ThystType.heading else ThystType.display,
+                    maxLines = 3,
+                    overflow = TextOverflow.Ellipsis,
+                )
+            }
+        }
+    }
+
+    @Composable
+    fun Actions() {
+        FlowRow(horizontalArrangement = Arrangement.spacedBy(8.dp), verticalArrangement = Arrangement.spacedBy(8.dp), itemVerticalAlignment = Alignment.CenterVertically) {
+            TButton(tr("Watch"), ButtonVariant.Primary, icon = TIcon.Play, onClick = onWatch)
+            // A favorite is followed anyway.
+            if (favorite != true) TButton(if (following) tr("Following") else tr("Follow"), ButtonVariant.Secondary, icon = if (following) TIcon.HeartFilled else TIcon.Heart,
+                description = if (onTwitch) tr("Unfollow on Twitch ↗") else null, onClick = onFollow)
+            if (favorite != null) {
+                val label = if (favorite) tr("Remove from favorites") else tr("Add to favorites")
+                THint(label) { TIconButton(if (favorite) TIcon.StarFilled else TIcon.Star, label, size = 32.dp, tint = if (favorite) look.accent else look.quiet, onClick = onFavorite) }
+            }
+            TIconButton(TIcon.Info, tr("About {0}", item.title), size = 32.dp, tint = look.quiet, onClick = { drill(TwitchSection.About) })
+            Box {
+                TIconButton(TIcon.More, tr("More actions for {0}", item.title), size = 32.dp, iconSize = 15.dp, tint = look.quiet) { menuOpen = true }
+                DropdownMenu(menuOpen, { menuOpen = false }) {
+                    DropdownMenuItem({ Text(tr("Watch now")) }, { menuOpen = false; onWatch() })
+                    DropdownMenuItem(
+                        text = { Text(if (onTwitch) tr("Unfollow on Twitch ↗") else if (following) tr("Unfollow") else tr("Follow")) },
+                        onClick = { menuOpen = false; onFollow() },
+                    )
+                    if (favorite != null) DropdownMenuItem({ Text(if (favorite) tr("Remove from favorites") else tr("Add to favorites")) }, { menuOpen = false; onFavorite() })
+                    if (notices != null) DropdownMenuItem({ Text(if (notices) tr("Don’t tell me when it’s live") else tr("Tell me when it’s live")) }, { menuOpen = false; onNotices() })
+                    DropdownMenuItem({ Text(tr("Channel videos")) }, { menuOpen = false; drill(TwitchSection.Videos) })
+                    DropdownMenuItem({ Text(tr("Channel clips")) }, { menuOpen = false; drill(TwitchSection.Clips) })
+                    DropdownMenuItem({ Text(tr("Similar channels")) }, { menuOpen = false; drill(TwitchSection.Similar) })
+                    DropdownMenuItem({ Text(tr("About channel")) }, { menuOpen = false; drill(TwitchSection.About) })
+                    if (allowChat) DropdownMenuItem({ Text(tr("Open live chat")) }, { menuOpen = false; chat() })
+                    onSeveral?.let { DropdownMenuItem({ Text(tr("Watch with other streams…")) }, { menuOpen = false; it() }) }
+                    onDownload?.let { DropdownMenuItem({ Text(tr("Record stream…")) }, { menuOpen = false; it() }) }
+                    HorizontalDivider()
+                    DropdownMenuItem(
+                        text = { Text(if (spoilers.covered) tr("Spoiler Shield options…") else tr("Hide spoilers…")) },
+                        onClick = { menuOpen = false; spoilerMenu = true },
+                    )
+                    linkTo(item)?.let { DropdownMenuItem({ Text(tr("Copy link")) }, { menuOpen = false; writeClipboard(it) }) }
+                    DropdownMenuItem({ Text(tr("Open on Twitch ↗")) }, { menuOpen = false; onOpen() })
+                }
+                SpoilerMenu(shield, item, spoilers, spoilerMenu) { spoilerMenu = false }
+            }
+        }
+    }
+
     Row(
-        modifier.height(252.dp).padding(bottom = 8.dp),
-        verticalAlignment = Alignment.CenterVertically, horizontalArrangement = Arrangement.spacedBy(28.dp),
+        modifier.height((metrics.thumbHeight + SPOTLIGHT_BOTTOM_PADDING).dp).padding(bottom = SPOTLIGHT_BOTTOM_PADDING.dp),
+        verticalAlignment = if (metrics.compact) Alignment.Top else Alignment.CenterVertically,
+        horizontalArrangement = Arrangement.spacedBy(if (metrics.compact) 20.dp else 28.dp),
     ) {
         Box(
-            Modifier.fillMaxHeight().aspectRatio(16f / 9f).clip(ThystShape.xl).background(look.control)
+            Modifier
+                .fillMaxHeight()
+                .aspectRatio(16f / 9f)
+                .clip(ThystShape.xl)
+                .background(look.control)
+                .then(if (focused) Modifier.border(1.5.dp, look.accent, ThystShape.xl) else Modifier)
                 .pointerHoverIcon(PointerIcon.Hand)
                 .clickable(source, null, role = Role.Button, onClickLabel = tr("Watch {0}", item.title), onClick = onWatch),
             contentAlignment = Alignment.Center,
@@ -2253,25 +2404,21 @@ private fun Spotlight(
                 TMediaPill(it, Modifier.align(Alignment.TopEnd).padding(10.dp))
             }
         }
-        Column(Modifier.weight(1f), verticalArrangement = Arrangement.spacedBy(14.dp)) {
-            Row(verticalAlignment = Alignment.CenterVertically, horizontalArrangement = Arrangement.spacedBy(10.dp)) {
-                TChannelAvatar(item.title, size = 36.dp, login = item.login)
-                Column(Modifier.weight(1f)) {
-                    Text(item.title, color = look.text, style = ThystType.title, maxLines = 1, overflow = TextOverflow.Ellipsis)
-                    if (item.gameName.isNotBlank()) Text(item.gameName, color = look.quiet, style = ThystType.bodySmall, maxLines = 1, overflow = TextOverflow.Ellipsis)
+        if (metrics.compact) {
+            Column(
+                Modifier.weight(1f).fillMaxHeight().padding(end = 12.dp),
+                verticalArrangement = Arrangement.SpaceBetween,
+            ) {
+                Column(Modifier.weight(1f, fill = false), verticalArrangement = Arrangement.spacedBy(10.dp)) {
+                    HeaderAndTitle()
                 }
+                Spacer(Modifier.height(8.dp))
+                Actions()
             }
-            if (!spoilers.title) Text(streamHeadline(item), color = look.text, style = ThystType.display, maxLines = 3, overflow = TextOverflow.Ellipsis)
-            FlowRow(horizontalArrangement = Arrangement.spacedBy(8.dp), verticalArrangement = Arrangement.spacedBy(8.dp), itemVerticalAlignment = Alignment.CenterVertically) {
-                TButton(tr("Watch"), ButtonVariant.Primary, icon = TIcon.Play, onClick = onWatch)
-                // A favorite is followed anyway.
-                if (favorite != true) TButton(if (following) tr("Following") else tr("Follow"), ButtonVariant.Secondary, icon = if (following) TIcon.HeartFilled else TIcon.Heart,
-                    description = if (onTwitch) tr("Unfollow on Twitch ↗") else null, onClick = onFollow)
-                if (favorite != null) {
-                    val label = if (favorite) tr("Remove from favorites") else tr("Add to favorites")
-                    THint(label) { TIconButton(if (favorite) TIcon.StarFilled else TIcon.Star, label, size = 32.dp, tint = if (favorite) look.accent else look.quiet, onClick = onFavorite) }
-                }
-                TIconButton(TIcon.Info, tr("About {0}", item.title), size = 32.dp, tint = look.quiet, onClick = onAbout)
+        } else {
+            Column(Modifier.weight(1f), verticalArrangement = Arrangement.spacedBy(14.dp)) {
+                HeaderAndTitle()
+                Actions()
             }
         }
     }
