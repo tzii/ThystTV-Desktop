@@ -25,6 +25,13 @@ Use the exact ZIP that will be shared. Note its SHA-256, the Windows version, GP
 
 These name the steps by the numbers above.
 
+**28 December 2026, the ZIP of the 0.9.0 release** (SHA-256 `f3ea05565fcc519ceb5b38efcf1b95cf6fb43dd5fca89c4bb41d6e4c48bebc3f`), Windows 11 (26300):
+
+- `tools/verify-windows-zip.py` passes (62 JARs, 38 player DLLs with captions and **Even sound**, WebView2 helper, and bundled Java 21).
+- Step 1: two fresh launches through `Start-ThystTV.cmd` (`Measure-ThystTV.ps1 -Runs 2`, isolated `LOCALAPPDATA`) reach first visible paint in 5,426 ms and 3,575 ms (3,689 ms and 3,098 ms from `main`), exit cleanly with code 0, and leave no `errors.txt`, no leftover `java`/`javaw`/`ThystTV.PlayerHost` process, and no `%TEMP%\mediamp-mpv` folder behind.
+- Built after fixing the Step 3 chapter-controls width issue (#27) and the multi-view to recording closed-`MPVHandle` freeze (#29); the full unit, render, host, and native playback test suite passed in the release workflow.
+- The other steps were not repeated with this ZIP beyond the 26 December checks below.
+
 **26 December 2026, the ZIP of the 0.9.0 draft release** (SHA-256 `e4fe496bed3c6a0d7ee7aebfda1d4fa6323db9d8f927bac4011dd91f5b22c1f9`), Windows 11 (26300), 150% scale, one monitor. Steps 10 and 11 used this ZIP. The others used one built on this PC from the same commit, with the same app and player files. A test driver did the clicking, signed out and with the PC locked:
 
 - Step 1 passes by the launcher, except for the warning after a download with a browser. Nothing was left behind after closing.
