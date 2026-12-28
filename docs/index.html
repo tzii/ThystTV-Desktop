@@ -445,7 +445,7 @@
       padding: 0;
       list-style: none;
       display: grid;
-      grid-template-columns: repeat(3, minmax(0, 1fr));
+      grid-template-columns: repeat(2, minmax(0, 1fr));
       gap: 24px 36px;
     }
 
@@ -718,7 +718,7 @@
               </a>
             </div>
             <ul class="release-facts" aria-label="Release details">
-              <li>v0.8.2 preview</li>
+              <li>v0.9.0 preview</li>
               <li>Windows x64 portable ZIP</li>
               <li>Java included</li>
               <li>AGPL-3.0</li>
@@ -728,7 +728,7 @@
             </p>
             <details class="verify-details">
               <summary>Verify SHA-256 checksum in PowerShell</summary>
-              <pre><code>Get-FileHash .\ThystTV-Desktop-0.8.2-Windows-x64-preview.zip -Algorithm SHA256</code></pre>
+              <pre><code>Get-FileHash .\ThystTV-Desktop-0.9.0-Windows-x64-preview.zip -Algorithm SHA256</code></pre>
               <p>Compare the printed hash with the one in SHA256SUMS.txt; upper or lower case does not matter.</p>
             </details>
           </div>
@@ -749,7 +749,7 @@
                 </a>
                 <figcaption class="demo-caption">
                   <strong>Floating chat over live video</strong>
-                  <p>Drag and resize translucent chat anywhere over 1080p mpv playback, switch Clear, Shade, or Solid with the <code>Aa</code> button, and rewind live streams with 7TV, BTTV, and FFZ emotes built in.</p>
+                  <p>Move chat over the video and use <code>Aa</code> to change its background or delay messages by up to 30 seconds. When you rewind a live stream, chat follows the video. 7TV, BTTV and FFZ emotes are built in.</p>
                 </figcaption>
               </figure>
             </div>
@@ -761,7 +761,7 @@
                 </a>
                 <figcaption class="demo-caption">
                   <strong>Four live streams at once</strong>
-                  <p>Watch up to four live channels in an equal grid or focus layout, and click a tile or press 1 to 4 to switch sound and chat while each tile requests only the resolution its size needs. Independent per-stream volume and mute controls (shown above) and saved channel groups are coming in 0.9.0 and are not in the 0.8.2 download.</p>
+                  <p>Set the volume or mute each stream separately. Press 1 to 4 to switch sound and chat. Save a group of channels and open everyone who’s live in one click.</p>
                 </figcaption>
               </figure>
             </div>
@@ -773,7 +773,7 @@
                 </a>
                 <figcaption class="demo-caption">
                   <strong>VOD highlights and synced chat replay</strong>
-                  <p>Sample recorded chat into an activity curve along the seek bar, jump straight to the busiest moments, search recorded chat by word or username, and resume with storyboard previews and chapters.</p>
+                  <p>Use the chat activity graph to jump to a busy moment, search by word or username, and copy a link to the current time. Chapters and thumbnail previews help you find your place.</p>
                 </figcaption>
               </figure>
             </div>
@@ -799,6 +799,10 @@
             <p>Save VODs, clips, or time ranges with synced chat replay, record live streams on demand, or schedule automatic recordings when a channel goes live.</p>
           </li>
           <li>
+            <h3>Favorites, window, and tray</h3>
+            <p>Star a followed channel to list it first and show it in the large banner while it is live. The window opens where you left it, and the optional tray icon lists live channels.</p>
+          </li>
+          <li>
             <h3>Local stats, backups, and 14 languages</h3>
             <p>Track watch time and streaks strictly on your PC, export settings and local follows to a single JSON file, and switch between Light, Dark, Black, and Windows themes.</p>
           </li>
@@ -822,10 +826,12 @@
               <tbody>
                 <tr><th scope="row"><kbd>Space</kbd> <kbd>K</kbd></th><td>Play or pause</td></tr>
                 <tr><th scope="row"><kbd>J</kbd> <kbd>L</kbd></th><td>Skip back or forward 10 seconds</td></tr>
-                <tr><th scope="row"><kbd>Up</kbd> <kbd>Down</kbd></th><td>Adjust stream volume</td></tr>
+                <tr><th scope="row"><kbd>Up</kbd> <kbd>Down</kbd></th><td>Adjust stream volume, like the mouse wheel over the video</td></tr>
                 <tr><th scope="row"><kbd>M</kbd></th><td>Mute or unmute</td></tr>
                 <tr><th scope="row"><kbd>F</kbd> <kbd>F11</kbd></th><td>Toggle fullscreen</td></tr>
                 <tr><th scope="row"><kbd>I</kbd></th><td>Toggle mini player</td></tr>
+                <tr><th scope="row"><kbd>C</kbd></th><td>Show or hide chat</td></tr>
+                <tr><th scope="row"><kbd>T</kbd></th><td>Keep the main window or mini player on top</td></tr>
                 <tr><th scope="row"><kbd>S</kbd></th><td>Save a video frame without chat to <code>Pictures\ThystTV</code></td></tr>
                 <tr><th scope="row"><kbd>1</kbd> to <kbd>4</kbd></th><td>Switch sound and chat in multi-stream</td></tr>
                 <tr><th scope="row"><kbd>Ctrl</kbd>+<kbd>F</kbd></th><td>Search channels, streams, videos, or paste a Twitch link</td></tr>
