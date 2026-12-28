@@ -315,6 +315,12 @@ internal class TwitchMedia(
         reached.value = startMillis
     }
 
+    /** Stops any in-flight seek landing coroutine so it cannot touch a closed player handle. */
+    fun close() {
+        jump?.cancel()
+        jump = null
+    }
+
     /** After [opened]: finds out whether the recording has gaps, and goes to the exact start if there are any before it. */
     suspend fun look(handle: MPVHandle, startMillis: Long) {
         if (!play.recording) return
