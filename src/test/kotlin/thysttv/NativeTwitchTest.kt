@@ -120,7 +120,12 @@ class NativeTwitchTest {
         for (id in listOf("7", "99", "3", "5", "2")) shelf = shelf.toggleFavorite(id)
         assertEquals(listOf("7", "3", "5", "2", "1", "4", "6", "8"), ids(shelf.favoritesFirst(rows)), "In the order they were added")
         assertEquals(listOf("7", "3", "5"), large(2_280f))
+        assertEquals(listOf("7", "3", "5"), large(1_980f))
+        assertEquals(listOf("7", "3"), large(1_979f))
         assertEquals(listOf("7", "3"), large(1_640f))
+        assertEquals(listOf("7", "3"), large(1_419f))
+        assertEquals(listOf("7", "3"), large(1_160f))
+        assertEquals(listOf("7"), large(1_159f))
         assertEquals(listOf("7"), large(900f))
         assertEquals(emptyList(), large(700f))
         assertEquals(3, large(5_000f).size)
@@ -128,6 +133,31 @@ class NativeTwitchTest {
         assertEquals(listOf("1"), ids(spotlights(rows, TwitchSection.Popular, setOf("1", "2"), 2_280f, 6)))
         assertEquals(rows, shelf.copy(favorites = emptySet()).favoritesFirst(rows))
         assertFalse("7" in shelf.toggleFavorite("7").favorites)
+    }
+
+    @Test fun multiSpotlightMetricsAndColumnsStayBalanced() {
+        val single = spotlightMetrics(1_419f, 1)
+        assertFalse(single.compact)
+        assertEquals(244f, single.thumbHeight)
+
+        val two1168 = spotlightMetrics(1_168f, 2)
+        assertTrue(two1168.compact)
+        assertEquals(576f, two1168.cardWidth)
+        assertTrue(two1168.thumbWidth in 310f..312f)
+        assertTrue(two1168.thumbHeight in 174f..176f)
+
+        val two1419 = spotlightMetrics(1_419f, 2)
+        assertTrue(two1419.thumbWidth in 378f..380f)
+        assertTrue(two1419.thumbHeight in 212f..214f)
+
+        val two1632 = spotlightMetrics(1_632f, 2)
+        assertEquals(434f, two1632.thumbWidth, "Caps thumbnail width at single-spotlight size")
+
+        // 4–6 live channels: 3-column override applies without multi-spotlight, but is skipped when 2+ spotlights show.
+        assertEquals(3, catalogColumnCount(1_248f, 1_536f, rowCount = 5, isGamesGrid = false, isCompact = false, multiSpotlight = false))
+        assertEquals(4, catalogColumnCount(1_248f, 1_536f, rowCount = 5, isGamesGrid = false, isCompact = false, multiSpotlight = true))
+        val gridCardWidth = (1_248f - 16f * 3) / 4f
+        assertTrue(spotlightMetrics(1_248f, 2).thumbWidth > gridCardWidth, "Spotlight thumbnails stay wider than grid cards below")
     }
 
     @Test fun playlistIsReusedUntilItExpires() = runBlocking {
