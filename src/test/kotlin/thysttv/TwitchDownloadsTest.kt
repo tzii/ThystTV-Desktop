@@ -455,6 +455,33 @@ class TwitchDownloadsTest {
         assertFalse(Files.exists(recording.part))
     }
 
+    @Test fun completedHistoryCannotDisplaceAnActiveVideoWhenARecordingNeedsASlot() = test { folder, create ->
+        val queue = TwitchDownloadStore(folder.resolve("queue.json"))
+        val history = List(299) { index ->
+            TwitchDownload("done$index", DownloadRequest(video), folder.resolve("done$index")).apply {
+                status = DownloadStatus.Done
+            }
+        }
+        val partial = TwitchDownload("vod", DownloadRequest(video, "480p", chat = false), folder.resolve("vod")).apply {
+            status = DownloadStatus.Running
+            mark = DownloadMark(1, 3, 10_000)
+        }
+        val recording = TwitchDownload("live", DownloadRequest(stream), folder.resolve("live")).apply {
+            status = DownloadStatus.Running
+            mark = DownloadMark(0, 3, 2_000)
+        }
+        Files.writeString(partial.part, "[0]")
+        Files.writeString(recording.part, "abc")
+        assertTrue(queue.save(history + partial + recording))
+        val restored = create(queue).all
+        assertEquals(history.take(298).map { it.id } + listOf("vod", "live"), restored.map { it.id })
+        val saved = restored[298]
+        assertEquals(DownloadStatus.Paused, saved.status)
+        assertEquals(partial.mark, saved.mark)
+        assertEquals("[0]", Files.readString(saved.part))
+        assertEquals("abc", Files.readString(assertNotNull(restored.last().file)))
+    }
+
     @Test fun aRecordingInterruptedByClosingTheAppIsKept() = test { folder, create ->
         val store = TwitchDownloadStore(folder.resolve("list.json"))
         val running = TwitchDownload("x", DownloadRequest(stream), folder.resolve("alpha - now")).apply { status = DownloadStatus.Running; mark = DownloadMark(0, 3, 2_000) }
