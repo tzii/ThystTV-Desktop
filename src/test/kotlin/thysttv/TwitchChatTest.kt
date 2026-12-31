@@ -64,6 +64,62 @@ class TwitchChatTest {
         return apply(frame.getValue("metadata").jsonObject, frame.getValue("payload").jsonObject)
     }
 
+    @Test fun sharedStreaksAndCheersComeFromLiveServerFieldsForTheCurrentAccountAndRoomOnly() {
+        val rows = TwitchChatBuffer("52", "903")
+        val streak = event("streak", type = "channel.chat.notification", authorId = "903")
+            .replace("\"badges\"", """"notice_type":"watch_streak","watch_streak":{"streak_count":7,"channel_points_awarded":450},"badges"""")
+            .replace("Hello 👋", "")
+        assertTrue(rows.accept(streak))
+        assertFalse(rows.accept(streak.replace("ws-streak", "ws-retry")))
+        val notice = rows.snapshot().single()
+        assertFalse(notice.passing)
+        assertEquals("Alba shared a watch streak of 7 streams", notice.text)
+        fun cheer(id: String, extra: String = "") = event(id, authorId = "903").replace("\"badges\"",
+            """${extra}"message_type":"user_intro","cheer":{"bits":125},"badges"""")
+        assertTrue(rows.accept(cheer("cheer")))
+        assertEquals("Cheered 125 Bits", rows.snapshot().last().label)
+        assertTrue(rows.accept(cheer("shared", """"source_broadcaster_user_id":"72",""").replace("125", "500")))
+        assertTrue(rows.accept(event("fake", authorId = "903").replace("Hello 👋", "Cheer9000")))
+        val lines = rows.snapshot()
+        assertEquals(TwitchChatActivity("903", "52", 7, 125), TwitchChatActivity.recent(lines, "903", "52"))
+        assertNull(TwitchChatActivity.recent(lines, "46", "52"))
+        assertNull(TwitchChatActivity.recent(lines, null, "52"))
+        assertNull(TwitchChatActivity.recent(lines, "903", "99"))
+        assertNull(TwitchChatActivity.recent(lines.map { it.copy(removed = true) }, "903", "52"))
+        assertTrue(rows.accept(event("streak", frameId = "remove", type = "channel.chat.message_delete")))
+        assertEquals(TwitchChatActivity("903", "52", bits = 125), TwitchChatActivity.recent(rows.snapshot(), "903", "52"))
+        assertFalse(rows.accept(streak.replace("ws-streak", "ws-after-removal")))
+    }
+
+    @Test fun aSingleBitAndFirstStreamKeepTheirOwnUnits() {
+        assertEquals("Cheered 1 Bit", chatLabel(true, false, false, 1))
+        assertEquals("Ada shared a watch streak of 1 stream", milestoneText(null, "Ada", 1))
+        assertEquals("Your last shared streak here · 1 stream  ·  Your last Cheer here · 1 Bit",
+            TwitchChatActivity("903", "52", streak = 1, bits = 1).description())
+    }
+
+    @Test fun ircReceiptsExcludeThirdPartyHistoryAndKeepTypedMilestoneText() {
+        val raw = listOf(
+            "@id=s;room-id=52;user-id=903;display-name=Ada;msg-id=viewermilestone;msg-param-category=watch-streak;msg-param-value=5 :tmi.twitch.tv USERNOTICE #room :Hi",
+            "@id=c;room-id=52;user-id=903;display-name=Ada;bits=120;first-msg=1 :ada!a@b PRIVMSG #room :Hello",
+            "@id=z;room-id=52;user-id=903;display-name=Ada;bits=-10 :ada!a@b PRIVMSG #room :Cheer900",
+        )
+        val room = IrcRoom("room")
+        raw.forEach { assertTrue(room.apply(assertNotNull(parseIrc(it)))) }
+        val rows = room.snapshot()
+        assertEquals(listOf("Ada shared a watch streak of 5 streams", "Hi", "Hello", "Cheer900"), rows.map { it.text })
+        assertEquals(TwitchChatActivity("903", "52", 5, 120), TwitchChatActivity.recent(rows, "903", "52"))
+        assertNull(TwitchChatActivity.recent(chatLines("room", raw), "903", "52"))
+        assertTrue(room.apply(assertNotNull(parseIrc("@target-msg-id=s :tmi.twitch.tv CLEARMSG #room :Hi"))))
+        assertTrue(room.apply(assertNotNull(parseIrc(raw.first().replace("id=s;", "")))))
+        assertEquals(TwitchChatActivity("903", "52", bits = 120), TwitchChatActivity.recent(room.snapshot(), "903", "52"))
+        val kept = IrcRoom("room", keepRemoved = true)
+        raw.forEach { kept.apply(assertNotNull(parseIrc(it))) }
+        assertTrue(kept.apply(assertNotNull(parseIrc("@target-user-id=903 :tmi.twitch.tv CLEARCHAT #room :ada"))))
+        assertNull(TwitchChatActivity.recent(kept.snapshot(), "903", "52"))
+        assertTrue(kept.snapshot().first().removed)
+    }
+
     @Test fun checksScopeAndChannelBeforeOpeningSockets() = runBlocking {
         val wire = Wire()
         val noScope = TwitchSession("client", "test-token", "903", "reader", emptySet(), Long.MAX_VALUE)

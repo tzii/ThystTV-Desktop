@@ -12,7 +12,19 @@ From the desktop source directory, run:
 
 The mirrored-folder fixture uses two independent real local folders and synthetic identities. It copies bounded records between them to simulate abandoned, delayed, torn, and out-of-order transfers, checks exact VoD/account isolation and completion, and never uses Twitch or a real account. This is not a Windows native-player or Android Storage Access Framework test.
 
-## Physical device acceptance
+## Supported devices
+
+The public Android 1.9.2 source does not include this journal or a shared-folder picker.
+For Windows to Android, use **Copy link** on an unshielded recording and open it on Android.
+In the other direction, share **Continue on Twitch** from Android and paste the timed
+link in Desktop search. Check zero, a nonzero timestamp and a link without a timestamp.
+Only the last one should consult a saved position. Desktop resume codes are a separate format.
+
+## Physical device acceptance for a future Android companion
+
+The following protocol checks require a build that implements the journal on both ends.
+They cannot be performed with public Android 1.9.2. Two Windows profiles with separately
+mirrored folders can exercise the Windows half.
 
 1. On Windows and Android (the companion with shared-folder support), sign into the same Twitch test account. On Windows choose **Shared VoD folder** in the Twitch catalog; on Android choose **Settings → Shared VoD folder**. On Android grant the actual on-device mirror. Confirm the synchronizer can see both sides; do not use a remote-only picker provider.
 2. Open a public completed VoD of several minutes, play to a distinctive point (e.g. 01:05), and pause or exit on Android. Wait for the synchronizer to deliver the file (not an app background job). On Windows open the same VoD, let its player confirm the duration, then click **Resume from shared folder**. Verify the displayed official-player timestamp, not only the presence of the button. Repeat Windows → Android using the player’s **More → Resume from shared folder**.

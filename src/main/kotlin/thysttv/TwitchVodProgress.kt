@@ -22,6 +22,21 @@ internal class TwitchVodProgressStore(private val file: Path = defaultPath()) {
         }
     }
 
+    /** One read for the whole History screen. The shelf is shared, but checkpoints belong to a viewer. */
+    fun unfinished(session: TwitchSession, history: List<HelixItem>, now: Long = System.currentTimeMillis()): Map<String, Long> {
+        val saved = synchronized(ioLock) { readSafely() } ?: return emptyMap()
+        if (saved.isEmpty()) return emptyMap()
+        return buildMap {
+            for (item in history) {
+                if (item.kind != HelixKind.VIDEO || item.live || (item.expiresAt ?: Long.MAX_VALUE) <= now) continue
+                val key = progressKey(session, item.id) ?: continue
+                val position = saved[key] ?: continue
+                val duration = item.vodDurationMillis
+                if (duration == null || duration == 0L || resumable(position, duration)) put(item.id, position)
+            }
+        }
+    }
+
     /**
      * Record a position only after successful native player callbacks for this exact route.
      * Loading and the first few seconds don't overwrite an old checkpoint. Confirmed completion

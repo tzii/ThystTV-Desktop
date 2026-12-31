@@ -116,7 +116,7 @@ internal fun TwitchChatPanel(
             composer = if (canWrite) ({
                 OwnChatComposer(session, broadcasterId, state, assets, people, settings, composing)
             }) else null, assets = assets, people = people, me = session.login, composing = composing.takeIf { canWrite },
-            moderator = rememberModerator(session, broadcasterId))
+            moderator = rememberModerator(session, broadcasterId), viewerId = session.userId, roomId = broadcasterId)
     }
 }
 
@@ -152,6 +152,8 @@ internal fun TwitchChatContent(
     moderator: ChatModerator? = null,
     rules: ChatRulesStore = ChatRulesStore.shared,
     replay: Boolean = false,
+    viewerId: String? = null,
+    roomId: String? = null,
 ) {
     val sieve = remember(rules.rules) { ChatSieve(rules.rules) }
     @Suppress("NAME_SHADOWING")
@@ -205,6 +207,14 @@ internal fun TwitchChatContent(
                 Text(state.status, Modifier.weight(1f), color = if (state.online) chatMint else chatPaper,
                     style = ThystType.caption)
                 if (state.stopped) ChatAction(tr("Retry"), onClick = retry)
+            }
+        }
+        if (!replay && !place.floats && state.online && viewerId != null) {
+            val activity = remember(state.lines, viewerId, roomId) {
+                TwitchChatActivity.recent(state.lines, viewerId, roomId)
+            }
+            if (activity != null) {
+                Text(activity.description(), Modifier.padding(vertical = 4.dp), color = chatMint, style = ThystType.caption)
             }
         }
         if (!compact) Box(Modifier.height(1.dp).fillMaxWidth().background(LocalLook.current.line))

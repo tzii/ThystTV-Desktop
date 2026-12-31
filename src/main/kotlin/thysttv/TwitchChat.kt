@@ -50,6 +50,7 @@ internal data class TwitchChatLine(
     val passing: Boolean = false,
     /** Taken away by a moderator. Only kept when the viewer asked for that. */
     val removed: Boolean = false,
+    val activity: TwitchChatActivity? = null,
 )
 
 /** [id] is the message that was answered, and [thread] the one that everything in the conversation goes back to. */
@@ -62,8 +63,9 @@ internal fun chatThread(line: TwitchChatLine, lines: List<TwitchChatLine>): List
 }
 
 internal fun chatLabel(first: Boolean, highlighted: Boolean, reward: Boolean, bits: Int?): String? = when {
-    first -> tr("First message here")
+    bits == 1 -> tr("Cheered 1 Bit")
     bits != null && bits > 0 -> tr("Cheered {0} Bits", bits)
+    first -> tr("First message here")
     highlighted -> tr("Highlighted message")
     reward -> tr("Channel Points reward")
     else -> null
@@ -316,19 +318,24 @@ internal class TwitchChatBuffer(private val room: String, private val user: Stri
             ROOM_CLEAR -> rows.takeAway(keepRemoved) { true }
             USER_CLEAR -> {
                 val target = event.str("target_user_id") ?: return false
-                rows.takeAway(keepRemoved) { it.userId == target }
+                rows.takeAway(keepRemoved) { it.userId == target || it.activity?.userId == target }
             }
             DELETE -> {
                 val id = event.str("message_id")?.takeIf { it.length in 1..160 } ?: return false
                 mark("line:$id")
-                rows.takeAway(keepRemoved) { it.id == id }
+                mark("line:system:$id")
+                rows.takeAway(keepRemoved) { it.id == id || it.id == "system:$id" }
             }
             MESSAGE, NOTICE -> {
                 val id = event.str("message_id")?.takeIf { it.length in 1..160 } ?: return false
                 val timestamp = metadata.str("message_timestamp")?.let { runCatching { Instant.parse(it) }.getOrNull() }
-                val announced = type == NOTICE && event.str("system_message")?.take(2000)?.replace(controls, " ")?.trim()
-                    ?.takeIf { it.isNotEmpty() }?.let { add(TwitchChatLine("system:$id", "", "", it, timestamp, null, null, notice = true,
-                        passing = event.str("notice_type") !in setOf("announcement", "shared_chat_announcement"))) } == true
+                val streak = if (type == NOTICE && event.str("notice_type") == "watch_streak")
+                    (event.obj("watch_streak")?.get("streak_count") as? JsonPrimitive)?.content.chatCount() else null
+                val announced = type == NOTICE && milestoneText(
+                    event.str("system_message")?.let(::chatText)?.trim(), chatName(event.str("chatter_user_name")), streak,
+                )?.let { add(TwitchChatLine("system:$id", "", "", it, timestamp, null, null, notice = true,
+                    activity = TwitchChatActivity.from(event.str("chatter_user_id"), event.str("source_broadcaster_user_id") ?: room, streak),
+                    passing = streak == null && event.str("notice_type") !in setOf("announcement", "shared_chat_announcement"))) } == true
                 val typed = typed(id, event, timestamp)?.let(::add) == true
                 return announced || typed
             }
@@ -351,11 +358,12 @@ internal class TwitchChatBuffer(private val room: String, private val user: Stri
                 parent.str("parent_message_id").orEmpty().take(160), parent.str("thread_message_id").orEmpty().take(160))
         }
         val kind = event.str("message_type")
+        val bits = (event.obj("cheer")?.get("bits") as? JsonPrimitive)?.content.chatCount()
         return TwitchChatLine(id, authorId, author, text, timestamp, chatColor(event.str("color")),
             chatRole(badges.map { it.substringBefore('/') }), chatEmoteSpans(message, text), badges = badges,
             login = event.str("chatter_user_login").orEmpty().take(64), reply = reply?.takeIf { it.author.isNotBlank() },
-            label = chatLabel(kind == "user_intro", kind == "channel_points_highlighted", event.str("channel_points_custom_reward_id") != null,
-                (event.obj("cheer")?.get("bits") as? JsonPrimitive)?.intOrNull))
+            activity = TwitchChatActivity.from(authorId, event.str("source_broadcaster_user_id") ?: room, bits = bits),
+            label = chatLabel(kind == "user_intro", kind == "channel_points_highlighted", event.str("channel_points_custom_reward_id") != null, bits))
     }
 
     /** A long run of other events can push a line that is still visible out of [seen]. Never add the same key twice. */
@@ -371,7 +379,12 @@ internal class TwitchChatBuffer(private val room: String, private val user: Stri
 internal fun ArrayDeque<TwitchChatLine>.takeAway(keep: Boolean, which: (TwitchChatLine) -> Boolean): Boolean {
     if (!keep) return removeAll(which)
     var changed = false
-    for (index in indices) if (!this[index].removed && !this[index].notice && which(this[index])) { this[index] = this[index].copy(removed = true); changed = true }
+    for (index in indices) {
+        val line = this[index]
+        if (line.removed || (line.notice && line.activity == null) || !which(line)) continue
+        this[index] = line.copy(removed = true)
+        changed = true
+    }
     return changed
 }
 

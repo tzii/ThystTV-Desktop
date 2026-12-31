@@ -62,6 +62,53 @@ class TwitchGqlTest {
         Unit
     }
 
+    private val videoToken = """{"data":{"videoPlaybackAccessToken":{"signature":"s","value":"v"}}}"""
+    private val progressive = master.replace("#EXTM3U", "#EXTM3U\n#EXT-X-SESSION-DATA:DATA-ID=\"weaver_cluster\",VALUE=\"one\"")
+
+    @Test fun progressiveVideoAsksOnceForTheOtherMasterOfTheSameRecording() = runBlocking {
+        val full = master.replace("video.example", "other.example")
+        val replies = listOf(progressive, full).iterator()
+        val result = TwitchStreams(gql(videoToken, videoToken)) { uri ->
+            assertEquals("/vod/v2/42.m3u8", uri.path)
+            HelixReply(200, replies.next())
+        }.video("42")
+        assertEquals(parseQualities(full), result)
+        val variables = requests.map { it["variables"]!!.jsonObject }
+        assertEquals(listOf("web", "android"), variables.map { it["platform"]!!.jsonPrimitive.content })
+        assertTrue(variables.all { it["vodID"]!!.jsonPrimitive.content == "42" })
+    }
+
+    @Test fun aSecondShortMasterOrFailedAlternativeKeepsTheOriginalAndCancellationPropagates() = runBlocking {
+        val first = progressive.replace("weaver_cluster", "ELASTIC-WEAVER")
+        val audio = "#EXTM3U\n#EXT-X-STREAM-INF:BANDWIDTH=1,CODECS=\"mp4a.40.2\"\nhttps://audio.example/list"
+        for (next in listOf(HelixReply(200, progressive.replace("video.example", "other.example")),
+            HelixReply(403, "[]"), HelixReply(200, "bad playlist"), HelixReply(200, audio), null)) {
+            var count = 0
+            val result = TwitchStreams(gql(videoToken, videoToken)) {
+                if (++count == 1) HelixReply(200, first) else next ?: throw IOException()
+            }.video("42")
+            assertEquals(2, count)
+            assertEquals(parseQualities(first), result)
+        }
+        var asked = false
+        assertFailsWith<kotlinx.coroutines.CancellationException> {
+            TwitchStreams(gql(videoToken, videoToken)) {
+                if (asked) throw kotlinx.coroutines.CancellationException("Changed channel")
+                asked = true
+                HelixReply(200, first)
+            }.video("42")
+        }
+        Unit
+    }
+
+    @Test fun normalAndRestrictedRecordingsAreNeverRetried() = runBlocking {
+        assertEquals(parseQualities(master), TwitchStreams(gql(videoToken)) { HelixReply(200, master) }.video("42"))
+        assertFailsWith<PlaybackUnavailable> {
+            TwitchStreams(gql(videoToken)) { HelixReply(403, progressive) }.video("42")
+        }
+        assertEquals(2, requests.size)
+    }
+
     @Test fun playlistRequestCarriesTheTokenOnlyToTwitchsPlaylistHost() = runBlocking {
         var requested: URI? = null
         val token = """{"data":{"streamPlaybackAccessToken":{"signature":"s+g","value":"{\"a\":1}"}}}"""

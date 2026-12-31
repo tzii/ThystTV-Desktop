@@ -310,6 +310,22 @@ class TwitchAccountUiTest {
         assertNull(state.liveArchive)
     }
 
+    @Test fun aNativeCatchUpCanSwitchPlayersAndGoLiveOnlyInAnActiveSession() {
+        val archive = HelixItem(HelixKind.VIDEO, "76", "Approved archive")
+        val selection = assertNotNull(TwitchPlay(archive, returnLive = first).watchSelection(61_000L, hidden = false))
+        state.watch(selection)
+        assertNull(state.watchSelection)
+        state.signIn()
+        state.watch(selection)
+        assertEquals(61_000L, state.watchSelection?.explicitStartMs)
+        state.goLive()
+        assertEquals(first, state.watchSelection?.item)
+        assertNull(state.watchSelection?.explicitStartMs)
+        state.disconnect()
+        state.watch(selection)
+        assertNull(state.watchSelection)
+    }
+
     @Test fun importedTimestampIsAnExplicitStartIncludingZeroAndNeedsAccount() {
         val zero = assertNotNull(TwitchVodHandoff.parseLink("https://www.twitch.tv/videos/42?t=0s"))
         state.watchHandoff(zero)
@@ -344,6 +360,9 @@ class TwitchAccountUiTest {
         val handoff = assertNotNull(TwitchVodHandoff.parseLink("https://www.twitch.tv/videos/42?t=1m5s"))
         whileResolving { state.watchHandoff(handoff) }
         assertEquals(65_000L, state.watchSelection?.explicitStartMs)
+        val selected = assertNotNull(TwitchPlay(result).watchSelection(0L, hidden = false))
+        whileResolving { state.watch(selected) }
+        assertEquals(0L, state.watchSelection?.explicitStartMs)
         whileResolving { state.watch(first) }
         assertEquals(first, state.watchSelection?.item)
         backend.archive = { _, _ -> TwitchLiveArchive(HelixItem(HelixKind.VIDEO, "76", "Archive"), first.id, 95_000L) }

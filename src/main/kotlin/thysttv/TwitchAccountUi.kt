@@ -343,7 +343,11 @@ internal class TwitchAccountState(
 
     fun watch(item: HelixItem) {
         val target = TwitchWatchTarget.from(item) ?: return
-        if (session != null) selectHosted(TwitchWatchSelection(item, target))
+        watch(TwitchWatchSelection(item, target))
+    }
+
+    fun watch(selection: TwitchWatchSelection) {
+        if (session != null) selectHosted(selection)
     }
 
     fun watchHandoff(handoff: TwitchVodHandoff) {
@@ -1856,7 +1860,27 @@ private fun ColumnScope.Catalog(
         val allowChat = user != null && "user:read:chat" in user.scopes
         val isGamesGrid = account.rows.all { it.kind == HelixKind.GAME }
         val gap = if (isCompact) 12.dp else 16.dp
-        key(account.page) {
+        val history = account.page.section == TwitchSection.History
+        val owner = user ?: signedOutProgress
+        val source = account.rows
+        // A produceState key alone retains the previous value until the next IO finishes. Discard
+        // the entire state on account changes so even one frame cannot show another viewer's times.
+        val unfinished = if (history && !account.restoring) key(owner.clientId, owner.userId, source) {
+            produceState<Map<String, Long>>(emptyMap()) {
+                value = withContext(Dispatchers.IO) { account.positions.unfinished(owner, source) }
+            }.value
+        } else emptyMap()
+        val resumable = if (unfinished.isEmpty()) emptyList() else source.filter {
+            it.kind == HelixKind.VIDEO && it.id in unfinished && !account.shield.view(it, settings.spoilerShield).hidden
+        }
+        var onlyUnfinished by remember(account.page, owner.clientId, owner.userId) { mutableStateOf(false) }
+        val filtered = onlyUnfinished && resumable.isNotEmpty()
+        if (resumable.isNotEmpty()) {
+            TButton(if (filtered) tr("All history") else tr("Continue watching ({0})", resumable.size),
+                ButtonVariant.Subtle, compact = true) { onlyUnfinished = !filtered }
+            Spacer(Modifier.height(10.dp))
+        }
+        key(account.page, filtered) {
             val grid = rememberLazyGridState()
             LaunchedEffect(grid) {
                 snapshotFlow { ((grid.layoutInfo.visibleItemsInfo.lastOrNull()?.index ?: 0) >= account.rows.size - 12) to account.rows.size }
@@ -1865,7 +1889,11 @@ private fun ColumnScope.Catalog(
             BoxWithConstraints(Modifier.fillMaxWidth().weight(1f)) {
                 val gridWidth = maxWidth
                 val section = account.page.section
-                val rows = if (section == TwitchSection.Following) account.shelf.favoritesFirst(account.rows) else account.rows
+                val rows = when {
+                    filtered -> resumable
+                    section == TwitchSection.Following -> account.shelf.favoritesFirst(source)
+                    else -> source
+                }
                 val multiSpotlight = !isCompact && spotlights(rows, section, account.shelf.favorites, gridWidth.value, 1).size >= 2
                 val columnCount = catalogColumnCount(
                     gridWidth = gridWidth.value,
@@ -1921,6 +1949,7 @@ private fun ColumnScope.Catalog(
                     items(rows.drop(spotlights.size), key = { "${it.kind}:${it.id}" }) { item ->
                         CatalogCard(
                             item = item,
+                            resumeAt = if (item.kind == HelixKind.VIDEO) unfinished[item.id] else null,
                             shield = account.shield,
                             shieldAll = settings.spoilerShield,
                             allowChat = allowChat,
@@ -1974,6 +2003,7 @@ private fun streamHeadline(item: HelixItem): String {
 @Composable
 private fun CatalogCard(
     item: HelixItem,
+    resumeAt: Long? = null,
     shield: SpoilerShield,
     shieldAll: Boolean,
     allowChat: Boolean,
@@ -2095,6 +2125,9 @@ private fun CatalogCard(
             }
             time?.takeIf { it.isNotBlank() }?.let {
                 TMediaPill(it, Modifier.align(Alignment.TopEnd).padding(8.dp))
+            }
+            if (resumeAt != null && !spoilers.hidden) {
+                TMediaPill(tr("Resume at {0}", length(resumeAt)), Modifier.align(Alignment.BottomStart).padding(8.dp))
             }
         }
 

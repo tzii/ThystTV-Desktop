@@ -759,6 +759,7 @@ internal fun NativeTwitchChat(
             } },
             assets = assets, people = people, me = session?.login, composing = composing.takeIf { writer != null },
             moderator = rememberModerator(writer, item.broadcasterId),
+            viewerId = session?.userId, roomId = item.broadcasterId,
             replay = !play.live || rewound,
         ) }
     }

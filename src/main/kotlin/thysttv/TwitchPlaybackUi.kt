@@ -71,6 +71,18 @@ internal data class TwitchWatchSelection(
     val returnLive: HelixItem? = null,
 )
 
+/** Snapshot the recording clock before the native player is torn down. It can differ from mpv's
+ * clock where the playlist has gaps. A live buffer has no portable video timestamp. */
+internal fun TwitchPlay.handoffPosition(recordingMs: Long?, hidden: Boolean): Long? {
+    if (!recording || hidden) return null
+    return (recordingMs ?: startMillis)?.takeIf { it in 0..TWITCH_MAX_RESUME_MS }
+}
+
+internal fun TwitchPlay.watchSelection(recordingMs: Long?, hidden: Boolean): TwitchWatchSelection? {
+    val target = TwitchWatchTarget.from(item) ?: return null
+    return TwitchWatchSelection(item, target, handoffPosition(recordingMs, hidden), returnLive)
+}
+
 internal enum class TwitchPlayerPhase {
     Opening, PlayerReady, Playing, Paused, Ended, Blocked, Failed, Closed
 }

@@ -19,6 +19,32 @@ import kotlinx.coroutines.sync.withLock
 
 @OptIn(ExperimentalComposeUiApi::class)
 class TwitchPlaybackUiTest {
+    @Test fun nativeHandoffCarriesTheCurrentRecordingClockAndCatchUpContext() {
+        val play = TwitchPlay(video, startMillis = 45_000, returnLive = stream)
+        val moved = assertNotNull(play.watchSelection(130_500, hidden = false))
+        assertEquals(130_500L, moved.explicitStartMs)
+        assertEquals(stream, moved.returnLive)
+        assertEquals("https://www.twitch.tv/videos/12345", moved.target.url.url)
+        assertEquals(0L, play.handoffPosition(0, hidden = false))
+        assertEquals(45_000L, play.handoffPosition(null, hidden = false))
+        assertNull(play.handoffPosition(130_500, hidden = true))
+        assertNull(play.handoffPosition(-1, hidden = false))
+        assertNull(play.handoffPosition(Long.MAX_VALUE, hidden = false))
+        assertNull(TwitchPlay(stream).watchSelection(45_000, hidden = false)?.explicitStartMs)
+        assertNull(TwitchPlay(video.copy(id = "123?token=bad")).watchSelection(0, hidden = false))
+    }
+
+    @Test fun webHandoffUsesTheSelectedMomentWithoutAnAccountOrMediaUrl() = runBlocking {
+        val urls = mutableListOf<String>()
+        val browser = TwitchEmbedHost(browser = { urls.add(it.toString()) })
+        val target = assertNotNull(TwitchEmbedTarget.from(video))
+        assertTrue(browser.openBrowser(target, TwitchPlay(video).handoffPosition(130_500, false)))
+        assertTrue(browser.openBrowser(target, TwitchPlay(video).handoffPosition(0, false)))
+        assertTrue(browser.openBrowser(target, TwitchPlay(video).handoffPosition(130_500, true)))
+        assertEquals(listOf("https://www.twitch.tv/videos/12345?t=130s",
+            "https://www.twitch.tv/videos/12345?t=0s", "https://www.twitch.tv/videos/12345"), urls)
+    }
+
     @Test fun firstPartyVodStartUsesExplicitZeroThenObservedThenLocal() {
         assertEquals(0L, pickTwitchVodPageStart(0L, 15_000L) { error("must not read save") })
         assertEquals(8_000L, pickTwitchVodPageStart(null, 8_000L) { error("must not read save") })
