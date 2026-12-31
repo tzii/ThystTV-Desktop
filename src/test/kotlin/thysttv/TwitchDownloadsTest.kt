@@ -432,6 +432,29 @@ class TwitchDownloadsTest {
         assertEquals("[0]", Files.readString(download.file!!), download.message)
     }
 
+    @Test fun anOlderActiveRecordingSurvivesAFullHistoryAndCanBeRecovered() = test { folder, create ->
+        val queue = TwitchDownloadStore(folder.resolve("queue.json"))
+        val recording = TwitchDownload("live", DownloadRequest(stream), folder.resolve("live")).apply {
+            status = DownloadStatus.Running
+            mark = DownloadMark(0, 3, 2_000)
+        }
+        Files.writeString(recording.part, "abc")
+        val history = List(300) { index ->
+            TwitchDownload("recent$index", DownloadRequest(video), folder.resolve("recent$index")).apply {
+                status = DownloadStatus.Done
+            }
+        }
+        assertTrue(queue.save(history + recording))
+        val restored = create(queue).all
+        assertEquals(300, restored.size)
+        assertEquals(history.take(299).map { it.id }, restored.dropLast(1).map { it.id })
+        val recovered = restored.last()
+        assertEquals("live", recovered.id)
+        assertEquals(DownloadStatus.Done, recovered.status)
+        assertEquals("abc", Files.readString(assertNotNull(recovered.file)))
+        assertFalse(Files.exists(recording.part))
+    }
+
     @Test fun aRecordingInterruptedByClosingTheAppIsKept() = test { folder, create ->
         val store = TwitchDownloadStore(folder.resolve("list.json"))
         val running = TwitchDownload("x", DownloadRequest(stream), folder.resolve("alpha - now")).apply { status = DownloadStatus.Running; mark = DownloadMark(0, 3, 2_000) }

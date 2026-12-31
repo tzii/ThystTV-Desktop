@@ -647,11 +647,23 @@ internal class TwitchDownloadStore(private val file: Path = LocalData.path("twit
     fun load(): List<TwitchDownload> =
         (LocalData.json(file, MAX_BYTES, FORMAT)?.get("items") as? JsonArray).orEmpty().mapNotNull(::read).take(MAX_ITEMS)
 
+    /** Keep active recordings recoverable even after a long run of newer downloads.
+     * Reserve their places first, then fill with the most recent history in queue order. */
+    private fun forRecovery(all: List<TwitchDownload>): List<TwitchDownload> {
+        if (all.size <= MAX_ITEMS) return all
+        val keep = all.asSequence().filter { it.live && it.active }.take(MAX_ITEMS).toHashSet()
+        for (download in all) {
+            if (keep.size == MAX_ITEMS) break
+            keep.add(download)
+        }
+        return all.filter { it in keep }
+    }
+
     @Synchronized
     fun save(all: List<TwitchDownload>): Boolean = LocalData.write(file, buildJsonObject {
         put("format", FORMAT)
         putJsonArray("items") {
-            for (download in all.take(MAX_ITEMS)) addJsonObject {
+            for (download in forRecovery(all)) addJsonObject {
                 put("id", download.id)
                 put("item", helixItemJson(download.item))
                 put("quality", download.quality)

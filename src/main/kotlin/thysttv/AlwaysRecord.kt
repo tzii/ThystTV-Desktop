@@ -41,14 +41,14 @@ internal class AlwaysRecord(
             }
             if (last != null) {
                 // Someone who takes it off the list doesn't want it either.
-                if (last.download.stop.isCompleted || last.download !in downloads.all || last.times >= TIMES) return@mapNotNull null
+                if (last.download !in downloads.all || last.times >= TIMES) return@mapNotNull null
                 val ended = last.endedAt ?: clock().also { last.endedAt = it }
                 if (clock() - ended < AGAIN_MS) return@mapNotNull null
             }
             if (withContext(Dispatchers.IO) { space(folder) } < SPACE) return@mapNotNull null
             try { playable(stream.login) } catch (_: HelixException) { return@mapNotNull null } catch (_: PlaybackUnavailable) { return@mapNotNull null }
-            // It can have been started by hand meanwhile. The next look sees that.
-            if (running(stream) != null || completed(stream)) return@mapNotNull null
+            // A manual recording may have started and even stopped during the lookup.
+            if (completed(stream) || running(stream) != null) return@mapNotNull null
             // The viewer may have changed the rule while Twitch or the disk was answering.
             val shelf = currentShelf()
             if (!shelf.records(stream.broadcasterId)) return@mapNotNull null
@@ -61,11 +61,12 @@ internal class AlwaysRecord(
         }
     }
 
-    /** A cap can be reached between polls or before a restart. Remember the id even if the file leaves the list. */
+    /** A cap or a manual stop can happen between polls. Keep the decision if the file leaves the list. */
     private fun completed(stream: HelixItem): Boolean {
-        if (recorded[stream.id]?.download?.limitReached == true) return true
-        val capped = downloads.all.firstOrNull { it.streamId == stream.id && it.limitReached } ?: return false
-        remember(stream.id, Recorded(capped, false))
+        fun stopped(download: TwitchDownload) = download.stop.isCompleted || download.limitReached
+        if (recorded[stream.id]?.download?.let(::stopped) == true) return true
+        val finished = downloads.all.firstOrNull { it.streamId == stream.id && stopped(it) } ?: return false
+        remember(stream.id, Recorded(finished, false))
         return true
     }
 
