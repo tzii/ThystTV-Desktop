@@ -310,6 +310,22 @@ class TwitchAccountUiTest {
         assertNull(state.liveArchive)
     }
 
+    @Test fun aNativeCatchUpCanSwitchPlayersAndGoLiveOnlyInAnActiveSession() {
+        val archive = HelixItem(HelixKind.VIDEO, "76", "Approved archive")
+        val selection = assertNotNull(TwitchPlay(archive, returnLive = first).watchSelection(61_000L, hidden = false))
+        state.watch(selection)
+        assertNull(state.watchSelection)
+        state.signIn()
+        state.watch(selection)
+        assertEquals(61_000L, state.watchSelection?.explicitStartMs)
+        state.goLive()
+        assertEquals(first, state.watchSelection?.item)
+        assertNull(state.watchSelection?.explicitStartMs)
+        state.disconnect()
+        state.watch(selection)
+        assertNull(state.watchSelection)
+    }
+
     @Test fun importedTimestampIsAnExplicitStartIncludingZeroAndNeedsAccount() {
         val zero = assertNotNull(TwitchVodHandoff.parseLink("https://www.twitch.tv/videos/42?t=0s"))
         state.watchHandoff(zero)
@@ -318,9 +334,28 @@ class TwitchAccountUiTest {
         state.watchHandoff(zero)
         assertEquals(0L, state.watchSelection?.explicitStartMs)
         assertEquals("42", state.watchSelection?.target?.value)
+        assertFalse(assertNotNull(state.watchSelection).allowsFolder)
         val later = assertNotNull(TwitchVodHandoff.parseLink("https://www.twitch.tv/videos/42?t=1m5s"))
         state.watchHandoff(later)
         assertEquals(65_000L, state.watchSelection?.explicitStartMs)
+        assertFalse(assertNotNull(state.watchSelection).allowsFolder)
+    }
+
+    @Test fun aTimedSearchLinkStaysLocalThroughNativePlaybackAndSwitchingPlayers() {
+        state.signIn()
+        backend.resolveLink = { HelixItem(HelixKind.VIDEO, "42", "Recording") }
+        for ((suffix, start) in listOf("?t=0s" to 0L, "?t=1m5s" to 65_000L, "" to null)) {
+            state.query = "https://www.twitch.tv/videos/42$suffix"
+            state.search()
+            val play = assertNotNull(state.nativePlay)
+            assertEquals(start, play.startMillis)
+            assertEquals(start == null, play.sharesPosition)
+            state.watch(assertNotNull(play.watchSelection(130_500, hidden = false)))
+            val hosted = assertNotNull(state.watchSelection)
+            assertEquals(130_500L, hosted.explicitStartMs)
+            assertEquals(start == null, hosted.allowsFolder)
+            state.stopWatching()
+        }
     }
 
     @Test fun aDelayedLinkCanPopulateResultsButCannotReplaceALaterHostedPlayerSelection() {
@@ -344,6 +379,9 @@ class TwitchAccountUiTest {
         val handoff = assertNotNull(TwitchVodHandoff.parseLink("https://www.twitch.tv/videos/42?t=1m5s"))
         whileResolving { state.watchHandoff(handoff) }
         assertEquals(65_000L, state.watchSelection?.explicitStartMs)
+        val selected = assertNotNull(TwitchPlay(result).watchSelection(0L, hidden = false))
+        whileResolving { state.watch(selected) }
+        assertEquals(0L, state.watchSelection?.explicitStartMs)
         whileResolving { state.watch(first) }
         assertEquals(first, state.watchSelection?.item)
         backend.archive = { _, _ -> TwitchLiveArchive(HelixItem(HelixKind.VIDEO, "76", "Archive"), first.id, 95_000L) }

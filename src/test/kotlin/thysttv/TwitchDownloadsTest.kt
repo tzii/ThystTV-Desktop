@@ -181,6 +181,124 @@ class TwitchDownloadsTest {
         assertNull(requests["https://cdn.example/lo/19.ts"], "Finished parts aren't fetched again")
     }
 
+    @Test fun aShorterPlaylistCannotReplaceAPartialDownloadOrChangeItsEnd() = test { folder, create ->
+        vod(8)
+        files["https://cdn.example/lo/4.ts"] = { throw IOException("gone") }
+        val store = TwitchDownloadStore(folder.resolve("queue.json"))
+        val first = create(store).start(DownloadRequest(video, "480p", chat = false), folder)
+        first.job!!.join()
+        assertEquals(DownloadStatus.Failed, first.status)
+        val saved = first.mark
+        assertEquals(4, saved.parts)
+        // The first playlist is shorter than the prefix. The second covers the prefix but not the end.
+        for (count in listOf(3, 6, 8)) {
+            vod(count)
+            if (count == 8) {
+                val url = "https://cdn.example/lo/index.m3u8"
+                val changed = files.getValue(url)().decodeToString().replaceFirst("10.000", "12.000")
+                files[url] = { changed.toByteArray() }
+            }
+            val queue = create(store)
+            val retry = queue.all.single()
+            queue.resume(retry)
+            retry.job!!.join()
+            assertEquals(DownloadStatus.Failed, retry.status)
+            assertNull(retry.file)
+            assertEquals(saved, retry.mark)
+            assertEquals(80_000L, retry.to)
+            assertEquals("[0][1][2][3]", Files.readString(retry.part))
+        }
+        vod(8)
+        requests.clear()
+        val queue = create(store)
+        val retry = queue.all.single()
+        queue.resume(retry)
+        retry.job!!.join()
+        assertEquals(DownloadStatus.Done, retry.status, retry.message)
+        assertEquals("[0][1][2][3][4][5][6][7]", Files.readString(assertNotNull(retry.file)))
+        assertNull(requests["https://cdn.example/lo/3.ts"])
+    }
+
+    private suspend fun interruptVideo(queue: TwitchDownloads, folder: Path, request: DownloadRequest, failAt: Int, parts: Int): TwitchDownload {
+        vod(8)
+        // A parallel fetch must not fail before the writer has committed the intended prefix.
+        val written = CompletableDeferred<Unit>()
+        files["https://cdn.example/lo/$failAt.ts"] = {
+            runBlocking { withTimeoutOrNull(5_000) { written.await() } }
+            throw IOException("gone")
+        }
+        val first = queue.start(request, folder)
+        try {
+            while (first.active && first.mark.parts < parts) delay(2)
+        } finally {
+            written.complete(Unit)
+        }
+        first.job!!.join()
+        assertEquals(DownloadStatus.Failed, first.status)
+        assertEquals(parts, first.mark.parts)
+        return first
+    }
+
+    @Test fun aRequestedEndPastTheVideoResumesAtTheOriginalPlaylistLength() = test { folder, create ->
+        val store = TwitchDownloadStore(folder.resolve("queue.json"))
+        interruptVideo(create(store), folder, DownloadRequest(video, "480p", to = 90_000, chat = false), failAt = 4, parts = 4)
+        vod(8)
+        requests.clear()
+        val queue = create(store)
+        val retry = queue.all.single()
+        queue.resume(retry)
+        retry.job!!.join()
+        assertEquals(DownloadStatus.Done, retry.status, retry.message)
+        assertEquals(80_000L, retry.to)
+        assertEquals("[0][1][2][3][4][5][6][7]", Files.readString(assertNotNull(retry.file)))
+        assertNull(requests["https://cdn.example/lo/3.ts"])
+    }
+
+    @Test fun equalPrefixDurationCannotHideAShiftBeforeTheSelectedRange() = test { folder, create ->
+        val store = TwitchDownloadStore(folder.resolve("queue.json"))
+        val request = DownloadRequest(video, "480p", 15_000, 60_000, chat = false)
+        val first = interruptVideo(create(store), folder, request, failAt = 3, parts = 2)
+        vod(8)
+        val url = "https://cdn.example/lo/index.m3u8"
+        val shifted = files.getValue(url)().decodeToString().replaceFirst("10.000", "12.000")
+        files[url] = { shifted.toByteArray() }
+        val queue = create(store)
+        val retry = queue.all.single()
+        queue.resume(retry)
+        retry.job!!.join()
+        assertEquals(DownloadStatus.Failed, retry.status)
+        assertEquals(first.mark, retry.mark)
+        assertEquals("[1][2]", Files.readString(retry.part))
+        vod(8)
+        queue.resume(retry)
+        retry.job!!.join()
+        assertEquals(DownloadStatus.Done, retry.status, retry.message)
+        assertEquals("[1][2][3][4][5]", Files.readString(assertNotNull(retry.file)))
+    }
+
+    @Test fun legacyPartialVideosResumeOnlyWithAKnownSegmentOrigin() = test { folder, create ->
+        val store = TwitchDownloadStore(folder.resolve("queue.json"))
+        vod(8)
+        fun old(id: String, from: Long, to: Long, length: Long, content: String) =
+            TwitchDownload(id, DownloadRequest(video, "480p", from, to, chat = false), folder.resolve(id)).apply {
+                status = DownloadStatus.Paused
+                totalMillis = length
+                mark = DownloadMark(2, 6, 20_000)
+                Files.writeString(part, content)
+            }
+        assertTrue(store.save(listOf(old("full", 0, 90_000, 80_000, "[0][1]"), old("slice", 15_000, 60_000, 50_000, "[1][2]"))))
+        val queue = create(store)
+        val (full, slice) = queue.all
+        for (retry in queue.all) {
+            queue.resume(retry)
+            retry.job!!.join()
+        }
+        assertEquals(DownloadStatus.Done, full.status, full.message)
+        assertEquals("[0][1][2][3][4][5][6][7]", Files.readString(assertNotNull(full.file)))
+        assertEquals(DownloadStatus.Failed, slice.status)
+        assertEquals("[1][2]", Files.readString(slice.part))
+    }
+
     @Test fun pausingKeepsPartsAndDeletingRemovesThem() = test { folder, create ->
         vod(40)
         val held = CompletableDeferred<Unit>()

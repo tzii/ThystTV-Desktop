@@ -142,6 +142,7 @@ fun main(args: Array<String>) {
             val windowState = rememberWindowState(if (firstPlace.maximized) WindowPlacement.Maximized else WindowPlacement.Floating,
                 position = firstPlace.position, width = firstPlace.width.dp, height = firstPlace.height.dp)
             val twitchAccount = rememberTwitchAccount()
+            val twitchWebsite = remember { TwitchEmbedHost() }
             val twitchChatScope = rememberCoroutineScope()
             val twitchChat = remember { TwitchChatPage(twitchChatScope, closeRecording = twitchAccount::stopWatching) }
             val playerScope = rememberCoroutineScope()
@@ -266,7 +267,7 @@ fun main(args: Array<String>) {
             val isFull = if (FullscreenWindow.supported) wantFull else windowState.placement == WindowPlacement.Fullscreen
 
             // Under the Spoiler Shield a position from another device would give away how far the video goes.
-            val sharing = twitch != null && twitch.play.keepsPosition && !twitchAccount.shield.view(twitch.play.item, settings.spoilerShield).covered
+            val sharing = twitch != null && twitch.play.sharesPosition && !twitchAccount.shield.view(twitch.play.item, settings.spoilerShield).covered
             val sharedProgress = remember(twitch, twitchAccount.session?.userId, sharing) {
                 twitchAccount.session?.takeIf { sharing }?.let { SharedVodProgress(playerScope, twitchAccount.watchProgress, it, twitch!!.play.item.id) }
             }
@@ -429,7 +430,10 @@ fun main(args: Array<String>) {
             fun reloadTwitch(fresh: Boolean) {
                 val playing = open ?: return
                 val media = playing.twitch ?: return
-                val position = positions?.value?.takeIf { loadedRequestId == playing.requestId && it > 0 } ?: playing.startMillis
+                val position = recordingReloadStart(
+                    playing.startMillis, loadedRequestId == playing.requestId,
+                    player?.state?.value?.mediaStatus == MediaStatus.Ready, positions?.value,
+                )
                 if (fresh) media.expire()
                 open = playing.copy(startMillis = if (media.play.live) 0 else position, requestId = nextRequestId++)
             }
@@ -1521,6 +1525,11 @@ fun main(args: Array<String>) {
                                 backdrop = twitch?.takeUnless { spoilers?.thumbnail == true }?.let { rememberPicture(it.play.item.thumbnail) },
                                 isLive = twitch?.play?.live == true,
                                 headerActions = twitch?.let { media -> {
+                                    val hideMoment = spoilers?.hidden ?: settings.spoilerShield
+                                    fun handoffClock() = recordingHandoffClock(
+                                        current.startMillis, loadedRequestId == current.requestId,
+                                        player?.state?.value?.mediaStatus == MediaStatus.Ready, positions?.value,
+                                    )
                                     PlayerHeaderActions(
                                         account = twitchAccount,
                                         play = media.play,
@@ -1553,12 +1562,23 @@ fun main(args: Array<String>) {
                                         onGoLive = media.play.returnLive?.let { live -> { twitchAccount.play(live) } },
                                         onPicture = { takePicture() },
                                         // Under the Spoiler Shield it would give away how far the video goes.
-                                        position = { positions?.value?.takeIf { active && !shielded } },
+                                        position = { positions?.value?.takeIf { active && !hideMoment } },
                                         onSeveral = if (media.play.live) ({ openSeveral(channelNow.current(media.play.item)) }) else null,
                                         onTwitchPlayer = if (twitchAccount.session != null && TwitchWatchTarget.from(media.play.item) != null) ({
-                                            goBack()
-                                            twitchAccount.watch(media.play.item)
+                                            media.play.watchSelection(handoffClock(), hideMoment)?.let { selection ->
+                                                goBack()
+                                                twitchAccount.watch(selection)
+                                            }
                                         }) else null,
+                                        onTwitchWebsite = TwitchEmbedTarget.from(media.play.item)?.let { target -> {
+                                            val start = media.play.handoffPosition(handoffClock(), hideMoment)
+                                            playerScope.launch {
+                                                val opened = twitchWebsite.openBrowser(target, start)
+                                                if (open?.requestId == current.requestId) {
+                                                    if (opened) goBack() else modeNotice = tr("Couldn’t open Twitch in the browser.")
+                                                }
+                                            }
+                                        } },
                                         sharedMillis = sharedOffer?.position,
                                         onShared = {
                                             val offer = sharedOffer

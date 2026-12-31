@@ -104,13 +104,23 @@ internal class IrcRoom(
         if (modes["r9k"] == 1) add(tr("No repeated messages"))
     }
 
-    private fun add(line: TwitchChatLine): Boolean {
-        if (!seen.add(line.id) || rows.any { it.id == line.id }) return false
+    private fun mark(id: String): Boolean {
+        if (!seen.add(id)) return false
         if (seen.size > 4096) seen.remove(seen.first())
+        return true
+    }
+
+    private fun add(line: TwitchChatLine): Boolean {
+        if (!mark(line.id) || rows.any { it.id == line.id }) return false
         if (rows.size >= IRC_LINES) rows.removeFirst()
         rows.addLast(line)
         return true
     }
+
+    /** A history provider can supply old chat text, never live account activity. */
+    fun history(message: IrcMessage) = apply(IrcMessage(
+        message.tags - "room-id" - "source-room-id", message.prefix, message.command, message.params,
+    ))
 
     /** True when the visible lines changed. */
     fun apply(message: IrcMessage): Boolean {
@@ -118,18 +128,26 @@ internal class IrcRoom(
         return when (message.command) {
             "PRIVMSG" -> line(message)?.let(::add) == true
             "USERNOTICE" -> {
-                val text = chatText(message.tags["system-msg"].orEmpty()).trim()
-                val id = message.tags["id"]?.takeIf { it.length in 1..160 } ?: "notice-$runId-${notices++}"
+                val tags = message.tags
+                val streak = if (tags["msg-id"] == "viewermilestone" && tags["msg-param-category"] == "watch-streak")
+                    tags["msg-param-value"].chatCount() else null
+                val text = milestoneText(chatText(tags["system-msg"].orEmpty()).trim(),
+                    chatName(tags["display-name"]) ?: chatName(tags["login"]), streak).orEmpty()
+                val messageId = tags["id"]?.takeIf { it.length in 1..160 }
+                val id = messageId ?: "notice-$runId-${notices++}"
                 val announced = text.isNotEmpty() &&
-                    add(TwitchChatLine("system:$id", "", "", text, sentAt(message), null, null, notice = true, passing = message.tags["msg-id"] != "announcement"))
+                    add(TwitchChatLine("system:$id", "", "", text, sentAt(message), null, null, notice = true,
+                        activity = messageId?.let { TwitchChatActivity.from(tags["user-id"], tags["source-room-id"] ?: tags["room-id"], streak) },
+                        passing = streak == null && tags["msg-id"] != "announcement"))
                 val typed = message.params.size > 1 && line(message)?.let(::add) == true
                 announced || typed
             }
             "CLEARMSG" -> {
                 val id = message.tags["target-msg-id"] ?: return false
-                seen.add(id)
+                mark(id)
                 onModeration(ChatModerationEvent.DeleteMessage(id))
-                rows.takeAway(keepRemoved) { it.id == id }
+                mark("system:$id")
+                rows.takeAway(keepRemoved) { it.id == id || it.id == "system:$id" }
             }
             "CLEARCHAT" -> {
                 if (message.params.size < 2) {
@@ -140,7 +158,7 @@ internal class IrcRoom(
                     val name = chatName(message.params[1]) ?: return false
                     val seconds = message.tags["ban-duration"]?.toLongOrNull()
                     onModeration(ChatModerationEvent.ClearUser(user))
-                    rows.takeAway(keepRemoved) { it.userId == user } or
+                    rows.takeAway(keepRemoved) { it.userId == user || it.activity?.userId == user } or
                         announce(message, if (seconds == null) tr("{0} was banned.", name) else tr("{0} was timed out for {1}.", name, spokenSeconds(seconds)))
                 }
             }
@@ -172,11 +190,13 @@ internal class IrcRoom(
         val reply = (chatName(message.tags["reply-parent-display-name"]) ?: chatName(parent))
             ?.let { ChatQuote(parent.take(64), it, chatText(message.tags["reply-parent-msg-body"].orEmpty()),
                 message.tags["reply-parent-msg-id"].orEmpty().take(160), message.tags["reply-thread-parent-msg-id"].orEmpty().take(160)) }
+        val bits = message.tags["bits"].chatCount()
         return TwitchChatLine(id, message.tags["user-id"].orEmpty(), author, text, sentAt(message),
             chatColor(message.tags["color"]), chatRole(badges.map { it.substringBefore('/') }),
             emotes(message.tags["emotes"].orEmpty(), text), badges = badges, login = message.prefix.substringBefore('!').take(64), reply = reply,
+            activity = TwitchChatActivity.from(message.tags["user-id"], message.tags["source-room-id"] ?: message.tags["room-id"], bits = bits),
             label = chatLabel(message.tags["first-msg"] == "1", message.tags["msg-id"] == "highlighted-message",
-                !message.tags["custom-reward-id"].isNullOrEmpty(), message.tags["bits"]?.toIntOrNull()))
+                !message.tags["custom-reward-id"].isNullOrEmpty(), bits))
     }
 
     /** "id:first-last,first-last/id:…" with inclusive positions counted in Unicode characters. */
@@ -213,7 +233,7 @@ internal suspend fun recentMessages(login: String): List<String> {
 }
 
 internal fun chatLines(login: String, raw: List<String>): List<TwitchChatLine> =
-    IrcRoom(login.lowercase()).also { room -> raw.forEach { parseIrc(it)?.let(room::apply) } }.snapshot()
+    IrcRoom(login.lowercase()).also { room -> raw.forEach { parseIrc(it)?.let(room::history) } }.snapshot()
 
 /** Earlier messages are optional: a slow or failing service must not hold up live chat for long. */
 internal suspend fun <T> earlier(load: suspend () -> T): T? = try {
@@ -267,7 +287,7 @@ internal fun anonymousChat(
                             "366", "ROOMSTATE" -> if (room.apply(message) or !joined) {
                                 joined = true
                                 // New messages wait in the connection meanwhile, so none are missing in between.
-                                if (!started) { started = true; earlier { history(channel) }?.forEach { old -> parseIrc(old)?.let(room::apply) } }
+                                if (!started) { started = true; earlier { history(channel) }?.forEach { old -> parseIrc(old)?.let(room::history) } }
                                 changed = true
                             }
                             "NOTICE" -> if (!joined && message.tags["msg-id"] in setOf("msg_channel_suspended", "msg_banned", "tos_ban")) {

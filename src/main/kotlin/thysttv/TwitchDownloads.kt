@@ -66,7 +66,9 @@ internal class TwitchDownload(val id: String, val request: DownloadRequest, targ
     var file by mutableStateOf<Path?>(null)
     var chatFile by mutableStateOf<Path?>(null)
     internal var quality = request.quality
-    internal var to = request.to
+    /** Whole segments can start before From or end before or after To. Keep their original bounds. */
+    @Volatile internal var selectedRange: LongRange? = null
+    internal val to get() = selectedRange?.last ?: request.to
     /** Replaced as a whole after every part, so the saved list never mixes two moments. */
     @Volatile internal var mark = DownloadMark()
     internal var extension = "ts"
@@ -326,17 +328,31 @@ internal class TwitchDownloads(
         val options = streams.video(download.item.id)
         val chosen = pickQuality(options, download.quality.ifBlank { null }) ?: throw PlaybackUnavailable(tr("Twitch returned no playable quality."))
         val playlist = parseMediaPlaylist(text(chosen.url), chosen.url)
-        // A broadcast can still be growing, so its end is fixed the first time.
-        val end = download.to ?: playlist.millis.also { download.to = it }
+        val original = download.selectedRange
+        val end = download.to ?: playlist.millis
         val selected = selectSegments(playlist.segments, download.request.from, end) ?: throw PlaybackUnavailable(tr("That part of the video isn’t available."))
         val segments = playlist.segments.subList(selected.first, selected.first + selected.count)
-        if (chosen.name != download.quality || download.mark.parts > segments.size || sizeOf(download.part) < download.mark.bytes) download.mark = DownloadMark()
-        download.quality = chosen.name
-        download.totalMillis = selected.millis
         val init = segments.first().init
         if (segments.any { it.init != init }) throw PlaybackUnavailable(UNSUPPORTED_MEDIA)
-        download.extension = if (init != null) "mp4" else "ts"
-        range.complete(selected.startMillis..selected.startMillis + selected.millis)
+        val extension = if (init != null) "mp4" else "ts"
+        // A fallback master may expose only the beginning of the recording. Keep the saved
+        // prefix intact until the same rendition covers both the checkpoint and the fixed end.
+        val saved = download.mark
+        val actual = selected.startMillis..selected.startMillis + selected.millis
+        val shorter = original != null && actual.last < original.last
+        val incompatible = saved.parts > 0 && (original?.first != actual.first ||
+            chosen.name != download.quality || extension != download.extension ||
+            saved.parts > segments.size || segments.subList(0, saved.parts).sumOf { it.millis } != saved.savedMillis)
+        if (shorter || incompatible) {
+            throw PlaybackUnavailable(tr("That part of the video isn’t available."))
+        }
+        // A locally truncated part still needs a fresh start with a complete playlist.
+        if (sizeOf(download.part) < saved.bytes) download.mark = DownloadMark()
+        if (download.mark.parts == 0) download.selectedRange = actual.first..(original?.last ?: actual.last)
+        download.quality = chosen.name
+        download.totalMillis = selected.millis
+        download.extension = extension
+        range.complete(actual)
         val header = init?.let { bytes(it) }
         val mark = download.mark
         download.bytes = if (mark.parts == 0) 0 else mark.bytes
@@ -701,7 +717,9 @@ internal class TwitchDownloadStore(private val file: Path = LocalData.path("twit
                 put("item", helixItemJson(download.item))
                 put("quality", download.quality)
                 put("from", download.request.from)
-                download.to?.let { put("to", it) }
+                val selected = download.selectedRange
+                (selected?.last ?: download.request.to)?.let { put("to", it) }
+                selected?.let { put("selectedStart", it.first) }
                 put("chat", download.request.chat)
                 if (download.request.wait) put("wait", true)
                 download.request.limit?.let { limit ->
@@ -749,6 +767,17 @@ internal class TwitchDownloadStore(private val file: Path = LocalData.path("twit
             bytes = mark.bytes
             savedMillis = mark.savedMillis
             totalMillis = number("total") ?: 0
+            if (item.kind == HelixKind.VIDEO) {
+                val start = number("selectedStart")
+                val end = request.to
+                // Older queues stored the requested end and the actual duration. Only a
+                // request from zero has a known segment origin without selectedStart.
+                selectedRange = when {
+                    start != null && end != null && start <= request.from && request.from < end -> start..end
+                    start == null && request.from == 0L && totalMillis > 0 -> 0L..totalMillis
+                    else -> null
+                }
+            }
             file = path("file")
             chatFile = path("chatFile")
         }

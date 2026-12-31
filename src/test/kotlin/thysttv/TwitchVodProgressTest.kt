@@ -40,6 +40,25 @@ class TwitchVodProgressTest {
         assertTrue(contents.lines()[1].matches(Regex("[0-9a-f]{64}=27000")))
     }
 
+    @Test fun historyChoosesOnlyAvailableRecordingsForThisViewer() = withStore { store, path ->
+        val first = HelixItem(HelixKind.VIDEO, video, "One", vodDurationMillis = 90_000)
+        val second = first.copy(id = "2", vodDurationMillis = null)
+        val third = first.copy(id = "3", expiresAt = 500)
+        val history = listOf(first, second, third)
+        for (item in history) assertTrue(store.save(viewer, item.id, 40_000, 90_000))
+        assertEquals(mapOf(video to 40_000L, "2" to 40_000L), store.unfinished(viewer, history, now = 500))
+        assertTrue(store.unfinished(viewer, listOf(first.copy(kind = HelixKind.CLIP), first.copy(live = true),
+            first.copy(vodDurationMillis = 41_000), first.copy(id = "bad-id"))).isEmpty())
+        assertTrue(store.unfinished(signedOutProgress, history).isEmpty())
+        assertTrue(store.unfinished(session(user = "2"), history).isEmpty())
+        assertTrue(store.unfinished(session(client = "OtherClient"), history).isEmpty())
+        assertTrue(store.clear(viewer, video))
+        assertEquals(mapOf("2" to 40_000L), store.unfinished(viewer, history))
+        Files.writeString(path, "unreadable")
+        assertTrue(store.unfinished(viewer, history).isEmpty())
+        assertEquals("unreadable", Files.readString(path))
+    }
+
     @Test fun startupUnknownDurationAndOutOfBoundsDoNotOverwrite() = withStore { store, path ->
         assertTrue(store.save(viewer, video, 37_000, 60_000))
         assertTrue(store.save(viewer, video, 0, 60_000))

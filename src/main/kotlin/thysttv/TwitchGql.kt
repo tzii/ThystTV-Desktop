@@ -333,13 +333,14 @@ internal class TwitchGql(private val post: suspend (String) -> HelixReply = { gq
     }
 
     suspend fun liveToken(login: String): PlaybackToken = token(login = login(login).content)
-    suspend fun vodToken(videoId: String): PlaybackToken = token(vod = id(videoId).content)
+    suspend fun vodToken(videoId: String, android: Boolean = false): PlaybackToken =
+        token(vod = id(videoId).content, platform = if (android) "android" else "web")
 
-    private suspend fun token(login: String = "", vod: String = ""): PlaybackToken {
+    private suspend fun token(login: String = "", vod: String = "", platform: String = "web"): PlaybackToken {
         val data = persisted("PlaybackAccessToken", "ed230aa1e33e07eebb8928504583da78a5173989fadfb1ac94be06a04f3cdbe9") {
             put("isLive", login.isNotEmpty()); put("login", login)
             put("isVod", vod.isNotEmpty()); put("vodID", vod)
-            put("platform", "web"); put("playerType", "site")
+            put("platform", platform); put("playerType", "site")
         }
         val token = data.obj(if (login.isNotEmpty()) "streamPlaybackAccessToken" else "videoPlaybackAccessToken")
             ?: throw PlaybackUnavailable(if (login.isNotEmpty()) tr("This channel isn’t available.") else tr("This video isn’t available."))

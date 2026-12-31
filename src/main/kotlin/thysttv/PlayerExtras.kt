@@ -25,6 +25,7 @@ internal fun PlayerHeaderActions(
     onWatchBack: ((Long?) -> Unit)? = null,
     onGoLive: (() -> Unit)? = null,
     onTwitchPlayer: (() -> Unit)? = null,
+    onTwitchWebsite: (() -> Unit)? = null,
     /** Opens other streams beside this one. */
     onSeveral: (() -> Unit)? = null,
     onPicture: (() -> Unit)? = null,
@@ -118,6 +119,10 @@ internal fun PlayerHeaderActions(
                 DropdownMenuItem({ Text(tr("Watch from beginning")) }, { moreOpen = false; it(null) })
             }
             onTwitchPlayer?.let { DropdownMenuItem({ Text(tr("Open in Twitch’s player")) }, { moreOpen = false; it() }) }
+            onTwitchWebsite?.let {
+                DropdownMenuItem({ Text(if (play.live) tr("Continue on Twitch for streaks and Bits") else tr("Continue on twitch.tv")) },
+                    { moreOpen = false; it() })
+            }
             HorizontalDivider()
             DropdownMenuItem(
                 text = { Text(if (view.covered) tr("Spoiler Shield active…") else tr("Spoiler Shield for channel…")) },

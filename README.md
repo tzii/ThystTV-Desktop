@@ -62,7 +62,11 @@ Your own Client ID works too: register a **Public** application in the [Twitch d
 
 Voting, predictions and Channel Points exist only on Twitch's own pages. **Twitch chat** opens that page in a window of its own, where you sign in to Twitch itself. This is separate from the sign-in above. The window stays signed in until you choose **Forget it** in **Settings**; the app doesn't read or use that sign-in, except to open Twitch's own pages.
 
-Twitch's own player can be used while signed in, through the WebView2 runtime that Windows includes. A folder you sync yourself can carry the position in recordings between devices; see [SHARED-VOD-QA.md](SHARED-VOD-QA.md).
+In **History**, choose **Continue watching** to filter to unfinished recordings on this PC. The times belong to the current account or the signed-out profile. Shielded videos stay out of the filter. Open a card normally to resume.
+
+The player menu can open a recording at the current second on twitch.tv or in Twitch’s player through WebView2. Check which account is signed in there. For live streams, **Continue on Twitch for streaks and Bits** opens the channel. The chat sidebar can show your last shared streak and Cheer while those messages are visible. Only Twitch can confirm credit or a balance.
+
+To switch between Android and Windows, copy a timed Twitch link. Desktop also supports a [folder you sync yourself](SHARED-VOD-QA.md) between compatible installations. The public Android 1.9.2 build has no folder picker for this format.
 
 ## What leaves your PC
 

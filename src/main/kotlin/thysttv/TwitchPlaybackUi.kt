@@ -69,7 +69,41 @@ internal data class TwitchWatchSelection(
     val target: TwitchWatchTarget,
     val explicitStartMs: Long? = null,
     val returnLive: HelixItem? = null,
-)
+    val shareProgress: Boolean = explicitStartMs == null,
+    val suppressResume: Boolean = false,
+) {
+    // An imported timestamp opts out for this viewing. Switching players keeps sharing progress.
+    val allowsFolder get() = target.kind == TwitchWatchTarget.Kind.Video && returnLive == null &&
+        !suppressResume && shareProgress
+
+    inline fun startPosition(pending: Long?, observed: Long?, page: Boolean, saved: () -> Long): Long? = when {
+        suppressResume || target.kind == TwitchWatchTarget.Kind.Live -> null
+        returnLive != null -> observed ?: explicitStartMs
+        page -> pickTwitchVodPageStart(pending, observed, saved)
+        else -> pending ?: saved()
+    }
+}
+
+/** Keep the last known positive clock on failure. Zero is also valid once the player is ready. */
+internal fun recordingReloadStart(requestStart: Long, loaded: Boolean, ready: Boolean, position: Long?) =
+    position?.takeIf { loaded && (it > 0 || (it == 0L && ready)) } ?: requestStart
+
+/** A reload has its own start, even while the player still reports the previous request's clock. */
+internal fun recordingHandoffClock(requestStart: Long, loaded: Boolean, ready: Boolean, position: Long?) =
+    position?.takeIf { loaded && ready } ?: requestStart
+
+/** Snapshot the recording clock before the native player is torn down. It can differ from mpv's
+ * clock where the playlist has gaps. A live buffer has no portable video timestamp. */
+internal fun TwitchPlay.handoffPosition(recordingMs: Long?, hidden: Boolean): Long? {
+    if (!recording || hidden) return null
+    return (recordingMs ?: startMillis)?.takeIf { it in 0..TWITCH_MAX_RESUME_MS }
+}
+
+internal fun TwitchPlay.watchSelection(recordingMs: Long?, hidden: Boolean): TwitchWatchSelection? {
+    val target = TwitchWatchTarget.from(item) ?: return null
+    return TwitchWatchSelection(item, target, handoffPosition(recordingMs, hidden), returnLive,
+        shareProgress = sharesPosition, suppressResume = hidden)
+}
 
 internal enum class TwitchPlayerPhase {
     Opening, PlayerReady, Playing, Paused, Ended, Blocked, Failed, Closed
@@ -298,7 +332,7 @@ internal fun TwitchPlaybackUi(
     var folderBusy by remember(selection) { mutableStateOf(false) }
     var playerDuration by remember(selection) { mutableStateOf<Long?>(null) }
     var initialPosition by remember(selection) { mutableLongStateOf(0L) }
-    var ignoreFolder by remember(selection) { mutableStateOf(selection.explicitStartMs != null) }
+    var ignoreFolder by remember(selection) { mutableStateOf(!selection.allowsFolder) }
     var acceptedFolderOffer by remember(selection) { mutableStateOf(false) }
     val hasChat = live && "user:read:chat" in user.scopes && selection.item.broadcasterId.isNotBlank()
 
@@ -330,21 +364,14 @@ internal fun TwitchPlaybackUi(
             resumes.gate.withLock {
                 val vod = !live
                 val video = selection.target.value
-                val maySync = vod && !isCatchUp && !fullPage && !ignoreFolder && !settings.spoilerShield
+                val maySync = !fullPage && !ignoreFolder && !settings.spoilerShield
                 val use = if (maySync && resumes.permitsFolder(user)) {
                     withContext(Dispatchers.IO) { resumes.folder.useFor(user.userId) }
                 } else null
                 val journal = use?.journal
-                val from = when {
-                    resetResult != null -> 0L
-                    fullPage -> pickTwitchVodPageStart(pendingStart, latestPosition) {
-                        withContext(Dispatchers.IO) { resumes.store.positionFor(user, video) }
-                    }
-                    pendingStart != null -> pendingStart ?: 0L
-                    isCatchUp -> latestPosition ?: selection.explicitStartMs ?: 0L
-                    vod -> withContext(Dispatchers.IO) { resumes.store.positionFor(user, video) }
-                    else -> 0L
-                }
+                val from = if (resetResult != null) 0L else selection.startPosition(pendingStart, latestPosition, fullPage) {
+                    withContext(Dispatchers.IO) { resumes.store.positionFor(user, video) }
+                } ?: 0L
                 playerDuration = null
                 initialPosition = from
                 folderOffer = null
@@ -441,9 +468,9 @@ internal fun TwitchPlaybackUi(
             onOpenBrowser = {
                 scope.launch {
                     browserError = !(destination?.let {
-                        val start = if (isCatchUp) (latestPosition ?: selection.explicitStartMs) else if (!live) pickTwitchVodPageStart(
-                            if (reset != null) 0L else pendingStart, latestPosition
-                        ) { withContext(Dispatchers.IO) { resumes.store.positionFor(user, it.id) } } else null
+                        val start = selection.startPosition(if (reset != null) 0L else pendingStart, latestPosition, page = true) {
+                            withContext(Dispatchers.IO) { resumes.store.positionFor(user, it.id) }
+                        }
                         host.openBrowser(it, start)
                     } ?: browseTwitch(selection.target.url))
                     if (!browserError) onBack()

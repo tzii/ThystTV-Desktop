@@ -19,6 +19,79 @@ import kotlinx.coroutines.sync.withLock
 
 @OptIn(ExperimentalComposeUiApi::class)
 class TwitchPlaybackUiTest {
+    @Test fun nativeHandoffCarriesTheCurrentRecordingClockAndCatchUpContext() {
+        val play = TwitchPlay(video, startMillis = 45_000, returnLive = stream)
+        val moved = assertNotNull(play.watchSelection(130_500, hidden = false))
+        assertEquals(130_500L, moved.explicitStartMs)
+        assertEquals(stream, moved.returnLive)
+        assertEquals("https://www.twitch.tv/videos/12345", moved.target.url.url)
+        assertEquals(0L, play.handoffPosition(0, hidden = false))
+        assertEquals(45_000L, play.handoffPosition(null, hidden = false))
+        assertNull(play.handoffPosition(130_500, hidden = true))
+        assertNull(play.handoffPosition(-1, hidden = false))
+        assertNull(play.handoffPosition(Long.MAX_VALUE, hidden = false))
+        assertNull(TwitchPlay(stream).watchSelection(45_000, hidden = false)?.explicitStartMs)
+        assertNull(TwitchPlay(video.copy(id = "123?token=bad")).watchSelection(0, hidden = false))
+    }
+
+    @Test fun aShieldedHandoffCannotRecoverATimestampFromAnyResumeSource() {
+        val play = TwitchPlay(video, startMillis = 45_000)
+        val hidden = assertNotNull(play.watchSelection(130_500, hidden = true))
+        assertTrue(hidden.suppressResume)
+        assertFalse(hidden.allowsFolder)
+        assertNull(hidden.explicitStartMs)
+        for (page in listOf(false, true)) {
+            assertNull(hidden.startPosition(null, null, page) { error("must not read the local checkpoint") })
+            assertNull(hidden.startPosition(null, 95_000, page) { error("must not read the local checkpoint") })
+        }
+        val normal = TwitchWatchSelection(video, hidden.target)
+        assertEquals(95_000L, normal.startPosition(null, null, page = false) { 95_000L })
+    }
+
+    @Test fun continuingFromNativeKeepsFolderWritesButUsesTheChosenStart() {
+        for (at in listOf(0L, 65_000L)) {
+            val selection = assertNotNull(TwitchPlay(video).watchSelection(at, hidden = false))
+            assertTrue(selection.allowsFolder)
+            assertEquals(at, selection.startPosition(selection.explicitStartMs, null, false) { error("stale save") })
+        }
+        val catchUp = assertNotNull(TwitchPlay(video, returnLive = stream).watchSelection(65_000, hidden = false))
+        assertFalse(catchUp.allowsFolder)
+        assertEquals(75_000L, catchUp.startPosition(null, 75_000, false) { error("stale save") })
+    }
+
+    @Test fun reloadingUsesTheNewRequestStartUntilItsClockIsReady() {
+        val original = TwitchPlay(video, startMillis = 45_000)
+        fun start(loaded: Boolean, ready: Boolean, position: Long?) = original.watchSelection(
+            recordingHandoffClock(130_500, loaded, ready, position), hidden = false)?.explicitStartMs
+        assertEquals(130_500L, start(false, true, 12_000))
+        assertEquals(130_500L, start(true, false, 12_000))
+        assertEquals(130_500L, start(true, true, null))
+        assertEquals(131_000L, start(true, true, 131_000))
+        assertEquals(0L, start(true, true, 0))
+    }
+
+    @Test fun pausedAtZeroSurvivesAQualityReloadAndImmediateHandoff() {
+        val resume = 45 * 60_000L
+        val reload = recordingReloadStart(resume, loaded = true, ready = true, position = 0L)
+        assertEquals(0L, reload)
+        val current = recordingHandoffClock(reload, loaded = false, ready = false, position = resume)
+        assertEquals(0L, TwitchPlay(video).watchSelection(current, hidden = false)?.explicitStartMs)
+        assertEquals(resume, recordingReloadStart(resume, loaded = false, ready = true, position = 0L))
+        assertEquals(resume, recordingReloadStart(resume, loaded = true, ready = false, position = 0L))
+        assertEquals(30_000L, recordingReloadStart(resume, loaded = true, ready = false, position = 30_000L))
+    }
+
+    @Test fun webHandoffUsesTheSelectedMomentWithoutAnAccountOrMediaUrl() = runBlocking {
+        val urls = mutableListOf<String>()
+        val browser = TwitchEmbedHost(browser = { urls.add(it.toString()) })
+        val target = assertNotNull(TwitchEmbedTarget.from(video))
+        assertTrue(browser.openBrowser(target, TwitchPlay(video).handoffPosition(130_500, false)))
+        assertTrue(browser.openBrowser(target, TwitchPlay(video).handoffPosition(0, false)))
+        assertTrue(browser.openBrowser(target, TwitchPlay(video).handoffPosition(130_500, true)))
+        assertEquals(listOf("https://www.twitch.tv/videos/12345?t=130s",
+            "https://www.twitch.tv/videos/12345?t=0s", "https://www.twitch.tv/videos/12345"), urls)
+    }
+
     @Test fun firstPartyVodStartUsesExplicitZeroThenObservedThenLocal() {
         assertEquals(0L, pickTwitchVodPageStart(0L, 15_000L) { error("must not read save") })
         assertEquals(8_000L, pickTwitchVodPageStart(null, 8_000L) { error("must not read save") })

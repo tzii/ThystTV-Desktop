@@ -53,6 +53,8 @@ internal data class TwitchPlay(
 
     /** Only an ordinary video keeps a resume point. A rewound live stream would leave a misleading one. */
     val keepsPosition get() = item.kind == HelixKind.VIDEO && returnLive == null
+    /** A timestamp imported from a link, including zero, stays local for this viewing. */
+    val sharesPosition get() = keepsPosition && startMillis == null
 
     fun asItem() = DemoItem(
         if (live) "twitch-live" else if (clip) "twitch-clip" else "twitch-video",
@@ -759,6 +761,7 @@ internal fun NativeTwitchChat(
             } },
             assets = assets, people = people, me = session?.login, composing = composing.takeIf { writer != null },
             moderator = rememberModerator(writer, item.broadcasterId),
+            viewerId = session?.userId, roomId = item.broadcasterId,
             replay = !play.live || rewound,
         ) }
     }

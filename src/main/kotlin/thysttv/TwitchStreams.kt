@@ -1,5 +1,6 @@
 package thysttv
 
+import kotlinx.coroutines.withTimeoutOrNull
 import kotlinx.serialization.json.*
 import java.net.URI
 import kotlin.random.Random
@@ -96,19 +97,40 @@ internal class TwitchStreams(
             // With a status, the proxy worked and Twitch itself refused.
             try { proxiedGql(route).liveToken(login) } catch (e: HelixException) { throw if (e.status == null) PlaybackUnavailable(PROXY_FAILED) else e }
         } else gql.liveToken(login)
-        return LiveSource(playlist("api/v2/channel/hls/${login.lowercase()}", token, "fast_bread=true", live = true, route.takeIf { settings.proxyPlaylist }))
+        return LiveSource(playlist("api/v2/channel/hls/${login.lowercase()}", token, "fast_bread=true", live = true, route.takeIf { settings.proxyPlaylist }).qualities)
     }
 
     /** Whether an ad is in what [quality] plays right now. */
     suspend fun adIn(quality: TwitchQuality): Boolean =
         try { get(URI(quality.url)).let { it.status == 200 && hasAd(it.body) } } catch (_: java.io.IOException) { false } catch (_: HelixException) { false }
 
-    suspend fun video(videoId: String): List<TwitchQuality> =
-        playlist("vod/v2/$videoId", gql.vodToken(videoId), "include_unavailable=true", live = false)
+    suspend fun video(videoId: String): List<TwitchQuality> {
+        suspend fun master(android: Boolean) =
+            playlist("vod/v2/$videoId", gql.vodToken(videoId, android), "include_unavailable=true", live = false)
+
+        // Some progressive VoD masters expose only the first 30 seconds to an HLS player.
+        // As on Android, try the other rendition once, signed out and only after a playable
+        // answer. A refusal on the first request must reach the viewer unchanged.
+        val first = master(android = false)
+        if (!first.weaver) return first.qualities
+        val alternative = withTimeoutOrNull(3_500) {
+            try {
+                master(android = true)
+            } catch (_: PlaybackUnavailable) {
+                null
+            } catch (_: HelixException) {
+                null
+            }
+        }
+        return alternative?.takeUnless { it.weaver || it.qualities.all { quality -> quality.audioOnly } }
+            ?.qualities ?: first.qualities
+    }
 
     suspend fun clip(slug: String): List<TwitchQuality> = gql.clipQualities(slug)
 
-    private suspend fun playlist(path: String, token: PlaybackToken, extra: String, live: Boolean, through: ProxyRoute? = null): List<TwitchQuality> {
+    private class Master(val qualities: List<TwitchQuality>, val weaver: Boolean)
+
+    private suspend fun playlist(path: String, token: PlaybackToken, extra: String, live: Boolean, through: ProxyRoute? = null): Master {
         val reply = try {
             val uri = URI("https://usher.ttvnw.net/$path.m3u8?allow_source=true&allow_audio_only=true&$extra" +
                 "&p=${Random.nextInt(9_999_999)}&supported_codecs=h264&sig=${encode(token.signature)}&token=${encode(token.value)}")
@@ -117,7 +139,10 @@ internal class TwitchStreams(
             throw PlaybackUnavailable(if (through == null) tr("Couldn’t reach Twitch. Check your connection and retry.") else PROXY_FAILED)
         }
         if (reply.status != 200) throw refusal(reply, live)
-        return parseQualities(reply.body).ifEmpty { throw PlaybackUnavailable(tr("Twitch returned no playable quality.")) }
+        val qualities = parseQualities(reply.body).ifEmpty { throw PlaybackUnavailable(tr("Twitch returned no playable quality.")) }
+        val weaver = !live && (reply.body.contains("weaver_cluster", ignoreCase = true) ||
+            reply.body.contains("elastic-weaver", ignoreCase = true))
+        return Master(qualities, weaver)
     }
 
     private fun refusal(reply: HelixReply, live: Boolean): PlaybackUnavailable {
