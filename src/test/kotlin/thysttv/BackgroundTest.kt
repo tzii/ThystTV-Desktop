@@ -155,7 +155,7 @@ class AlwaysRecordTest {
         assertEquals(0, look())
     }
 
-    @Test fun cappedHistoryCannotEvictTheDiskGuardForAnOngoingRecording() = runBlocking {
+    @Test fun cappedHistoryCannotEvictTheDiskGuardForAnOngoingRecording() = runBlocking<Unit> {
         val guard = AlwaysRecord(downloads, { live }, {}, space = { space }, historyLimit = 2)
         live = listOf(stream("1"))
         val own = guard.look(listOf(alpha), "best", folder).single()
