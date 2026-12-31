@@ -509,6 +509,7 @@
 "Audio only": "Hanya audio",
 "Chat only": "Hanya chat",
 "Back to library": "Kembali ke pustaka",
+"Low disk space. Restart playback to return to live with rewind in memory.": "Ruang disk hampir habis. Mulai ulang pemutaran untuk kembali ke siaran langsung dan menggunakan RAM untuk putar mundur.",
 "Restart playback": "Mulai ulang pemutaran",
 "Unmute stream": "Bunyikan siaran",
 "Mute stream": "Bisukan siaran",

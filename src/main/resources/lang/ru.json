@@ -509,6 +509,7 @@
 "Audio only": "Только звук",
 "Chat only": "Только чат",
 "Back to library": "Назад в библиотеку",
+"Low disk space. Restart playback to return to live with rewind in memory.": "На диске мало места. Перезапустите воспроизведение, чтобы вернуться к прямому эфиру. Для перемотки будет использоваться оперативная память.",
 "Restart playback": "Перезапустить воспроизведение",
 "Unmute stream": "Включить звук эфира",
 "Mute stream": "Выключить звук эфира",

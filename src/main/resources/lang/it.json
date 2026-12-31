@@ -509,6 +509,7 @@
 "Audio only": "Solo audio",
 "Chat only": "Solo chat",
 "Back to library": "Torna alla libreria",
+"Low disk space. Restart playback to return to live with rewind in memory.": "Spazio su disco insufficiente. Riavvia la riproduzione per tornare alla diretta. Il riavvolgimento userà la RAM.",
 "Restart playback": "Riavvia la riproduzione",
 "Unmute stream": "Riattiva l’audio dello stream",
 "Mute stream": "Disattiva l’audio dello stream",

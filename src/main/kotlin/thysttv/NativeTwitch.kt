@@ -86,10 +86,12 @@ internal data class LiveWindow(
     val wentBack: Boolean = false,
     /** False when the player didn't say how far it has loaded. */
     val valid: Boolean = true,
+    /** mpv can still report the old position while it is seeking. */
+    val seekPending: Boolean = false,
 ) {
     val availableMillis get() = (endMillis - startMillis).coerceAtLeast(0)
     val behindMillis get() = (endMillis - positionMillis).coerceIn(0, availableMillis)
-    val atLive get() = behindMillis < AT_LIVE && !wentBack
+    val atLive get() = behindMillis < AT_LIVE && !wentBack && !seekPending
 
     /** Whether the chat follows the video. [before] says whether it did until now, so that it doesn't go back and forth near the end. */
     fun rewound(before: Boolean): Boolean = if (before) wentBack || behindMillis >= LiveChatRewind.EXIT_REWIND_MS else !atLive
@@ -115,6 +117,8 @@ internal class LiveTimeline(private val clock: () -> Long = { System.nanoTime() 
     private var lastAt = 0L
     private var sought = -1L
     private var soughtAt = 0L
+    var seekPending = false
+        private set
     private var newest = 0L
     private var wentBack = false
     private val openedAt = clock()
@@ -123,26 +127,30 @@ internal class LiveTimeline(private val clock: () -> Long = { System.nanoTime() 
     fun seeking(target: Long) {
         sought = target
         soughtAt = clock()
+        seekPending = true
         wentBack = target < newest - LiveWindow.CAUGHT_UP
     }
 
-    /** [state] is mpv's `demuxer-cache-state`. */
-    fun update(state: String?, position: Long): LiveWindow {
+    /** [state] is mpv's `demuxer-cache-state`. [seeking] is null when mpv gives no seek status. */
+    fun update(state: String?, position: Long, seeking: Boolean? = null): LiveWindow {
         val now = clock()
+        val expected = sought >= 0 && abs(position - sought) < SEEK_SLACK
+        // The position can land before mpv knows the cache end. An invalid window still holds disk trimming.
+        // A refused seek never lands. Give mpv time to start before trusting an idle reading.
+        if (expected || (seeking == false && now - soughtAt >= SEEK_START_GRACE)) seekPending = false
+        // Keep recognizing short jumps for a while, but time alone never confirms a landing.
+        if (!seekPending && now - soughtAt > 10_000) sought = -1
         if (last < 0) sectionStart = position
         else {
-            val expected = sought >= 0 && abs(position - sought) < SEEK_SLACK
             if (!expected && (position < last - JITTER || position > last + (now - lastAt) * 2 + SEEK_SLACK)) {
                 sectionStart = position
                 wentBack = false
             }
-            // Being near the target doesn't mean the seek is done: the position being left can be near it too.
-            if (now - soughtAt > 10_000) sought = -1
         }
         last = position
         lastAt = now
         val root = try { state?.let(Json::parseToJsonElement) as? JsonObject } catch (_: IllegalArgumentException) { null }
-            ?: return LiveWindow(position, position, position, wentBack, valid = false)
+            ?: return LiveWindow(position, position, position, wentBack, valid = false, seekPending = seekPending)
         fun JsonObject.millis(key: String) = (get(key) as? JsonPrimitive)?.doubleOrNull?.let { (it * 1000).toLong() }
         val range = (root["seekable-ranges"] as? JsonArray).orEmpty().mapNotNull { it as? JsonObject }
             .filter { (it.millis("start") ?: Long.MAX_VALUE) <= position }.maxByOrNull { it.millis("start") ?: 0 }
@@ -153,15 +161,15 @@ internal class LiveTimeline(private val clock: () -> Long = { System.nanoTime() 
         val end = (root.millis("cache-end") ?: range?.millis("end"))?.takeIf { it - position in 0..now - openedAt + PLAYLIST }
         if (end != null) {
             newest = end
-            // Right after a seek the player still reports the place it is leaving.
-            if (now - soughtAt > 3_000 && end - position < LiveWindow.CAUGHT_UP) wentBack = false
+            if (!seekPending && now - soughtAt > 3_000 && end - position < LiveWindow.CAUGHT_UP) wentBack = false
         }
-        return LiveWindow(start, end ?: position, position, wentBack, valid = end != null)
+        return LiveWindow(start, end ?: position, position, wentBack, valid = end != null, seekPending = seekPending)
     }
 
     private companion object {
         const val JITTER = 1_500L
         const val SEEK_SLACK = 5_000L
+        const val SEEK_START_GRACE = 1_000L
         /** More than Twitch lists when a stream is opened. */
         const val PLAYLIST = 60_000L
     }
@@ -236,12 +244,35 @@ internal class TwitchMedia(
     val rewinds: Boolean get() = play.live && window.availableMillis >= 20_000
     var chapters by mutableStateOf<List<TwitchChapter>>(emptyList())
     var previews by mutableStateOf<SeekPreviews?>(null)
+    fun seekPreviews(spoilers: SpoilerView?) = previews?.takeUnless { spoilers?.thumbnail == true }
     /** Whether captions came with the picture so far. */
     var captioned by mutableStateOf(false)
-    private val timeline = LiveTimeline()
+    private var timeline = LiveTimeline(clock)
     private val recording = RecordingClock(clock)
     /** Where a live stream is kept for rewinding, if not only in memory. */
     var disk: RewindDisk? = null
+        set(value) {
+            if (field !== value) field?.close()
+            field = value
+        }
+    private var memoryOnly = false
+    var waitingForRestart = false
+        private set
+    fun rewindKeep(preferred: RewindKeep) = if (memoryOnly) RewindKeep.Memory else preferred
+
+    enum class DiskFallback { ReloadLive, WaitForRestart }
+
+    /** mpv only changes its cache on the next load. Keep the preference for the next stream. */
+    fun diskFallback(playingVideo: Boolean): DiskFallback? {
+        if (disk?.needsMemory != true) return null
+        val resume = playingVideo && window.valid && window.atLive
+        disk = null
+        memoryOnly = true
+        waitingForRestart = !resume
+        window = LiveWindow()
+        return if (resume) DiskFallback.ReloadLive else DiskFallback.WaitForRestart
+    }
+
     private var gaps: RecordingGaps? = null
     private var jump: Job? = null
     private val reached = MutableStateFlow(0L)
@@ -292,8 +323,11 @@ internal class TwitchMedia(
     fun forgetAvoided() { avoided.clear() }
 
     fun follow(handle: MPVHandle, positionMillis: Long) {
+        val seeking = if (timeline.seekPending) handle.getPropertyBooleanOrNull("seeking") else null
+        // MediaMP's last published position can predate the seek even when mpv has finished it.
+        val landed = if (seeking == false) handle.getPropertyDoubleOrNull("time-pos")?.let { (it * 1000).toLong() } else null
         val state = handle.getPropertyString("demuxer-cache-state")
-        val loaded = timeline.update(state, positionMillis)
+        val loaded = timeline.update(state, landed ?: positionMillis, seeking)
         window = disk?.follow(clock(), RewindDisk.written(state), loaded) ?: loaded
     }
 
@@ -310,6 +344,8 @@ internal class TwitchMedia(
         maxOf(playerMillis ?: 0, (play.item.vodDurationMillis ?: 0) + if (play.returnLive != null) clock() - openedAt else 0)
 
     fun opened(startMillis: Long) {
+        waitingForRestart = false
+        if (play.live) timeline = LiveTimeline(clock)
         jump?.cancel()
         recording.sent(startMillis)
         reached.value = startMillis
@@ -317,6 +353,7 @@ internal class TwitchMedia(
 
     /** Stops any in-flight seek landing coroutine so it cannot touch a closed player handle. */
     fun close() {
+        disk = null
         jump?.cancel()
         jump = null
     }

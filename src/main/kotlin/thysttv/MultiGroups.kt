@@ -225,6 +225,7 @@ internal class MultiGroupLauncher(
     private val resolve: suspend (MultiGroup) -> List<HelixItem>,
     private val onOpenSingle: (HelixItem) -> Unit,
     private val onOpenMulti: (List<HelixItem>) -> Unit,
+    private val canOpen: () -> Boolean = { true },
 ) {
     var launchingId by mutableStateOf<String?>(null)
         private set
@@ -247,6 +248,7 @@ internal class MultiGroupLauncher(
     }
 
     fun launch(group: MultiGroup, onOpened: () -> Unit = {}) {
+        if (!canOpen()) return
         val run = ++serial
         job?.cancel()
         notice = null
@@ -255,7 +257,7 @@ internal class MultiGroupLauncher(
         job = scope.launch {
             try {
                 val live = resolve(group)
-                if (serial != run) return@launch
+                if (serial != run || !canOpen()) return@launch
                 when (val result = classifyGroupLaunch(group, live)) {
                     is GroupLaunchResult.NoneLive -> notice = tr("None of the channels in “{0}” are live right now.", group.name)
                     is GroupLaunchResult.SingleLive -> {
@@ -281,6 +283,7 @@ internal class MultiGroupLauncher(
     }
 
     fun openSelected(streams: List<HelixItem>) {
+        if (!canOpen()) return
         pickingLive = null
         notice = null
         val chosen = streams.filter { it.live && it.login.isNotBlank() }.distinctBy { it.login.lowercase() }.take(MULTI_MOST)

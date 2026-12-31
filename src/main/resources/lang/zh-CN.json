@@ -509,6 +509,7 @@
 "Audio only": "仅音频",
 "Chat only": "仅聊天",
 "Back to library": "返回媒体库",
+"Low disk space. Restart playback to return to live with rewind in memory.": "磁盘空间不足。重新播放即可返回直播，回看将使用内存缓存。",
 "Restart playback": "重新开始播放",
 "Unmute stream": "取消直播静音",
 "Mute stream": "直播静音",

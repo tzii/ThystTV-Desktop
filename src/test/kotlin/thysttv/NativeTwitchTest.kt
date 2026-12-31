@@ -76,6 +76,41 @@ class NativeTwitchTest {
         assertEquals(LiveWindow(7_200_000, 7_220_000, 7_211_000), timeline.update(state, 7_211_000))
     }
 
+    @Test fun aDeclinedSeekReturnsToLiveAfterMpvReportsIdle() {
+        var now = 0L
+        val timeline = LiveTimeline { now }
+        timeline.update(cache(0, 4), 0)
+        now = 40_000
+        timeline.update(cache(0, 44), now)
+        timeline.seeking(0)
+        now += 100
+        assertTrue(timeline.update(cache(0, 44), now, seeking = false).seekPending, "A poll can beat the command")
+        now = 44_000
+        val declined = timeline.update(cache(4, 48), now, seeking = false)
+        assertFalse(declined.seekPending)
+        assertTrue(declined.atLive)
+        assertFalse(declined.rewound(before = true))
+    }
+
+    @Test fun aSeekCanLandBeforeTheCacheEndIsKnown() {
+        var now = 0L
+        val timeline = LiveTimeline { now }
+        timeline.update(cache(0, 4), 0)
+        now = 40_000
+        timeline.update(cache(0, 44), now)
+        timeline.seeking(10_000)
+        now += 500
+        val landed = timeline.update(null, 10_100)
+        assertFalse(landed.valid)
+        assertFalse(landed.seekPending)
+        now += 8_000
+        val resumed = timeline.update(cache(0, 52), 18_100)
+        assertTrue(resumed.valid)
+        assertFalse(resumed.seekPending, "The position is now beyond the landing tolerance")
+        assertFalse(resumed.atLive)
+        assertEquals(0L, resumed.startMillis)
+    }
+
     @Test fun goingBackALittleIsNotLiveUntilTheViewerReturnsOrCatchesUp() {
         var now = 0L
         val timeline = LiveTimeline { now }
@@ -224,14 +259,50 @@ class NativeTwitchTest {
     private class GuestGateway : TwitchGateway {
         val pages = mutableListOf<CatalogPage>()
         var found: HelixItem? = null
+        var resolveGate: CompletableDeferred<Unit>? = null
         var recording: TwitchRecording? = null
         override suspend fun login(client: String, readChat: Boolean, writeChat: Boolean, moderate: Boolean): TwitchSession = error("not used")
         override suspend fun validate(session: TwitchSession) = session
         override suspend fun revoke(session: TwitchSession) = Unit
         override suspend fun list(session: TwitchSession, page: CatalogPage): List<HelixItem> = error("needs an account")
         override suspend fun browse(page: CatalogPage, follows: List<HelixItem>, after: String?): CatalogRows { pages += page; return CatalogRows(follows) }
-        override suspend fun resolve(link: TwitchLink) = found
+        override suspend fun resolve(link: TwitchLink): HelixItem? {
+            resolveGate?.await()
+            return found
+        }
         override suspend fun recording(item: HelixItem) = recording
+    }
+
+    @Test fun hidingOrChangingPlayersWhileResolvingALinkCancelsOnlyItsAutoplay() {
+        val scope = CoroutineScope(SupervisorJob() + Dispatchers.Unconfined)
+        try {
+            val gateway = GuestGateway().apply { found = video }
+            val state = TwitchAccountState(scope, gateway, "")
+            state.query = "https://www.twitch.tv/videos/42"
+            fun resolving(): CompletableDeferred<Unit> {
+                val gate = CompletableDeferred<Unit>()
+                gateway.resolveGate = gate
+                state.search()
+                assertTrue(state.loading)
+                return gate
+            }
+            val hidden = resolving()
+            state.stopWatching()
+            hidden.complete(Unit)
+            assertNull(state.nativePlay)
+            assertFalse(state.loading)
+            assertEquals(listOf(video), state.rows)
+            val replaced = resolving()
+            assertTrue(state.play(stream))
+            replaced.complete(Unit)
+            assertEquals(stream, state.nativePlay?.item)
+            state.several = stream
+            state.stopWatching()
+            assertNull(state.nativePlay)
+            assertNull(state.several)
+            resolving().complete(Unit)
+            assertEquals(video, state.nativePlay?.item, "A new search can still play")
+        } finally { scope.cancel() }
     }
 
     @Test fun browsingPlayingAndFollowingWorkWithoutAnAccount() = runBlocking {

@@ -7,11 +7,111 @@ import com.sun.jna.ptr.IntByReference
 import java.nio.file.Files
 import kotlin.test.Test
 import kotlin.test.assertEquals
+import kotlin.test.assertFalse
 import kotlin.test.assertNull
 import kotlin.test.assertTrue
 
 class RewindDiskTest {
     private val rate = 1_000L // bytes a millisecond
+    private val gib = 1024L * 1024 * 1024
+
+    @Test fun anUnknownEndStillChecksSpaceAndNeverJumpsToLive() {
+        var space = 5 * gib
+        var checks = 0
+        val disk = RewindDisk(RewindKeep.Hour.millis, freeSpace = { checks++; space }) { it() }
+        val media = TwitchMedia(TwitchPlay(HelixItem(HelixKind.STREAM, "1", "Sample", live = true)))
+        media.disk = disk
+        disk.follow(0, 0, LiveWindow(0, 80_000, 20_000))
+        space = gib / 2
+        val missing = LiveWindow(20_000, 20_000, 20_000, valid = false)
+        repeat(19) { disk.follow((it + 1) * 500L, (it + 1) * 500L * rate, missing) }
+        assertEquals(1, checks)
+        media.window = disk.follow(10_000, 10_000 * rate, missing)
+        assertEquals(2, checks)
+        assertEquals(TwitchMedia.DiskFallback.WaitForRestart, media.diskFallback(playingVideo = true))
+        assertEquals(RewindKeep.Memory, media.rewindKeep(RewindKeep.Hour))
+        assertNull(media.disk)
+        assertNull(media.diskFallback(playingVideo = true))
+        assertTrue(media.waitingForRestart)
+        media.opened(0)
+        assertFalse(media.waitingForRestart)
+        assertEquals(RewindKeep.Memory, media.rewindKeep(RewindKeep.Hour))
+    }
+
+    @Test fun diskPressureOnlyRestartsAnAlreadyPlayingLiveStream() {
+        val live = LiveWindow(0, 80_000, 76_000)
+        fun fallback(window: LiveWindow, playing: Boolean): TwitchMedia.DiskFallback? {
+            val media = TwitchMedia(TwitchPlay(HelixItem(HelixKind.STREAM, "1", "Sample", live = true)))
+            assertEquals(RewindKeep.Hour, media.rewindKeep(RewindKeep.Hour))
+            val disk = RewindDisk(RewindKeep.Hour.millis, freeSpace = { gib / 2 }) { it() }
+            media.disk = disk
+            media.window = disk.follow(0, 0, window)
+            return media.diskFallback(playing)
+        }
+        assertEquals(TwitchMedia.DiskFallback.ReloadLive, fallback(live, true))
+        assertEquals(TwitchMedia.DiskFallback.WaitForRestart, fallback(live, false))
+        assertEquals(TwitchMedia.DiskFallback.WaitForRestart, fallback(live.copy(positionMillis = 10_000), true))
+        assertEquals(TwitchMedia.DiskFallback.WaitForRestart, fallback(live.copy(seekPending = true), true))
+    }
+
+    @Test fun fallingSpaceCannotTrimThroughASeekWhileMpvStillReportsLive() {
+        var space = 5 * gib
+        var checks = 0
+        var now = 0L
+        val timeline = LiveTimeline { now }
+        // Observe the actual trim boundary without writing a gigabyte to disk.
+        val disk = RewindDisk(RewindKeep.Hour.millis, step = Long.MAX_VALUE, freeSpace = { checks++; space }) { it() }
+        fun follow(position: Long, seeking: Boolean? = null): LiveWindow {
+            val seconds = now / 1_000
+            val state = """{"cache-end":$seconds,"seekable-ranges":[{"start":0,"end":$seconds}]}"""
+            val window = disk.follow(now, now * rate, timeline.update(state, position, seeking))
+            now += 1_000
+            return window
+        }
+        repeat(1_200) { follow((now - 4_000).coerceAtLeast(0)) }
+        val target = 600_000L
+        timeline.seeking(target)
+        val before = checks
+        space = gib + gib / 2
+        repeat(12) {
+            val stale = follow(now - 4_000, seeking = if (it == 0) false else true)
+            assertTrue(stale.valid && stale.seekPending)
+            assertFalse(stale.atLive)
+            assertEquals(0L, stale.startMillis)
+        }
+        assertEquals(before + 2, checks, "Space checks continue even beyond the usual seek grace period")
+        val landed = follow(target)
+        assertFalse(landed.seekPending)
+        assertTrue(landed.startMillis in 1 until target, "Trimming resumes behind the viewer")
+        timeline.seeking(landed.target(0))
+        assertTrue(follow(target + 1_000).startMillis < target)
+        val live = follow(now - 4_000)
+        assertTrue(live.atLive)
+        assertTrue(live.startMillis > target, "Five minutes suffice once the player is back at live")
+        timeline.seeking(live.startMillis)
+        assertTrue(follow(now - 4_000, seeking = false).seekPending)
+        val declined = follow(now - 4_000, seeking = false)
+        assertFalse(declined.seekPending)
+        repeat(30) { follow(now - 4_000) }
+        assertTrue(follow(now - 4_000).startMillis > live.startMillis, "A declined seek must not hold trimming forever")
+    }
+
+    @Test fun aFailedSparseWriteCannotDisableSpaceChecks() {
+        val folder = Files.createTempDirectory("thysttv-rewind")
+        try {
+            // The folder has no mpv file, so releasing space must fail without requiring Win32.
+            var space = 4 * gib
+            val disk = RewindDisk(60_000, folder, step = 65_536, freeSpace = { space }) { it() }
+            repeat(80) {
+                val now = it * 1_000L
+                disk.follow(now, (now + 1_000) * rate, LiveWindow(0, now, now))
+            }
+            assertFalse(disk.needsMemory)
+            space = gib + gib / 2
+            disk.follow(80_000, 81_000 * rate, LiveWindow(0, 80_000, 80_000))
+            assertTrue(disk.needsMemory)
+        } finally { Files.deleteIfExists(folder) }
+    }
 
     @Test fun onlyWhatIsOlderThanTheSettingGoes() {
         val trim = RewindTrim(30 * 60_000L)
@@ -93,7 +193,7 @@ class RewindDiskTest {
         if (!Platform.isWindows()) return
         val folder = Files.createTempDirectory("thysttv-rewind")
         val file = folder.resolve("mpv-cache-abcdef.dat")
-        val disk = RewindDisk(60_000L, folder) { it() }
+        val disk = RewindDisk(60_000L, folder, freeSpace = { 4 * gib }) { it() }
         try {
             Files.newOutputStream(file).use { out ->
                 val block = ByteArray(1024 * 1024) { 7 }
