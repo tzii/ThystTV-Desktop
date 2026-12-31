@@ -334,9 +334,11 @@ class TwitchAccountUiTest {
         state.watchHandoff(zero)
         assertEquals(0L, state.watchSelection?.explicitStartMs)
         assertEquals("42", state.watchSelection?.target?.value)
+        assertFalse(assertNotNull(state.watchSelection).allowsFolder)
         val later = assertNotNull(TwitchVodHandoff.parseLink("https://www.twitch.tv/videos/42?t=1m5s"))
         state.watchHandoff(later)
         assertEquals(65_000L, state.watchSelection?.explicitStartMs)
+        assertFalse(assertNotNull(state.watchSelection).allowsFolder)
     }
 
     @Test fun aDelayedLinkCanPopulateResultsButCannotReplaceALaterHostedPlayerSelection() {

@@ -1523,9 +1523,10 @@ fun main(args: Array<String>) {
                                 isLive = twitch?.play?.live == true,
                                 headerActions = twitch?.let { media -> {
                                     val hideMoment = spoilers?.hidden ?: settings.spoilerShield
-                                    fun handoffClock() = positions?.value?.takeIf {
-                                        loadedRequestId == current.requestId && player?.state?.value?.mediaStatus == MediaStatus.Ready
-                                    }
+                                    fun handoffClock() = recordingHandoffClock(
+                                        current.startMillis, loadedRequestId == current.requestId,
+                                        player?.state?.value?.mediaStatus == MediaStatus.Ready, positions?.value,
+                                    )
                                     PlayerHeaderActions(
                                         account = twitchAccount,
                                         play = media.play,

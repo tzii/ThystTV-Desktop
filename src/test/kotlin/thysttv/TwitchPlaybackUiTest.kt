@@ -34,6 +34,42 @@ class TwitchPlaybackUiTest {
         assertNull(TwitchPlay(video.copy(id = "123?token=bad")).watchSelection(0, hidden = false))
     }
 
+    @Test fun aShieldedHandoffCannotRecoverATimestampFromAnyResumeSource() {
+        val play = TwitchPlay(video, startMillis = 45_000)
+        val hidden = assertNotNull(play.watchSelection(130_500, hidden = true))
+        assertTrue(hidden.suppressResume)
+        assertFalse(hidden.allowsFolder)
+        assertNull(hidden.explicitStartMs)
+        for (page in listOf(false, true)) {
+            assertNull(hidden.startPosition(null, null, page) { error("must not read the local checkpoint") })
+            assertNull(hidden.startPosition(null, 95_000, page) { error("must not read the local checkpoint") })
+        }
+        val normal = TwitchWatchSelection(video, hidden.target)
+        assertEquals(95_000L, normal.startPosition(null, null, page = false) { 95_000L })
+    }
+
+    @Test fun continuingFromNativeKeepsFolderWritesButUsesTheChosenStart() {
+        for (at in listOf(0L, 65_000L)) {
+            val selection = assertNotNull(TwitchPlay(video).watchSelection(at, hidden = false))
+            assertTrue(selection.allowsFolder)
+            assertEquals(at, selection.startPosition(selection.explicitStartMs, null, false) { error("stale save") })
+        }
+        val catchUp = assertNotNull(TwitchPlay(video, returnLive = stream).watchSelection(65_000, hidden = false))
+        assertFalse(catchUp.allowsFolder)
+        assertEquals(75_000L, catchUp.startPosition(null, 75_000, false) { error("stale save") })
+    }
+
+    @Test fun reloadingUsesTheNewRequestStartUntilItsClockIsReady() {
+        val original = TwitchPlay(video, startMillis = 45_000)
+        fun start(loaded: Boolean, ready: Boolean, position: Long?) = original.watchSelection(
+            recordingHandoffClock(130_500, loaded, ready, position), hidden = false)?.explicitStartMs
+        assertEquals(130_500L, start(false, true, 12_000))
+        assertEquals(130_500L, start(true, false, 12_000))
+        assertEquals(130_500L, start(true, true, null))
+        assertEquals(131_000L, start(true, true, 131_000))
+        assertEquals(0L, start(true, true, 0))
+    }
+
     @Test fun webHandoffUsesTheSelectedMomentWithoutAnAccountOrMediaUrl() = runBlocking {
         val urls = mutableListOf<String>()
         val browser = TwitchEmbedHost(browser = { urls.add(it.toString()) })
