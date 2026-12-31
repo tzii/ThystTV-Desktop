@@ -88,7 +88,10 @@ internal class TwitchDownload(val id: String, val request: DownloadRequest, targ
 
     @Synchronized
     internal fun stopRecording(reason: String? = null) {
-        if (!live || !active || recordingEnded || stop.isCompleted) return
+        if (!live || !active || stop.isCompleted) return
+        // A late disk probe cannot explain a natural end. Stop is still offered until
+        // the file move finishes, and the viewer can still veto an automatic retry.
+        if (reason != null && (recordingEnded || limitReached)) return
         // Completing the signal can immediately wake the worker that saves the queue.
         stopReason = reason
         if (reason != null) message = reason
@@ -97,7 +100,7 @@ internal class TwitchDownload(val id: String, val request: DownloadRequest, targ
 
     @Synchronized
     internal fun endRecording() {
-        // Close the gate before moving the file. A natural end still permits automatic retries.
+        // Called again after chat cleanup in case it replaced the winning disk warning.
         recordingEnded = true
         stopReason?.let { message = it }
     }
@@ -456,6 +459,8 @@ internal class TwitchDownloads(
                 }
                 withTimeoutOrNull(pollMillis) { download.stop.await() }
             }
+            // No more media will be written, even if closing chat takes a while.
+            download.endRecording()
         }
         chat?.cancelAndJoin()
         if (download.savedMillis == 0L) throw PlaybackUnavailable(tr("The recording stopped before anything was saved."))

@@ -120,7 +120,7 @@ class TwitchDownloadsTest {
 
     private val chatSaved = CompletableDeferred<Unit>()
     /** Says something once the first part is saved, which is what asking for the next one means. */
-    private val chat: Flow<TwitchChatState> = flow {
+    private var chat: Flow<TwitchChatState> = flow {
         while (requests["https://cdn.example/live/2.ts"] == null) delay(1)
         emit(TwitchChatState("Connected", listOf(
             TwitchChatLine("a", "9", "Bob", "hi there", null, 0xFF8800, "MOD", badges = listOf("moderator/1"))), online = true))
@@ -229,6 +229,37 @@ class TwitchDownloadsTest {
         assertEquals(12_000, download.savedMillis)
         val replay = ImportedChatReplay.open(assertNotNull(download.chatFile))
         assertEquals("hi there", replay.visible(replay.window(12_000)).single().text)
+    }
+
+    @Test fun aDiskProbeDuringChatCleanupCannotClaimANaturalEnd() = test { folder, create ->
+        val cleaning = CompletableDeferred<Unit>()
+        val release = CompletableDeferred<Unit>()
+        chat = flow {
+            try {
+                chatSaved.complete(Unit)
+                awaitCancellation()
+            } finally {
+                cleaning.complete(Unit)
+                withContext(NonCancellable) { release.await() }
+            }
+        }
+        files["https://cdn.example/hi/index.m3u8"] = { liveParts(0..0, ended = true).toByteArray() }
+        files["https://cdn.example/live/0.ts"] = afterChat { "[0]".toByteArray() }
+        var space = Long.MAX_VALUE
+        val guard = AlwaysRecord(create(null), { listOf(stream) }, {}, space = { space })
+        val recording = guard.look(listOf(assertNotNull(channelOf(stream))), "best", folder).single()
+        try {
+            cleaning.await()
+            assertEquals(DownloadStatus.Running, recording.status)
+            space = 0L
+            guard.look(emptyList(), "best", folder)
+        } finally {
+            release.complete(Unit)
+        }
+        recording.job!!.join()
+        assertEquals(DownloadStatus.Done, recording.status)
+        assertFalse(recording.stop.isCompleted)
+        assertNull(recording.message)
     }
 
     @Test fun theDiskStopReasonIsVisibleAtWakeupAndAfterRestart() = test { folder, create ->
