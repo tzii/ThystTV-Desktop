@@ -220,6 +220,57 @@ class AlwaysRecordTest {
         assertEquals(0, look())
     }
 
+    @Test fun aNaturalEndRejectsLateStopsBeforeTheFileMoveButAllowsRetry() {
+        live = listOf(stream("1"))
+        assertEquals(1, look())
+        val recording = downloads.all.single()
+        recording.endRecording()
+        space = 0L
+        look()
+        assertFalse(recording.stop.isCompleted)
+        assertNull(recording.message)
+        recording.status = DownloadStatus.Done
+        space = Long.MAX_VALUE
+        assertEquals(0, look())
+        now += AlwaysRecord.AGAIN_MS
+        assertEquals(1, look())
+    }
+
+    @Test fun aManualStopBeforeTheFileMoveStillPreventsRetry() {
+        live = listOf(stream("1"))
+        assertEquals(1, look())
+        val recording = downloads.all.single()
+        recording.status = DownloadStatus.Running
+        recording.endRecording()
+        downloads.stop(recording)
+        assertTrue(recording.stop.isCompleted)
+        assertNull(recording.message)
+        recording.status = DownloadStatus.Done
+        assertEquals(0, look())
+        now += AlwaysRecord.AGAIN_MS
+        assertEquals(0, look())
+    }
+
+    @Test fun aSlowDiskCheckCannotRelabelARecordingThatAlreadyReachedItsCap() = runBlocking {
+        val broadcast = stream("1")
+        var finish: (() -> Unit)? = null
+        val guard = AlwaysRecord(downloads, { listOf(broadcast) }, {}, space = {
+            finish?.invoke()
+            if (finish == null) Long.MAX_VALUE else 0L
+        })
+        val cap = RecordingLimit.HalfHour
+        val recording = guard.look(listOf(alpha), "best", folder, mapOf("7" to cap)).single()
+        finish = {
+            recording.mark = DownloadMark(savedMillis = cap.millis)
+            downloads.stop(recording)
+            recording.status = DownloadStatus.Done
+        }
+        assertTrue(guard.look(listOf(alpha), "best", folder).isEmpty())
+        assertTrue(recording.limitReached)
+        assertTrue(recording.stop.isCompleted)
+        assertNull(recording.message)
+    }
+
     @Test fun startsOnlyWhatCanBeSaved() {
         live = listOf(stream("1"))
         offline = true

@@ -120,7 +120,7 @@ class TwitchDownloadsTest {
 
     private val chatSaved = CompletableDeferred<Unit>()
     /** Says something once the first part is saved, which is what asking for the next one means. */
-    private val chat: Flow<TwitchChatState> = flow {
+    private var chat: Flow<TwitchChatState> = flow {
         while (requests["https://cdn.example/live/2.ts"] == null) delay(1)
         emit(TwitchChatState("Connected", listOf(
             TwitchChatLine("a", "9", "Bob", "hi there", null, 0xFF8800, "MOD", badges = listOf("moderator/1"))), online = true))
@@ -229,6 +229,59 @@ class TwitchDownloadsTest {
         assertEquals(12_000, download.savedMillis)
         val replay = ImportedChatReplay.open(assertNotNull(download.chatFile))
         assertEquals("hi there", replay.visible(replay.window(12_000)).single().text)
+    }
+
+    @Test fun aDiskProbeDuringChatCleanupCannotClaimANaturalEnd() = test { folder, create ->
+        val cleaning = CompletableDeferred<Unit>()
+        val release = CompletableDeferred<Unit>()
+        chat = flow {
+            try {
+                chatSaved.complete(Unit)
+                awaitCancellation()
+            } finally {
+                cleaning.complete(Unit)
+                withContext(NonCancellable) { release.await() }
+            }
+        }
+        files["https://cdn.example/hi/index.m3u8"] = { liveParts(0..0, ended = true).toByteArray() }
+        files["https://cdn.example/live/0.ts"] = afterChat { "[0]".toByteArray() }
+        var space = Long.MAX_VALUE
+        val guard = AlwaysRecord(create(null), { listOf(stream) }, {}, space = { space })
+        val recording = guard.look(listOf(assertNotNull(channelOf(stream))), "best", folder).single()
+        try {
+            cleaning.await()
+            assertEquals(DownloadStatus.Running, recording.status)
+            space = 0L
+            guard.look(emptyList(), "best", folder)
+        } finally {
+            release.complete(Unit)
+        }
+        recording.job!!.join()
+        assertEquals(DownloadStatus.Done, recording.status)
+        assertFalse(recording.stop.isCompleted)
+        assertNull(recording.message)
+    }
+
+    @Test fun theDiskStopReasonIsVisibleAtWakeupAndAfterRestart() = test { folder, create ->
+        files["https://cdn.example/hi/index.m3u8"] = { liveParts(0..0).toByteArray() }
+        files["https://cdn.example/live/0.ts"] = { "[0]".toByteArray() }
+        val queue = TwitchDownloadStore(folder.resolve("queue.json"))
+        val atWakeup = TwitchDownloadStore(folder.resolve("at-wakeup.json"))
+        val downloads = create(queue)
+        var space = Long.MAX_VALUE
+        val guard = AlwaysRecord(downloads, { listOf(stream) }, {}, space = { space })
+        val recording = guard.look(listOf(assertNotNull(channelOf(stream))), "best", folder).single()
+        while (recording.mark.savedMillis == 0L) delay(2)
+        // Model the fastest possible final save, before the caller of complete() resumes.
+        recording.stop.invokeOnCompletion { atWakeup.save(downloads.all) }
+        space = 0L
+        guard.look(emptyList(), "best", folder)
+        recording.job!!.join()
+        val warning = tr("The disk is almost full, so the recording ended there.")
+        assertEquals(warning, atWakeup.load().single().message)
+        val restored = create(queue).all.single()
+        assertEquals(DownloadStatus.Done, restored.status)
+        assertEquals(warning, restored.message)
     }
 
     @Test fun waitingCostsNothingAndTheExactBoundaryClosesMediaAndChat() = test { folder, create ->

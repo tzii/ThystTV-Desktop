@@ -71,7 +71,9 @@ internal class TwitchDownload(val id: String, val request: DownloadRequest, targ
     @Volatile internal var mark = DownloadMark()
     internal var extension = "ts"
     internal var job: Job? = null
-    internal var stop = CompletableDeferred<Unit>()
+    internal val stop = CompletableDeferred<Unit>()
+    private var recordingEnded = false
+    private var stopReason: String? = null
 
     /** A channel id does not identify a broadcast. Resolve it when the channel goes live. */
     @Volatile var streamId: String? = request.item.id.takeIf { request.item.kind == HelixKind.STREAM }
@@ -83,6 +85,26 @@ internal class TwitchDownload(val id: String, val request: DownloadRequest, targ
     val active get() = status == DownloadStatus.Waiting || status == DownloadStatus.Running
     /** Nothing happens until the channel goes live. */
     val idle get() = request.wait && status == DownloadStatus.Waiting
+
+    @Synchronized
+    internal fun stopRecording(reason: String? = null) {
+        if (!live || !active || stop.isCompleted) return
+        // A late disk probe cannot explain a natural end. Stop is still offered until
+        // the file move finishes, and the viewer can still veto an automatic retry.
+        if (reason != null && (recordingEnded || limitReached)) return
+        // Completing the signal can immediately wake the worker that saves the queue.
+        stopReason = reason
+        if (reason != null) message = reason
+        stop.complete(Unit)
+    }
+
+    @Synchronized
+    internal fun endRecording() {
+        // Called again after chat cleanup in case it replaced the winning disk warning.
+        recordingEnded = true
+        stopReason?.let { message = it }
+    }
+
     val fraction get() = if (live || totalMillis <= 0) null else (savedMillis.toFloat() / totalMillis).coerceIn(0f, 1f)
     val part: Path get() = target.resolveSibling("${target.fileName}.part")
     val chatPart: Path get() = target.resolveSibling("${target.fileName}.chat.part")
@@ -207,7 +229,7 @@ internal class TwitchDownloads(
     /** Pauses a download. A recording can't continue later, so it ends and keeps what it has. */
     fun stop(download: TwitchDownload) {
         if (!download.active) return
-        if (download.live) { download.stop.complete(Unit); return }
+        if (download.live) { download.stopRecording(); return }
         download.job?.cancel()
         download.status = DownloadStatus.Paused
         persist()
@@ -243,15 +265,15 @@ internal class TwitchDownloads(
         val previous = download.job
         download.status = DownloadStatus.Waiting
         download.message = null
-        download.stop = CompletableDeferred()
         persist()
         download.job = scope.launch(Dispatchers.IO) {
             val own = coroutineContext[Job]
             try {
                 previous?.cancelAndJoin()
                 Files.createDirectories(download.target.toAbsolutePath().parent)
-                if (download.live) record(download)
-                else slots.withPermit {
+                if (download.live) {
+                    try { record(download) } finally { download.endRecording() }
+                } else slots.withPermit {
                     download.status = DownloadStatus.Running
                     coroutineScope {
                         // Chat only needs the range once the video's parts are known.
@@ -437,6 +459,8 @@ internal class TwitchDownloads(
                 }
                 withTimeoutOrNull(pollMillis) { download.stop.await() }
             }
+            // No more media will be written, even if closing chat takes a while.
+            download.endRecording()
         }
         chat?.cancelAndJoin()
         if (download.savedMillis == 0L) throw PlaybackUnavailable(tr("The recording stopped before anything was saved."))

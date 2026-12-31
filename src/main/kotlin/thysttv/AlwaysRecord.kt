@@ -85,8 +85,9 @@ internal class AlwaysRecord(
         for (one in recorded.values.filter { it.ours && it.download.active && !it.download.stop.isCompleted }) {
             val folder = one.download.target.parent ?: continue
             if (withContext(Dispatchers.IO) { space(folder) } >= LEFT) continue
-            one.download.message = tr("The disk is almost full, so the recording ended there.")
-            downloads.stop(one.download)
+            // The final segment or a manual stop can win while the space query is in flight.
+            val download = one.download
+            if (!download.limitReached) download.stopRecording(tr("The disk is almost full, so the recording ended there."))
         }
     }
 
