@@ -220,6 +220,22 @@ class AlwaysRecordTest {
         assertEquals(0, look())
     }
 
+    @Test fun aNaturalEndRejectsLateStopsBeforeTheFileMoveButAllowsRetry() {
+        live = listOf(stream("1"))
+        assertEquals(1, look())
+        val recording = downloads.all.single()
+        recording.endRecording()
+        space = 0L
+        look()
+        assertFalse(recording.stop.isCompleted)
+        assertNull(recording.message)
+        recording.status = DownloadStatus.Done
+        space = Long.MAX_VALUE
+        assertEquals(0, look())
+        now += AlwaysRecord.AGAIN_MS
+        assertEquals(1, look())
+    }
+
     @Test fun aSlowDiskCheckCannotRelabelARecordingThatAlreadyReachedItsCap() = runBlocking {
         val broadcast = stream("1")
         var finish: (() -> Unit)? = null

@@ -231,6 +231,28 @@ class TwitchDownloadsTest {
         assertEquals("hi there", replay.visible(replay.window(12_000)).single().text)
     }
 
+    @Test fun theDiskStopReasonIsVisibleAtWakeupAndAfterRestart() = test { folder, create ->
+        files["https://cdn.example/hi/index.m3u8"] = { liveParts(0..0).toByteArray() }
+        files["https://cdn.example/live/0.ts"] = { "[0]".toByteArray() }
+        val queue = TwitchDownloadStore(folder.resolve("queue.json"))
+        val atWakeup = TwitchDownloadStore(folder.resolve("at-wakeup.json"))
+        val downloads = create(queue)
+        var space = Long.MAX_VALUE
+        val guard = AlwaysRecord(downloads, { listOf(stream) }, {}, space = { space })
+        val recording = guard.look(listOf(assertNotNull(channelOf(stream))), "best", folder).single()
+        while (recording.mark.savedMillis == 0L) delay(2)
+        // Model the fastest possible final save, before the caller of complete() resumes.
+        recording.stop.invokeOnCompletion { atWakeup.save(downloads.all) }
+        space = 0L
+        guard.look(emptyList(), "best", folder)
+        recording.job!!.join()
+        val warning = tr("The disk is almost full, so the recording ended there.")
+        assertEquals(warning, atWakeup.load().single().message)
+        val restored = create(queue).all.single()
+        assertEquals(DownloadStatus.Done, restored.status)
+        assertEquals(warning, restored.message)
+    }
+
     @Test fun waitingCostsNothingAndTheExactBoundaryClosesMediaAndChat() = test { folder, create ->
         listed = false
         val store = TwitchDownloadStore(folder.resolve("queue.json"))

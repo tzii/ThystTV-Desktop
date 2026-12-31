@@ -71,7 +71,9 @@ internal class TwitchDownload(val id: String, val request: DownloadRequest, targ
     @Volatile internal var mark = DownloadMark()
     internal var extension = "ts"
     internal var job: Job? = null
-    internal var stop = CompletableDeferred<Unit>()
+    internal val stop = CompletableDeferred<Unit>()
+    private var recordingEnded = false
+    private var stopReason: String? = null
 
     /** A channel id does not identify a broadcast. Resolve it when the channel goes live. */
     @Volatile var streamId: String? = request.item.id.takeIf { request.item.kind == HelixKind.STREAM }
@@ -83,7 +85,23 @@ internal class TwitchDownload(val id: String, val request: DownloadRequest, targ
     val active get() = status == DownloadStatus.Waiting || status == DownloadStatus.Running
     /** Nothing happens until the channel goes live. */
     val idle get() = request.wait && status == DownloadStatus.Waiting
-    internal fun stopRecording() = live && active && stop.complete(Unit)
+
+    @Synchronized
+    internal fun stopRecording(reason: String? = null) {
+        if (!live || !active || recordingEnded || stop.isCompleted) return
+        // Completing the signal can immediately wake the worker that saves the queue.
+        stopReason = reason
+        if (reason != null) message = reason
+        stop.complete(Unit)
+    }
+
+    @Synchronized
+    internal fun endRecording() {
+        // Close the gate before moving the file. A natural end still permits automatic retries.
+        recordingEnded = true
+        stopReason?.let { message = it }
+    }
+
     val fraction get() = if (live || totalMillis <= 0) null else (savedMillis.toFloat() / totalMillis).coerceIn(0f, 1f)
     val part: Path get() = target.resolveSibling("${target.fileName}.part")
     val chatPart: Path get() = target.resolveSibling("${target.fileName}.chat.part")
@@ -244,15 +262,15 @@ internal class TwitchDownloads(
         val previous = download.job
         download.status = DownloadStatus.Waiting
         download.message = null
-        download.stop = CompletableDeferred()
         persist()
         download.job = scope.launch(Dispatchers.IO) {
             val own = coroutineContext[Job]
             try {
                 previous?.cancelAndJoin()
                 Files.createDirectories(download.target.toAbsolutePath().parent)
-                if (download.live) record(download)
-                else slots.withPermit {
+                if (download.live) {
+                    try { record(download) } finally { download.endRecording() }
+                } else slots.withPermit {
                     download.status = DownloadStatus.Running
                     coroutineScope {
                         // Chat only needs the range once the video's parts are known.
