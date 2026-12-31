@@ -220,6 +220,38 @@ class StreamTileTest {
         assertEquals("1080p60", a.quality?.name)
     }
 
+    @Test fun pauseDuringAQualityChangeAppliesToTheVisibleDeckEvenWhenTheChangeFails() {
+        val (tile) = open("a", pixels = 300)
+        val original = tile.deck!!
+        failing = true
+        tile.pixels = 1000
+        time.pass(2_000)
+        assertNotNull(tile.coming)
+        multi.pause(true)
+        assertTrue(original.paused)
+        time.pass(4_000)
+        assertSame(original, tile.shown)
+        assertNull(tile.coming)
+        assertTrue(original.paused)
+        multi.pause(false)
+        assertFalse(original.paused)
+    }
+
+    @Test fun aSuccessfulReplacementInheritsAnInFlightPause() {
+        val (tile) = open("a", pixels = 300)
+        val original = tile.deck!!
+        tile.pixels = 1000
+        time.pass(2_000)
+        val next = assertNotNull(tile.coming) as FakeDeck
+        multi.pause(true)
+        assertTrue(original.paused)
+        time.pass(1_500)
+        assertSame(next, tile.shown)
+        assertTrue(next.paused)
+        multi.pause(false)
+        assertFalse(next.paused)
+    }
+
     @Test fun aBrokenStreamComesBack() {
         val (a) = open("a")
         a.deck!!.ended = true
@@ -328,11 +360,49 @@ class StreamTileTest {
         assertEquals(80, b.deck!!.heard)
     }
 
+    @Test fun aDiskPlayerIsReleasedBeforeRepeatedTileFailuresCanFillItsDrive() {
+        val gib = 1L shl 30
+        var space = 5 * gib
+        var checks = 0
+        val disk = RewindDisk(RewindKeep.Hour.millis, freeSpace = { checks++; space }) { it() }
+        val media = TwitchMedia(TwitchPlay(item("a")), streams, { time.now })
+        media.disk = disk
+        media.window = disk.follow(time.now, 0, LiveWindow(0, 60_000, 56_000))
+        val single = PlayerSlot<FakeDeck> { it.close() }
+        single.acquire()
+        val generation = single.generation
+        val original = FakeDeck(true) { false }
+        val prepared = Result.success(original)
+        assertTrue(single.publish(generation, prepared))
+        assertFalse(multi.adopt(media, original))
+        assertTrue(multi.tiles.isEmpty())
+        single.release()
+        failing = true
+        val tile = assertNotNull(multi.add(media.play.item))
+        tile.pixels = 700
+        media.close()
+        single.finish(generation, prepared)
+        assertTrue(original.closed)
+        for (remaining in listOf(3 * gib, gib, gib / 2)) {
+            space = remaining
+            time.pass(20_000)
+            disk.follow(time.now, 0, media.window)
+            assertNull(tile.shown)
+            assertNull(tile.media.disk)
+        }
+        assertTrue(made.sumOf { it.played.size } >= 3)
+        assertEquals(1, checks, "The original disk monitor ended with its player")
+        failing = false
+        time.pass(40_000)
+        assertNotNull(tile.shown)
+        assertNotSame<Any?>(original, tile.shown)
+    }
+
     @Test fun aTakenOverPlayerIsReplacedByOneThatKeepsLess() {
         multi.set(80, false, false, 0)
         val media = TwitchMedia(TwitchPlay(item("a")), streams, { time.now })
         val rich = FakeDeck(true) { false }
-        multi.adopt(media, rich)
+        assertTrue(multi.adopt(media, rich))
         multi.active!!.pixels = 700
         time.pass(100)
         assertSame<Any?>(rich, multi.active!!.shown)

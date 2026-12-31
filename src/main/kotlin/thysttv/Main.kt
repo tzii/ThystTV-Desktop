@@ -414,28 +414,6 @@ fun main(args: Array<String>) {
                 frame?.toFront() ?: run { raise = true }
             }
 
-            /** All at once: a window that first left full screen would show up again for a moment, and a click in between would be lost. */
-            fun hideWindow() {
-                val maximized = if (mini) beforeMini?.second == true else windowState.placement == WindowPlacement.Maximized || isFull && fullscreenWindow.wasMaximized
-                goBack()
-                twitchAccount.stopWatching()
-                playerSlot.release()
-                confirmClose = false
-                showingGroups = false
-                savingGroupMembers = null
-                playerScope.launch { fullscreenWindow.forget() }
-                beforeMini = null
-                // The next window has the usual size and place again, also under a maximized one.
-                windowState.placement = if (maximized) WindowPlacement.Maximized else WindowPlacement.Floating
-                usual?.let { (size, at) ->
-                    windowState.size = size
-                    windowState.position = at
-                }
-                MediaControls.show(0, null) {}
-                frame = null
-                hidden = true
-            }
-
             fun restart() {
                 if (player?.state?.value?.mediaStatus == MediaStatus.Ended) saveCheckpoint()
                 current?.let {
@@ -463,11 +441,11 @@ fun main(args: Array<String>) {
                 return true
             }
 
-            /** Goes on with [item] in one of several tiles. What already plays keeps playing there. */
+            /** Goes on with [item] in one of several tiles, keeping the player when it needs no disk monitor. */
             fun openSeveral(item: HelixItem) {
                 val playing = player?.takeIf {
                     twitch != null && twitch.play.live && twitch.play.item.login == item.login && twitch.window.atLive && loadedRequestId == current.requestId &&
-                        playbackMode == "Video" && it.state.value.mediaStatus == MediaStatus.Ready && it.state.value.playWhenReady
+                        open?.requestId == loadedRequestId && playbackMode == "Video" && it.state.value.mediaStatus == MediaStatus.Ready && it.state.value.playWhenReady
                 }
                 saveCheckpoint()
                 flushWatchTime()
@@ -475,10 +453,9 @@ fun main(args: Array<String>) {
                 leaveMulti()
                 val next = MultiStream(playerScope, StreamDecks { playerReady; MpvDeck(MpvMediampPlayer(Any(), playerScope.coroutineContext)) })
                 next.set(settings.volume, settings.evenSound, settings.captions, settings.multiMost)
-                if (playing != null) {
+                if (playing != null && next.adopt(twitch!!, MpvDeck(playing))) {
                     speedControl?.set(1f)
                     (playing.impl as? MPVHandle)?.let { PicturePlace().send(it) }
-                    next.adopt(twitch!!, MpvDeck(playing))
                     playerSlot.release(lend = playing)
                 } else {
                     playerSlot.release()
@@ -529,8 +506,33 @@ fun main(args: Array<String>) {
                     },
                     onOpenSingle = { launchSingle(it) },
                     onOpenMulti = { launchMulti(it) },
+                    canOpen = { !hidden },
                 )
             }
+
+            /** All at once: a window that first left full screen would show up again for a moment, and a click in between would be lost. */
+            fun hideWindow() {
+                val maximized = if (mini) beforeMini?.second == true else windowState.placement == WindowPlacement.Maximized || isFull && fullscreenWindow.wasMaximized
+                groupLauncher.cancel()
+                goBack()
+                twitchAccount.stopWatching()
+                playerSlot.release()
+                confirmClose = false
+                showingGroups = false
+                savingGroupMembers = null
+                playerScope.launch { fullscreenWindow.forget() }
+                beforeMini = null
+                // The next window has the usual size and place again, also under a maximized one.
+                windowState.placement = if (maximized) WindowPlacement.Maximized else WindowPlacement.Floating
+                usual?.let { (size, at) ->
+                    windowState.size = size
+                    windowState.position = at
+                }
+                MediaControls.show(0, null) {}
+                frame = null
+                hidden = true
+            }
+
             LaunchedEffect(current?.requestId, multi) {
                 if (current != null || multi != null) {
                     groupLauncher.cancel()
@@ -659,7 +661,6 @@ fun main(args: Array<String>) {
             }
             LaunchedEffect(hidden) {
                 if (!hidden) return@LaunchedEffect
-                groupLauncher.cancel()
                 // Give the memory of the window and the players back to Windows.
                 delay(5_000)
                 System.gc()
@@ -719,6 +720,7 @@ fun main(args: Array<String>) {
             LaunchedEffect(twitchAccount.nativePlay) {
                 val play = twitchAccount.nativePlay ?: return@LaunchedEffect
                 twitchAccount.nativePlay = null
+                if (hidden) return@LaunchedEffect
                 val several = multi
                 val tile = several?.active
                 // Chosen from inside a tile, so it goes there.
@@ -727,6 +729,7 @@ fun main(args: Array<String>) {
             LaunchedEffect(twitchAccount.several) {
                 val item = twitchAccount.several ?: return@LaunchedEffect
                 twitchAccount.several = null
+                if (hidden) return@LaunchedEffect
                 openSeveral(item)
             }
             LaunchedEffect(current?.requestId) { if (current != null) leaveMulti() }
@@ -760,6 +763,7 @@ fun main(args: Array<String>) {
             LaunchedEffect(channelNow.returns) {
                 if (channelNow.returns == 0 || twitch == null) return@LaunchedEffect
                 delay(10_000)
+                if (open?.twitch !== twitch || twitch.waitingForRestart) return@LaunchedEffect
                 if (fixtureError != null || player?.state?.value?.isPlaying != true) { twitch.failures = 0; reloadTwitch(fresh = true) }
             }
 
@@ -787,7 +791,22 @@ fun main(args: Array<String>) {
                 while (true) {
                     val position = player.currentPositionMillis.value
                     if (twitch.play.live) {
+                        if (open?.requestId != loadedRequestId) return@LaunchedEffect
                         twitch.follow(hardware, position)
+                        when (twitch.diskFallback(player.state.value.playWhenReady && playbackMode == "Video")) {
+                            TwitchMedia.DiskFallback.ReloadLive -> {
+                                reloadTwitch(fresh = false)
+                                return@LaunchedEffect
+                            }
+                            TwitchMedia.DiskFallback.WaitForRestart -> {
+                                // Don't unpause or jump to live behind the viewer's back.
+                                loadedRequestId = -1L
+                                player.stopPlayback()
+                                fixtureError = tr("Low disk space. Restart playback to return to live with rewind in memory.")
+                                return@LaunchedEffect
+                            }
+                            null -> Unit
+                        }
                         // Playing faster than real time can only catch up, never run ahead of live.
                         if (speed > 1f && twitch.window.behindMillis <= maxOf(8_000L, (speed * 4_000).toLong())) {
                             speed = 1f
@@ -917,11 +936,15 @@ fun main(args: Array<String>) {
                 resumeAfterChat = false
                 try {
                     // Exactly one player; close the preceding playback session before loading.
+                    twitch?.disk = null
                     if (player.state.value.mediaStatus != MediaStatus.Idle) player.stopPlayback()
                     if (current != null) {
                         if (current.local != null) checkNotNull(hardware) { "Local file isolation is unavailable." }
                         hardware?.let { configureMediaSource(it, bundled = current.local == null) }
-                        hardware?.let { handle -> configureNetworkPlayback(handle, twitch?.play, settings.rewindKeep).let { twitch?.disk = it } }
+                        hardware?.let { handle ->
+                            val keep = twitch?.rewindKeep(settings.rewindKeep) ?: RewindKeep.Memory
+                            configureNetworkPlayback(handle, twitch?.play, keep).let { twitch?.disk = it }
+                        }
                         hardware?.setPropertyString("loop-file", if (current.item.isVod || current.dvr != null || twitch != null) "no" else "inf")
                         hardware?.setPropertyString("vid", "auto")
                         speedControl?.set(1f)
@@ -1568,7 +1591,7 @@ fun main(args: Array<String>) {
                                 },
                                 chapters = if (twitch != null && !shielded) twitch.chapters.map { it.title to it.positionMillis } else emptyList(),
                                 onChapter = if (twitch != null) ({ seekVideo(it) }) else null,
-                                seekPreviews = twitch?.previews,
+                                seekPreviews = twitch?.seekPreviews(spoilers),
                                 highlights = highlights,
                                 fit = settings.pictureFit, onFit = { saveSettings(settings.copy(pictureFit = it)) },
                                 zoom = zoom, onZoom = { zoom = it },

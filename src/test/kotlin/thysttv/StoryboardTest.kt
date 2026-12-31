@@ -50,13 +50,14 @@ class StoryboardTest {
         val red = BufferedImage(1100, 1240, BufferedImage.TYPE_INT_RGB).apply { createGraphics().run { color = java.awt.Color.RED; fillRect(0, 0, width, height); dispose() } }
         val sheet = java.io.ByteArrayOutputStream().also { ImageIO.write(red, "png", it) }.toByteArray().let { Image.makeFromEncoded(it).toComposeImageBitmap() }
         val board = assertNotNull(Storyboard.parse("[" + set("high", 220, 124, 10, "\"0.jpg\",\"1.jpg\",\"2.jpg\",\"3.jpg\"") + "]", address))
-        fun reds(shield: Boolean): Int {
-            val previews = SeekPreviews(board) { sheet }
+        val item = HelixItem(HelixKind.VIDEO, "42", "Recording", broadcasterId = "35", login = "sample")
+        val media = TwitchMedia(TwitchPlay(item)).apply { previews = SeekPreviews(board) { sheet } }
+        fun reds(shield: SpoilerView): Int {
             val scene = ImageComposeScene(960, 600)
             try {
                 scene.setContent {
-                    SpikeUi("Fixture", true, false, false, {}, {}, {}, {}, positionMillis = 0, durationMillis = 200 * 91_000L, onSeek = {}, spoilerShield = shield,
-                        localFile = true, seekPreviews = previews) { Box(it.background(Color.Black)) }
+                    SpikeUi("Fixture", true, false, false, {}, {}, {}, {}, positionMillis = 0, durationMillis = 200 * 91_000L, onSeek = {}, spoilerShield = shield.title,
+                        localFile = true, seekPreviews = media.seekPreviews(shield)) { Box(it.background(Color.Black)) }
                 }
                 scene.render(0).close()
                 // The seek bar is above the row of buttons.
@@ -69,7 +70,14 @@ class StoryboardTest {
                 } }
             } finally { scene.close() }
         }
-        assertTrue(reds(shield = false) > 10_000)
-        assertEquals(0, reds(shield = true))
+        val shield = SpoilerShield()
+        assertTrue(reds(shield.view(item, false)) > 10_000)
+        assertEquals(0, reds(shield.view(item, true)))
+        shield.update(SpoilerRules(hideTitles = false, hideThumbnails = true))
+        val previewOnly = shield.view(item, true)
+        assertFalse(previewOnly.title)
+        assertEquals(0, reds(previewOnly))
+        shield.toggleReveal(item)
+        assertTrue(reds(shield.view(item, true)) > 10_000)
     }
 }

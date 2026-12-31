@@ -509,6 +509,7 @@
 "Audio only": "音声のみ",
 "Chat only": "チャットのみ",
 "Back to library": "ライブラリに戻る",
+"Low disk space. Restart playback to return to live with rewind in memory.": "ディスクの空き容量が不足しています。再生をやり直すとライブに戻り、巻き戻しにはメモリを使用します。",
 "Restart playback": "再生を最初からやり直す",
 "Unmute stream": "配信のミュートを解除",
 "Mute stream": "配信をミュート",

@@ -509,6 +509,7 @@
 "Audio only": "الصوت فقط",
 "Chat only": "الدردشة فقط",
 "Back to library": "العودة إلى المكتبة",
+"Low disk space. Restart playback to return to live with rewind in memory.": "مساحة القرص منخفضة. أعد تشغيل البث للعودة إلى المباشر واستخدام ذاكرة الوصول العشوائي للإرجاع.",
 "Restart playback": "إعادة بدء التشغيل",
 "Unmute stream": "إلغاء كتم البث",
 "Mute stream": "كتم البث",

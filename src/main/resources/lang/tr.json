@@ -509,6 +509,7 @@
 "Audio only": "Yalnızca ses",
 "Chat only": "Yalnızca sohbet",
 "Back to library": "Kitaplığa dön",
+"Low disk space. Restart playback to return to live with rewind in memory.": "Disk alanı azalıyor. Canlı yayına dönmek için oynatmayı yeniden başlatın. Geri sarma için RAM kullanılacak.",
 "Restart playback": "Oynatmayı yeniden başlat",
 "Unmute stream": "Yayının sesini aç",
 "Mute stream": "Yayının sesini kapat",

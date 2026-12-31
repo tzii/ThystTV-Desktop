@@ -25,6 +25,8 @@ private class SampleTwitchGateway : TwitchGateway {
     var fetch: suspend (TwitchSession, CatalogPage) -> List<HelixItem> = { _, _ -> emptyList() }
     var archive: suspend (TwitchSession, HelixItem) -> TwitchLiveArchive? = { _, _ -> null }
     override suspend fun liveArchive(session: TwitchSession, item: HelixItem) = archive(session, item)
+    var resolveLink: suspend (TwitchLink) -> HelixItem? = { null }
+    override suspend fun resolve(link: TwitchLink) = resolveLink(link)
     val revoked = mutableListOf<String>()
     override suspend fun login(client: String, readChat: Boolean, writeChat: Boolean, moderate: Boolean): TwitchSession {
         consent = readChat to writeChat
@@ -319,6 +321,39 @@ class TwitchAccountUiTest {
         val later = assertNotNull(TwitchVodHandoff.parseLink("https://www.twitch.tv/videos/42?t=1m5s"))
         state.watchHandoff(later)
         assertEquals(65_000L, state.watchSelection?.explicitStartMs)
+    }
+
+    @Test fun aDelayedLinkCanPopulateResultsButCannotReplaceALaterHostedPlayerSelection() {
+        state.signIn()
+        val result = HelixItem(HelixKind.VIDEO, "99", "Older request")
+        state.query = "https://www.twitch.tv/videos/99"
+        fun whileResolving(choose: () -> Unit) {
+            val link = CompletableDeferred<HelixItem>()
+            backend.resolveLink = { link.await() }
+            state.search()
+            assertTrue(state.loading)
+            choose()
+            val selected = assertNotNull(state.watchSelection)
+            link.complete(result)
+            assertEquals(listOf(result), state.rows)
+            assertFalse(state.loading)
+            assertNull(state.nativePlay)
+            assertSame(selected, state.watchSelection)
+        }
+
+        val handoff = assertNotNull(TwitchVodHandoff.parseLink("https://www.twitch.tv/videos/42?t=1m5s"))
+        whileResolving { state.watchHandoff(handoff) }
+        assertEquals(65_000L, state.watchSelection?.explicitStartMs)
+        whileResolving { state.watch(first) }
+        assertEquals(first, state.watchSelection?.item)
+        backend.archive = { _, _ -> TwitchLiveArchive(HelixItem(HelixKind.VIDEO, "76", "Archive"), first.id, 95_000L) }
+        state.checkLiveArchive()
+        whileResolving { state.watchArchive(30_000L) }
+        assertEquals("76", state.watchSelection?.item?.id)
+        whileResolving { state.goLive() }
+        assertEquals(first, state.watchSelection?.item)
+        state.search()
+        assertEquals(result, state.nativePlay?.item, "A fresh request can still open the native player")
     }
 
     @Test fun delayedArchiveCannotRepopulateAfterSignOut() = runBlocking {

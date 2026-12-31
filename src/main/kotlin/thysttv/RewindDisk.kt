@@ -68,27 +68,52 @@ internal class RewindTrim(private val keepMillis: Long) {
 /** The file that a live stream is kept in while it plays. The player deletes it when the stream is closed. */
 internal class RewindDisk(
     keepMillis: Long, private val folder: Path = folder(), private val step: Long = STEP,
+    private val freeSpace: (Path) -> Long = ::room,
     private val background: (() -> Unit) -> Unit = { Thread.startVirtualThread(it) },
 ) {
     private val trim = RewindTrim(keepMillis)
     private var asked = 0L
-    /** How far behind the viewer was when the player last knew, or null if it never did. */
-    private var behind: Long? = null
-    @Volatile private var low = false
+    private var checkedAt: Long? = null
+    @Volatile private var checking = false
+    @Volatile private var available = Long.MAX_VALUE
+    @Volatile private var trimming = false
     @Volatile private var refused = false
+    @Volatile private var closed = false
+
+    /** A short rewind window can't help if the player needs all of it or Windows refuses to release space. */
+    val needsMemory: Boolean get() = available < GIB || (refused && available < 2 * GIB)
+
+    fun close() { closed = true }
 
     /** [size] is how much the player wrote so far. */
     fun follow(now: Long, size: Long, window: LiveWindow): LiveWindow {
-        if (window.valid) behind = window.behindMillis
-        // Without an end nobody seems to be behind, and what is being watched would go. On a full disk it can't wait.
-        trim.update(now, size, behind ?: 0, room = !low, hold = !window.valid && behind != null && !low)
+        if (closed) return window
+        // Check before the first trim, while holding the current position and even after a failed trim.
+        val lastCheck = checkedAt
+        if (!checking && (lastCheck == null || now - lastCheck >= CHECK_EVERY)) {
+            checkedAt = now
+            checking = true
+            background {
+                try { available = freeSpace(folder) } finally { checking = false }
+            }
+        }
+        // Keep checking space, but never trim from an unknown position or the old position during a seek.
+        val hold = !window.valid || window.seekPending
+        trim.update(now, size, window.behindMillis, room = available >= 2 * GIB, hold = hold)
         val until = trim.cut / BLOCK * BLOCK
         // Not for every few seconds of video.
-        if (!refused && until - asked >= step) {
+        if (!hold && !needsMemory && !trimming && !refused && until - asked >= step) {
             asked = until
+            trimming = true
             background {
-                low = room(folder) < 2 * GIB
-                if (!giveBack(until)) { refused = true; System.err.println("[thysttv] Could not shorten the rewind file") }
+                try {
+                    if (!closed && !giveBack(until)) refused = true
+                } catch (_: IOException) {
+                    refused = true
+                } finally {
+                    if (refused) System.err.println("[thysttv] Could not shorten the rewind file")
+                    trimming = false
+                }
             }
         }
         return trim.left(window)
@@ -102,6 +127,8 @@ internal class RewindDisk(
             WinNT.FILE_SHARE_READ or WinNT.FILE_SHARE_WRITE or WinNT.FILE_SHARE_DELETE, null, WinNT.OPEN_EXISTING, WinNT.FILE_ATTRIBUTE_NORMAL, null)
         if (handle == null || handle == WinBase.INVALID_HANDLE_VALUE) return false
         try {
+            // A delayed worker must never shorten the next stream's file.
+            if (closed) return true
             if (!kernel.DeviceIoControl(handle, FSCTL_SET_SPARSE, null, 0, null, 0, IntByReference(), null)) return false
             return Memory(16).use { range ->
                 range.setLong(0, 0)
@@ -117,10 +144,12 @@ internal class RewindDisk(
         private const val BLOCK = 65_536L
         private const val STEP = 32L * 1024 * 1024
         private const val GIB = 1024L * 1024 * 1024
+        private const val CHECK_EVERY = 10_000L
 
         fun folder(): Path = LocalData.path("rewind")
         private fun files(folder: Path): List<Path> = try { Files.newDirectoryStream(folder, "mpv-cache-*.dat").use { it.toList() } } catch (_: IOException) { emptyList() }
-        private fun room(folder: Path): Long = try { Files.getFileStore(folder).usableSpace } catch (_: IOException) { 0 }
+        private fun room(folder: Path): Long = try { Files.getFileStore(folder).usableSpace }
+            catch (_: IOException) { 0 } catch (_: SecurityException) { 0 }
 
         /**
          * Where the player should keep the stream, or null if there isn't enough space for it. A file left over from a

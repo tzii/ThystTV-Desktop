@@ -509,6 +509,7 @@
 "Audio only": "Solo audio",
 "Chat only": "Solo chat",
 "Back to library": "Volver a la biblioteca",
+"Low disk space. Restart playback to return to live with rewind in memory.": "Queda poco espacio en disco. Reinicia la reproducción para volver al directo y usar la RAM para retroceder.",
 "Restart playback": "Reiniciar la reproducción",
 "Unmute stream": "Activar el sonido del directo",
 "Mute stream": "Silenciar el directo",

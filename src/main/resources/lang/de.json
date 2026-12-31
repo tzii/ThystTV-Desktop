@@ -509,6 +509,7 @@
 "Audio only": "Nur Ton",
 "Chat only": "Nur Chat",
 "Back to library": "Zurück zur Bibliothek",
+"Low disk space. Restart playback to return to live with rewind in memory.": "Wenig Speicherplatz auf dem Laufwerk. Starte die Wiedergabe neu, um zum Livestream zurückzukehren. Zum Zurückspulen wird dann der Arbeitsspeicher genutzt.",
 "Restart playback": "Wiedergabe neu starten",
 "Unmute stream": "Ton des Streams an",
 "Mute stream": "Stream stummschalten",

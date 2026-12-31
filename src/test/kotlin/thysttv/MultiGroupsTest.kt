@@ -222,6 +222,44 @@ class MultiGroupsTest {
         }
     }
 
+    @Test fun hidingWhileAGroupResolvesBlocksBothPlayersAndStalePickerActions() {
+        val scope = CoroutineScope(Dispatchers.Unconfined + SupervisorJob())
+        val group = MultiGroup("g", "Squad", listOf(member("a"), member("b")))
+        try {
+            for (streams in listOf(listOf(stream("a")), listOf(stream("a"), stream("b")))) {
+                var hidden = false
+                var opened = 0
+                var gate = CompletableDeferred<Unit>()
+                val launcher = MultiGroupLauncher(
+                    scope,
+                    resolve = { withContext(NonCancellable) { gate.await() }; streams },
+                    onOpenSingle = { opened++ },
+                    onOpenMulti = { opened++ },
+                    canOpen = { !hidden },
+                )
+                // Resolve in the gap before a visibility effect could run.
+                launcher.launch(group)
+                assertEquals(group.id, launcher.launchingId)
+                hidden = true
+                gate.complete(Unit)
+                assertNull(launcher.launchingId)
+                launcher.openSelected(streams)
+                assertEquals(0, opened)
+
+                // A quick reopen must not revive the request cancelled synchronously on hide.
+                hidden = false
+                gate = CompletableDeferred()
+                launcher.launch(group)
+                launcher.cancel()
+                assertNull(launcher.launchingId)
+                gate.complete(Unit)
+                assertEquals(0, opened)
+                launcher.launch(group)
+                assertEquals(1, opened)
+            }
+        } finally { scope.cancel() }
+    }
+
     @OptIn(ExperimentalComposeUiApi::class)
     @Test fun multiGroupsDialogRendersEmptyListEditorAndPickLiveScreens() {
         val scope = CoroutineScope(Dispatchers.Unconfined + SupervisorJob())

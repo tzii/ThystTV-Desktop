@@ -175,6 +175,8 @@ internal class TwitchAccountState(
     var showDownloads by mutableStateOf(false)
     /** The next item for the native player. The window takes it and sets this back to null. */
     var nativePlay by mutableStateOf<TwitchPlay?>(null)
+    /** A link can still populate its search results after the viewer has left or chosen another player. */
+    private var playbackRequest = 0L
     /** The same for a stream that others are to be put beside. */
     var several by mutableStateOf<HelixItem?>(null)
     var showLogin by mutableStateOf(false)
@@ -292,6 +294,7 @@ internal class TwitchAccountState(
 
     fun play(item: HelixItem, startMillis: Long? = null): Boolean {
         nativePlay = TwitchPlay.from(item)?.copy(startMillis = startMillis) ?: return false
+        playbackRequest++
         return true
     }
 
@@ -300,8 +303,9 @@ internal class TwitchAccountState(
      * longer [wanted] when Twitch answers. Returns whether there is a recording.
      */
     suspend fun playRecording(live: HelixItem, backMillis: Long?, wanted: () -> Boolean = { true }): Boolean {
+        val autoplay = ++playbackRequest
         val found = gateway.recording(live) ?: return false
-        if (!wanted()) return true
+        if (autoplay != playbackRequest || !wanted()) return true
         val item = HelixItem(HelixKind.VIDEO, found.videoId, live.title, live.subtitle, live.broadcasterId, live.login,
             url = "https://www.twitch.tv/videos/${found.videoId}", vodDurationMillis = found.lengthMillis.takeIf { it > 0 },
             gameId = live.gameId, gameName = live.gameName)
@@ -338,18 +342,14 @@ internal class TwitchAccountState(
 
     fun watch(item: HelixItem) {
         val target = TwitchWatchTarget.from(item) ?: return
-        if (session != null) {
-            discardArchive()
-            watchSelection = TwitchWatchSelection(item, target)
-        }
+        if (session != null) selectHosted(TwitchWatchSelection(item, target))
     }
 
     fun watchHandoff(handoff: TwitchVodHandoff) {
         if (session == null) return
         val item = HelixItem(HelixKind.VIDEO, handoff.vodId, "Twitch VoD")
         val target = TwitchWatchTarget.from(item) ?: return
-        discardArchive()
-        watchSelection = TwitchWatchSelection(item, target, explicitStartMs = handoff.positionMillis)
+        selectHosted(TwitchWatchSelection(item, target, explicitStartMs = handoff.positionMillis))
     }
 
     fun checkLiveArchive() {
@@ -390,8 +390,7 @@ internal class TwitchAccountState(
         if (selection.target.kind != TwitchWatchTarget.Kind.Live || session == null) return
         if (backMillis != null && !archive.covers(backMillis)) return
         val target = TwitchWatchTarget.from(archive.item) ?: return
-        discardArchive()
-        watchSelection = TwitchWatchSelection(archive.item, target, archive.startMillis(backMillis), selection.item)
+        selectHosted(TwitchWatchSelection(archive.item, target, archive.startMillis(backMillis), selection.item))
     }
 
     fun goLive() {
@@ -399,9 +398,15 @@ internal class TwitchAccountState(
         watch(item)
     }
 
-    fun stopWatching() {
+    fun stopWatching() = selectHosted(null)
+
+    /** A link can finish filling the search page, but must not take over a later player choice. */
+    private fun selectHosted(selection: TwitchWatchSelection?) {
+        playbackRequest++
+        nativePlay = null
+        several = null
         discardArchive()
-        watchSelection = null
+        watchSelection = selection
     }
 
     private fun discardArchive() {
@@ -650,6 +655,7 @@ internal class TwitchAccountState(
         val handoff = TwitchVodHandoff.parseLink(TwitchLink.withScheme(text))
         val link = TwitchLink.parse(text) ?: handoff?.let { TwitchLink.parse("https://www.twitch.tv/videos/${it.vodId}") } ?: return false
         val serial = ++request
+        val autoplay = ++playbackRequest
         loadJob?.cancel()
         pageError = null
         page = CatalogPage(TwitchSection.Search, text, link.label)
@@ -664,7 +670,7 @@ internal class TwitchAccountState(
                 if (item == null) pageError = tr("That link isn’t available on Twitch.")
                 else {
                     rows = listOf(item)
-                    play(item, handoff?.positionMillis)
+                    if (autoplay == playbackRequest) play(item, handoff?.positionMillis)
                 }
             } catch (e: CancellationException) {
                 throw e

@@ -214,6 +214,7 @@ internal class StreamTile(
     var evenSound by mutableStateOf(false)
     var captions by mutableStateOf(false)
     var paused by mutableStateOf(false)
+        private set
     /** Nobody sees or hears it. */
     var resting by mutableStateOf(false)
     private val auto = AutoQuality(clock)
@@ -233,6 +234,13 @@ internal class StreamTile(
 
     /** Loads it again, or tries again at once after a failure. */
     fun reload() { asked.value++ }
+
+    /** The visible player must respond even while a replacement is opening or retrying. */
+    fun pause(wanted: Boolean) {
+        if (paused == wanted) return
+        paused = wanted
+        shown?.pause(wanted)
+    }
 
     suspend fun run() = coroutineScope {
         launch { snapshotFlow { Triple(shown, volume, evenSound) }.collect { (deck, volume, even) -> deck?.sound(volume, even) } }
@@ -285,8 +293,8 @@ internal class StreamTile(
         coming = null
         adoptedAt = null
         quality = picked
-        deck.sound(volume, evenSound)
         if (paused) deck.pause(true)
+        deck.sound(volume, evenSound)
         auto.opened()
         before?.let(decks::give)
     }
@@ -320,13 +328,12 @@ internal class StreamTile(
             if (resting) return Next.Rest
             if (deck.lost()) return Next.Lost
             if (paused) {
-                if (pausedAt == null) { pausedAt = clock(); deck.pause(true) }
+                if (pausedAt == null) pausedAt = clock()
                 snapshotFlow { paused && !resting }.first { !it }
                 continue
             }
             pausedAt?.let {
                 pausedAt = null
-                deck.pause(false)
                 fits = clock()
                 auto.opened()
                 // Several streams belong to now, so a long pause isn't caught up with.
@@ -396,8 +403,12 @@ internal class MultiStream(
         return start(TwitchMedia(TwitchPlay(item)), list.size)
     }
 
-    /** Begins with a stream that [deck] is already showing. */
-    fun adopt(media: TwitchMedia, deck: StreamDeck) { start(media, list.size, deck) }
+    /** A disk cache belongs to the single player and its monitor. A tile can keep its first deck indefinitely. */
+    fun adopt(media: TwitchMedia, deck: StreamDeck): Boolean {
+        if (media.disk != null) return false
+        start(media, list.size, deck)
+        return true
+    }
 
     /** Another stream in the same place, such as after a raid. */
     fun replace(tile: StreamTile, item: HelixItem) {
@@ -564,7 +575,7 @@ internal class MultiStream(
         tile.evenSound = evenSound && level > 0
         tile.captions = captions && focused
         tile.most = most
-        tile.paused = paused
+        tile.pause(paused)
         tile.resting = resting && !focused && level <= 0
     }
 
