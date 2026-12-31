@@ -400,6 +400,21 @@ class TwitchDownloadsTest {
         assertEquals("This channel is offline.", none.message)
     }
 
+    @Test fun aChannelPageStopBetweenPollsKeepsTheBroadcastIdWithoutACap() = test { folder, create ->
+        files["https://cdn.example/hi/index.m3u8"] = { liveParts(0..0).toByteArray() }
+        files["https://cdn.example/live/0.ts"] = { "[0]".toByteArray() }
+        val downloads = create(null)
+        val channel = assertNotNull(channelOf(stream))
+        val manual = downloads.start(DownloadRequest(channel, chat = false), folder)
+        while (manual.mark.savedMillis == 0L) delay(2)
+        downloads.stop(manual)
+        manual.job!!.join()
+        assertEquals(DownloadStatus.Done, manual.status)
+        assertEquals("71", manual.streamId)
+        val guard = AlwaysRecord(downloads, { listOf(stream.copy(id = "71")) }, { error("already stopped") }, space = { Long.MAX_VALUE })
+        assertTrue(guard.look(listOf(channel), "best", folder).isEmpty())
+    }
+
     @Test fun aRecordingCanWaitForTheChannel() = test { folder, create ->
         files["https://cdn.example/live/0.ts"] = { "[0]".toByteArray() }
         // The network fails right after the channel goes live, longer than someone who is there would wait.

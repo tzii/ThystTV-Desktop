@@ -362,12 +362,17 @@ internal class TwitchDownloads(
             download.target = freeName(download.target.parent, downloadName(download.request, false), download)
             persist()
         }
-        if (download.request.limit != null && download.streamId == null) {
-            try {
-                gql.live(listOf(download.item.broadcasterId)).firstOrNull()?.let { download.streamId = it.id }
-            } catch (_: HelixException) {
-                // A failed listing must not prevent capture. AlwaysRecord also sees the id on its next poll.
+        if (download.streamId == null) {
+            // A channel-page recording can start and stop entirely between automatic polls.
+            // Look up its broadcast alongside capture. Only a cap needs the id before the first save.
+            val lookup = launch {
+                try {
+                    gql.live(listOf(download.item.broadcasterId)).firstOrNull()?.let { download.streamId = it.id }
+                } catch (_: HelixException) {
+                    // A failed listing must not prevent capture. AlwaysRecord can also supply the id.
+                }
             }
+            if (download.request.limit != null) lookup.join()
         }
         val chat = if (!download.request.chat) null else launch {
             try { recordChat(download, login) } catch (_: IOException) { download.message = tr("The chat couldn’t be saved.") }

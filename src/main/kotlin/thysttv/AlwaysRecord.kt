@@ -26,10 +26,12 @@ internal class AlwaysRecord(
         channels: List<HelixItem>, quality: String, folder: Path, limits: Map<String, RecordingLimit> = emptyMap(),
         currentShelf: () -> TwitchShelf = { TwitchShelf(recorded = channels, recordingLimits = limits) },
     ): List<TwitchDownload> {
+        val beforeLookup = downloads.all
         leaveSpace()
         if (channels.isEmpty()) return emptyList()
         val streams = try { live(channels.map { it.broadcasterId }) } catch (_: HelixException) { return emptyList() }
         return streams.mapNotNull { stream ->
+            matchChannelStarts(stream, beforeLookup)
             if (completed(stream)) return@mapNotNull null
             val last = recorded[stream.id]
             val running = running(stream)
@@ -45,8 +47,12 @@ internal class AlwaysRecord(
                 val ended = last.endedAt ?: clock().also { last.endedAt = it }
                 if (clock() - ended < AGAIN_MS) return@mapNotNull null
             }
-            if (withContext(Dispatchers.IO) { space(folder) } < SPACE) return@mapNotNull null
-            try { playable(stream.login) } catch (_: HelixException) { return@mapNotNull null } catch (_: PlaybackUnavailable) { return@mapNotNull null }
+            try {
+                if (withContext(Dispatchers.IO) { space(folder) } < SPACE) return@mapNotNull null
+                playable(stream.login)
+            } catch (_: HelixException) { return@mapNotNull null }
+            catch (_: PlaybackUnavailable) { return@mapNotNull null }
+            finally { matchChannelStarts(stream, beforeLookup) }
             // A manual recording may have started and even stopped during the lookup.
             if (completed(stream) || running(stream) != null) return@mapNotNull null
             // The viewer may have changed the rule while Twitch or the disk was answering.
@@ -58,6 +64,18 @@ internal class AlwaysRecord(
             val download = downloads.start(DownloadRequest(stream, quality, limit = limit, previousMillis = alreadySaved), folder)
             if (last == null) remember(stream.id, Recorded(download, true)) else { last.download = download; last.ours = true; last.times++; last.endedAt = null }
             download
+        }
+    }
+
+    /** A direct channel-page recording may already have stopped without ever learning
+     * the stream id. Only bind new starts, never a wait or a stop from a prior broadcast. */
+    private fun matchChannelStarts(stream: HelixItem, before: List<TwitchDownload>) {
+        if (downloads.all === before) return
+        for (download in downloads.all) {
+            if (download.streamId == null && download.item.kind == HelixKind.CHANNEL && !download.request.wait &&
+                download.item.broadcasterId == stream.broadcasterId && download !in before) {
+                download.streamId = stream.id
+            }
         }
     }
 
