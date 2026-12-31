@@ -453,6 +453,21 @@ class TwitchDownloadsTest {
         assertEquals("This channel is offline.", none.message)
     }
 
+    @Test fun aChannelPageStopBetweenPollsKeepsTheBroadcastIdWithoutACap() = test { folder, create ->
+        files["https://cdn.example/hi/index.m3u8"] = { liveParts(0..0).toByteArray() }
+        files["https://cdn.example/live/0.ts"] = { "[0]".toByteArray() }
+        val downloads = create(null)
+        val channel = assertNotNull(channelOf(stream))
+        val manual = downloads.start(DownloadRequest(channel, chat = false), folder)
+        while (manual.mark.savedMillis == 0L) delay(2)
+        downloads.stop(manual)
+        manual.job!!.join()
+        assertEquals(DownloadStatus.Done, manual.status)
+        assertEquals("71", manual.streamId)
+        val guard = AlwaysRecord(downloads, { listOf(stream.copy(id = "71")) }, { error("already stopped") }, space = { Long.MAX_VALUE })
+        assertTrue(guard.look(listOf(channel), "best", folder).isEmpty())
+    }
+
     @Test fun aRecordingCanWaitForTheChannel() = test { folder, create ->
         files["https://cdn.example/live/0.ts"] = { "[0]".toByteArray() }
         // The network fails right after the channel goes live, longer than someone who is there would wait.
@@ -483,6 +498,56 @@ class TwitchDownloadsTest {
         offline = false
         download.reaches(DownloadStatus.Done, DownloadStatus.Failed)
         assertEquals("[0]", Files.readString(download.file!!), download.message)
+    }
+
+    @Test fun anOlderActiveRecordingSurvivesAFullHistoryAndCanBeRecovered() = test { folder, create ->
+        val queue = TwitchDownloadStore(folder.resolve("queue.json"))
+        val recording = TwitchDownload("live", DownloadRequest(stream), folder.resolve("live")).apply {
+            status = DownloadStatus.Running
+            mark = DownloadMark(0, 3, 2_000)
+        }
+        Files.writeString(recording.part, "abc")
+        val history = List(300) { index ->
+            TwitchDownload("recent$index", DownloadRequest(video), folder.resolve("recent$index")).apply {
+                status = DownloadStatus.Done
+            }
+        }
+        assertTrue(queue.save(history + recording))
+        val restored = create(queue).all
+        assertEquals(300, restored.size)
+        assertEquals(history.take(299).map { it.id }, restored.dropLast(1).map { it.id })
+        val recovered = restored.last()
+        assertEquals("live", recovered.id)
+        assertEquals(DownloadStatus.Done, recovered.status)
+        assertEquals("abc", Files.readString(assertNotNull(recovered.file)))
+        assertFalse(Files.exists(recording.part))
+    }
+
+    @Test fun completedHistoryCannotDisplaceAnActiveVideoWhenARecordingNeedsASlot() = test { folder, create ->
+        val queue = TwitchDownloadStore(folder.resolve("queue.json"))
+        val history = List(299) { index ->
+            TwitchDownload("done$index", DownloadRequest(video), folder.resolve("done$index")).apply {
+                status = DownloadStatus.Done
+            }
+        }
+        val partial = TwitchDownload("vod", DownloadRequest(video, "480p", chat = false), folder.resolve("vod")).apply {
+            status = DownloadStatus.Running
+            mark = DownloadMark(1, 3, 10_000)
+        }
+        val recording = TwitchDownload("live", DownloadRequest(stream), folder.resolve("live")).apply {
+            status = DownloadStatus.Running
+            mark = DownloadMark(0, 3, 2_000)
+        }
+        Files.writeString(partial.part, "[0]")
+        Files.writeString(recording.part, "abc")
+        assertTrue(queue.save(history + partial + recording))
+        val restored = create(queue).all
+        assertEquals(history.take(298).map { it.id } + listOf("vod", "live"), restored.map { it.id })
+        val saved = restored[298]
+        assertEquals(DownloadStatus.Paused, saved.status)
+        assertEquals(partial.mark, saved.mark)
+        assertEquals("[0]", Files.readString(saved.part))
+        assertEquals("abc", Files.readString(assertNotNull(restored.last().file)))
     }
 
     @Test fun aRecordingInterruptedByClosingTheAppIsKept() = test { folder, create ->

@@ -160,6 +160,44 @@ class AlwaysRecordTest {
         assertEquals(0, look())
     }
 
+    @Test fun aManualStopDuringPlaylistLookupPreventsRestartingOnlyThatBroadcast() = runBlocking {
+        var current = stream("1")
+        var byHand: TwitchDownload? = null
+        val guard = AlwaysRecord(downloads, { listOf(current) }, {
+            if (byHand == null) {
+                val manual = downloads.start(DownloadRequest(current), folder)
+                downloads.stop(manual)
+                manual.status = DownloadStatus.Done
+                byHand = manual
+            }
+        }, space = { Long.MAX_VALUE })
+        assertTrue(guard.look(listOf(alpha), "best", folder).isEmpty())
+        assertSame(byHand, downloads.all.single())
+        downloads.remove(assertNotNull(byHand))
+        assertTrue(guard.look(listOf(alpha), "best", folder).isEmpty())
+        current = stream("2")
+        assertEquals("2", guard.look(listOf(alpha), "best", folder).single().streamId)
+    }
+
+    @Test fun aChannelPageStopDuringLookupOnlyAppliesToTheCurrentBroadcast() = runBlocking {
+        var current = stream("1")
+        var started = false
+        val guard = AlwaysRecord(downloads, { listOf(current) }, {
+            if (!started) {
+                started = true
+                val manual = downloads.start(DownloadRequest(alpha), folder)
+                assertNull(manual.streamId)
+                downloads.stop(manual)
+                manual.status = DownloadStatus.Done
+            }
+        }, space = { Long.MAX_VALUE })
+        assertTrue(guard.look(listOf(alpha), "best", folder).isEmpty())
+        assertEquals("1", downloads.all.single().streamId)
+        assertTrue(guard.look(listOf(alpha), "best", folder).isEmpty())
+        current = stream("2")
+        assertEquals("2", guard.look(listOf(alpha), "best", folder).single().streamId)
+    }
+
     @Test fun oneTakenOffTheListDoesNotComeBack() {
         live = listOf(stream("1"))
         assertEquals(1, look())
