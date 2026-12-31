@@ -155,6 +155,24 @@ class AlwaysRecordTest {
         assertEquals(0, look())
     }
 
+    @Test fun cappedHistoryCannotEvictTheDiskGuardForAnOngoingRecording() = runBlocking<Unit> {
+        val guard = AlwaysRecord(downloads, { live }, {}, space = { space }, historyLimit = 2)
+        live = listOf(stream("1"))
+        val own = guard.look(listOf(alpha), "best", folder).single()
+        val beta = alpha.copy(id = "8", broadcasterId = "8", login = "beta")
+        for (id in listOf("2", "3")) {
+            live = listOf(stream(id).copy(broadcasterId = "8", login = "beta"))
+            val capped = downloads.start(DownloadRequest(live.single(), limit = RecordingLimit.HalfHour), folder)
+            capped.mark = DownloadMark(savedMillis = RecordingLimit.HalfHour.millis)
+            capped.status = DownloadStatus.Done
+            assertTrue(guard.look(listOf(alpha, beta), "best", folder).isEmpty())
+        }
+        space = AlwaysRecord.LEFT - 1
+        guard.look(emptyList(), "best", folder)
+        assertTrue(own.stop.isCompleted)
+        assertNotNull(own.message)
+    }
+
     @Test fun anAlmostFullDiskEndsItsOwnRecordings() {
         live = listOf(stream("1"), stream("9").copy(broadcasterId = "8", login = "beta"))
         val byHand = downloads.start(DownloadRequest(live[1]), folder)
