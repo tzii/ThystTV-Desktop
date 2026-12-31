@@ -341,6 +341,23 @@ class TwitchAccountUiTest {
         assertFalse(assertNotNull(state.watchSelection).allowsFolder)
     }
 
+    @Test fun aTimedSearchLinkStaysLocalThroughNativePlaybackAndSwitchingPlayers() {
+        state.signIn()
+        backend.resolveLink = { HelixItem(HelixKind.VIDEO, "42", "Recording") }
+        for ((suffix, start) in listOf("?t=0s" to 0L, "?t=1m5s" to 65_000L, "" to null)) {
+            state.query = "https://www.twitch.tv/videos/42$suffix"
+            state.search()
+            val play = assertNotNull(state.nativePlay)
+            assertEquals(start, play.startMillis)
+            assertEquals(start == null, play.sharesPosition)
+            state.watch(assertNotNull(play.watchSelection(130_500, hidden = false)))
+            val hosted = assertNotNull(state.watchSelection)
+            assertEquals(130_500L, hosted.explicitStartMs)
+            assertEquals(start == null, hosted.allowsFolder)
+            state.stopWatching()
+        }
+    }
+
     @Test fun aDelayedLinkCanPopulateResultsButCannotReplaceALaterHostedPlayerSelection() {
         state.signIn()
         val result = HelixItem(HelixKind.VIDEO, "99", "Older request")

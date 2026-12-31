@@ -69,12 +69,12 @@ internal data class TwitchWatchSelection(
     val target: TwitchWatchTarget,
     val explicitStartMs: Long? = null,
     val returnLive: HelixItem? = null,
-    val fromNative: Boolean = false,
+    val shareProgress: Boolean = explicitStartMs == null,
     val suppressResume: Boolean = false,
 ) {
     // An imported timestamp opts out for this viewing. Switching players keeps sharing progress.
     val allowsFolder get() = target.kind == TwitchWatchTarget.Kind.Video && returnLive == null &&
-        !suppressResume && (fromNative || explicitStartMs == null)
+        !suppressResume && shareProgress
 
     inline fun startPosition(pending: Long?, observed: Long?, page: Boolean, saved: () -> Long): Long? = when {
         suppressResume || target.kind == TwitchWatchTarget.Kind.Live -> null
@@ -83,6 +83,10 @@ internal data class TwitchWatchSelection(
         else -> pending ?: saved()
     }
 }
+
+/** Keep the last known positive clock on failure. Zero is also valid once the player is ready. */
+internal fun recordingReloadStart(requestStart: Long, loaded: Boolean, ready: Boolean, position: Long?) =
+    position?.takeIf { loaded && (it > 0 || (it == 0L && ready)) } ?: requestStart
 
 /** A reload has its own start, even while the player still reports the previous request's clock. */
 internal fun recordingHandoffClock(requestStart: Long, loaded: Boolean, ready: Boolean, position: Long?) =
@@ -98,7 +102,7 @@ internal fun TwitchPlay.handoffPosition(recordingMs: Long?, hidden: Boolean): Lo
 internal fun TwitchPlay.watchSelection(recordingMs: Long?, hidden: Boolean): TwitchWatchSelection? {
     val target = TwitchWatchTarget.from(item) ?: return null
     return TwitchWatchSelection(item, target, handoffPosition(recordingMs, hidden), returnLive,
-        fromNative = true, suppressResume = hidden)
+        shareProgress = sharesPosition, suppressResume = hidden)
 }
 
 internal enum class TwitchPlayerPhase {

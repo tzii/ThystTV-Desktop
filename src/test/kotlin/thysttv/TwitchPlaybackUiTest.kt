@@ -70,6 +70,17 @@ class TwitchPlaybackUiTest {
         assertEquals(0L, start(true, true, 0))
     }
 
+    @Test fun pausedAtZeroSurvivesAQualityReloadAndImmediateHandoff() {
+        val resume = 45 * 60_000L
+        val reload = recordingReloadStart(resume, loaded = true, ready = true, position = 0L)
+        assertEquals(0L, reload)
+        val current = recordingHandoffClock(reload, loaded = false, ready = false, position = resume)
+        assertEquals(0L, TwitchPlay(video).watchSelection(current, hidden = false)?.explicitStartMs)
+        assertEquals(resume, recordingReloadStart(resume, loaded = false, ready = true, position = 0L))
+        assertEquals(resume, recordingReloadStart(resume, loaded = true, ready = false, position = 0L))
+        assertEquals(30_000L, recordingReloadStart(resume, loaded = true, ready = false, position = 30_000L))
+    }
+
     @Test fun webHandoffUsesTheSelectedMomentWithoutAnAccountOrMediaUrl() = runBlocking {
         val urls = mutableListOf<String>()
         val browser = TwitchEmbedHost(browser = { urls.add(it.toString()) })

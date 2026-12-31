@@ -267,7 +267,7 @@ fun main(args: Array<String>) {
             val isFull = if (FullscreenWindow.supported) wantFull else windowState.placement == WindowPlacement.Fullscreen
 
             // Under the Spoiler Shield a position from another device would give away how far the video goes.
-            val sharing = twitch != null && twitch.play.keepsPosition && !twitchAccount.shield.view(twitch.play.item, settings.spoilerShield).covered
+            val sharing = twitch != null && twitch.play.sharesPosition && !twitchAccount.shield.view(twitch.play.item, settings.spoilerShield).covered
             val sharedProgress = remember(twitch, twitchAccount.session?.userId, sharing) {
                 twitchAccount.session?.takeIf { sharing }?.let { SharedVodProgress(playerScope, twitchAccount.watchProgress, it, twitch!!.play.item.id) }
             }
@@ -430,7 +430,10 @@ fun main(args: Array<String>) {
             fun reloadTwitch(fresh: Boolean) {
                 val playing = open ?: return
                 val media = playing.twitch ?: return
-                val position = positions?.value?.takeIf { loadedRequestId == playing.requestId && it > 0 } ?: playing.startMillis
+                val position = recordingReloadStart(
+                    playing.startMillis, loadedRequestId == playing.requestId,
+                    player?.state?.value?.mediaStatus == MediaStatus.Ready, positions?.value,
+                )
                 if (fresh) media.expire()
                 open = playing.copy(startMillis = if (media.play.live) 0 else position, requestId = nextRequestId++)
             }
