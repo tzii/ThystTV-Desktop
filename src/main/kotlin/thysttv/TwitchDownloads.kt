@@ -308,12 +308,23 @@ internal class TwitchDownloads(
         val end = download.to ?: playlist.millis.also { download.to = it }
         val selected = selectSegments(playlist.segments, download.request.from, end) ?: throw PlaybackUnavailable(tr("That part of the video isn’t available."))
         val segments = playlist.segments.subList(selected.first, selected.first + selected.count)
-        if (chosen.name != download.quality || download.mark.parts > segments.size || sizeOf(download.part) < download.mark.bytes) download.mark = DownloadMark()
-        download.quality = chosen.name
-        download.totalMillis = selected.millis
         val init = segments.first().init
         if (segments.any { it.init != init }) throw PlaybackUnavailable(UNSUPPORTED_MEDIA)
-        download.extension = if (init != null) "mp4" else "ts"
+        val extension = if (init != null) "mp4" else "ts"
+        // A fallback master may expose only the beginning of the recording. Keep the saved
+        // prefix intact until the same rendition covers both the checkpoint and the fixed end.
+        val saved = download.mark
+        val shorter = download.totalMillis > 0 && selected.startMillis + selected.millis < end
+        val incompatible = saved.parts > 0 && (chosen.name != download.quality || extension != download.extension ||
+            saved.parts > segments.size || segments.subList(0, saved.parts).sumOf { it.millis } != saved.savedMillis)
+        if (shorter || incompatible) {
+            throw PlaybackUnavailable(tr("That part of the video isn’t available."))
+        }
+        // A locally truncated part still needs a fresh start with a complete playlist.
+        if (sizeOf(download.part) < saved.bytes) download.mark = DownloadMark()
+        download.quality = chosen.name
+        download.totalMillis = selected.millis
+        download.extension = extension
         range.complete(selected.startMillis..selected.startMillis + selected.millis)
         val header = init?.let { bytes(it) }
         val mark = download.mark

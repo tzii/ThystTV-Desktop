@@ -181,6 +181,44 @@ class TwitchDownloadsTest {
         assertNull(requests["https://cdn.example/lo/19.ts"], "Finished parts aren't fetched again")
     }
 
+    @Test fun aShorterPlaylistCannotReplaceAPartialDownloadOrChangeItsEnd() = test { folder, create ->
+        vod(8)
+        files["https://cdn.example/lo/4.ts"] = { throw IOException("gone") }
+        val store = TwitchDownloadStore(folder.resolve("queue.json"))
+        val first = create(store).start(DownloadRequest(video, "480p", chat = false), folder)
+        first.job!!.join()
+        assertEquals(DownloadStatus.Failed, first.status)
+        val saved = first.mark
+        assertEquals(4, saved.parts)
+        // The first playlist is shorter than the prefix. The second covers the prefix but not the end.
+        for (count in listOf(3, 6, 8)) {
+            vod(count)
+            if (count == 8) {
+                val url = "https://cdn.example/lo/index.m3u8"
+                val changed = files.getValue(url)().decodeToString().replaceFirst("10.000", "12.000")
+                files[url] = { changed.toByteArray() }
+            }
+            val queue = create(store)
+            val retry = queue.all.single()
+            queue.resume(retry)
+            retry.job!!.join()
+            assertEquals(DownloadStatus.Failed, retry.status)
+            assertNull(retry.file)
+            assertEquals(saved, retry.mark)
+            assertEquals(80_000L, retry.to)
+            assertEquals("[0][1][2][3]", Files.readString(retry.part))
+        }
+        vod(8)
+        requests.clear()
+        val queue = create(store)
+        val retry = queue.all.single()
+        queue.resume(retry)
+        retry.job!!.join()
+        assertEquals(DownloadStatus.Done, retry.status, retry.message)
+        assertEquals("[0][1][2][3][4][5][6][7]", Files.readString(assertNotNull(retry.file)))
+        assertNull(requests["https://cdn.example/lo/3.ts"])
+    }
+
     @Test fun pausingKeepsPartsAndDeletingRemovesThem() = test { folder, create ->
         vod(40)
         val held = CompletableDeferred<Unit>()
