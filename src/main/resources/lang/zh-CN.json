@@ -28,6 +28,7 @@
 "ThystTV restarts and takes over the settings, follows, saved items, history and stats from the backup.": "ThystTV 会重新启动，并采用备份中的设置、关注、已保存的内容、历史记录和统计。",
 "ThystTV closes and takes over the settings, follows, saved items, history and stats from the backup.": "ThystTV 会关闭，并采用备份中的设置、关注、已保存的内容、历史记录和统计。",
 "Your Twitch sign-in and downloads stay as they are. A copy of the current data is kept as before-restore.json in the app’s data folder.": "你的 Twitch 登录信息和下载内容保持不变。当前数据的副本会以 before-restore.json 保存在应用的数据文件夹中。",
+"Your Twitch sign-in and downloads stay as they are. Retrying leaves before-restore.json unchanged. To keep recent changes, cancel and save a separate backup first.": "你的 Twitch 登录信息和下载内容保持不变。重试不会更改 before-restore.json。如需保留最近的更改，请取消操作，先另存一份备份。",
 "Restore and restart": "恢复并重新启动",
 "Restore and close": "恢复并关闭",
 "Cancel": "取消",

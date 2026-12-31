@@ -28,6 +28,7 @@
 "ThystTV restarts and takes over the settings, follows, saved items, history and stats from the backup.": "ThystTV si riavvia e prende dal backup impostazioni, canali seguiti, elementi salvati, cronologia e statistiche.",
 "ThystTV closes and takes over the settings, follows, saved items, history and stats from the backup.": "ThystTV si chiude e prende dal backup impostazioni, canali seguiti, elementi salvati, cronologia e statistiche.",
 "Your Twitch sign-in and downloads stay as they are. A copy of the current data is kept as before-restore.json in the app’s data folder.": "Il tuo accesso a Twitch e i download restano come sono. Una copia dei dati attuali resta come before-restore.json nella cartella dati dell’app.",
+"Your Twitch sign-in and downloads stay as they are. Retrying leaves before-restore.json unchanged. To keep recent changes, cancel and save a separate backup first.": "Il tuo accesso a Twitch e i download restano come sono. Se riprovi, before-restore.json resta invariato. Per conservare le modifiche recenti, annulla e salva prima un backup separato.",
 "Restore and restart": "Ripristina e riavvia",
 "Restore and close": "Ripristina e chiudi",
 "Cancel": "Annulla",

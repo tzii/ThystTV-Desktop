@@ -126,7 +126,9 @@ fun main(args: Array<String>) {
     errors.watchThreads()
     var failed = false
     var saved: java.nio.file.Path? = null
-    if (Backup().finishRestore() == false) say(tr("The backup couldn’t be put back completely. Restore it again in Settings."))
+    val backup = Backup()
+    if (backup.finishRestore() == false) say(tr("The backup couldn’t be put back completely. Restore it again in Settings."))
+    val interruptedRestore = backup.interrupted
     // A restored backup can bring another language.
     speak(DesktopSettingsStore().load().language)
     StartupArchive.later()
@@ -1717,7 +1719,7 @@ fun main(args: Array<String>) {
                             } },
                         )
                         restoring?.let { file ->
-                            RestoreDialog(canRestart = portableFolder() != null, onRestart = {
+                            RestoreDialog(canRestart = portableFolder() != null, interrupted = interruptedRestore, onRestart = {
                                 restoring = null
                                 when {
                                     twitchAccount.downloads.recording -> backupResult = tr("Finish your recording first, then restore the backup.")
