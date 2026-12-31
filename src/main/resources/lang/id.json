@@ -28,6 +28,7 @@
 "ThystTV restarts and takes over the settings, follows, saved items, history and stats from the backup.": "ThystTV dimulai ulang dan memakai pengaturan, channel yang diikuti, item tersimpan, riwayat, dan statistik dari cadangan.",
 "ThystTV closes and takes over the settings, follows, saved items, history and stats from the backup.": "ThystTV ditutup dan memakai pengaturan, channel yang diikuti, item tersimpan, riwayat, dan statistik dari cadangan.",
 "Your Twitch sign-in and downloads stay as they are. A copy of the current data is kept as before-restore.json in the app’s data folder.": "Login Twitch dan unduhanmu tetap seperti semula. Salinan data saat ini disimpan sebagai before-restore.json di folder data aplikasi.",
+"Your Twitch sign-in and downloads stay as they are. Retrying leaves before-restore.json unchanged. To keep recent changes, cancel and save a separate backup first.": "Login Twitch dan unduhanmu tetap seperti semula. Mencoba lagi tidak mengubah before-restore.json. Untuk menyimpan perubahan terbaru, batalkan dan buat cadangan terpisah terlebih dahulu.",
 "Restore and restart": "Pulihkan dan mulai ulang",
 "Restore and close": "Pulihkan dan tutup",
 "Cancel": "Batal",
