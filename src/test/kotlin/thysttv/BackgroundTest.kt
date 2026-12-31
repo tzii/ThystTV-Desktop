@@ -160,6 +160,44 @@ class AlwaysRecordTest {
         assertEquals(0, look())
     }
 
+    @Test fun aManualStopDuringPlaylistLookupPreventsRestartingOnlyThatBroadcast() = runBlocking {
+        var current = stream("1")
+        var byHand: TwitchDownload? = null
+        val guard = AlwaysRecord(downloads, { listOf(current) }, {
+            if (byHand == null) {
+                val manual = downloads.start(DownloadRequest(current), folder)
+                downloads.stop(manual)
+                manual.status = DownloadStatus.Done
+                byHand = manual
+            }
+        }, space = { Long.MAX_VALUE })
+        assertTrue(guard.look(listOf(alpha), "best", folder).isEmpty())
+        assertSame(byHand, downloads.all.single())
+        downloads.remove(assertNotNull(byHand))
+        assertTrue(guard.look(listOf(alpha), "best", folder).isEmpty())
+        current = stream("2")
+        assertEquals("2", guard.look(listOf(alpha), "best", folder).single().streamId)
+    }
+
+    @Test fun aChannelPageStopDuringLookupOnlyAppliesToTheCurrentBroadcast() = runBlocking {
+        var current = stream("1")
+        var started = false
+        val guard = AlwaysRecord(downloads, { listOf(current) }, {
+            if (!started) {
+                started = true
+                val manual = downloads.start(DownloadRequest(alpha), folder)
+                assertNull(manual.streamId)
+                downloads.stop(manual)
+                manual.status = DownloadStatus.Done
+            }
+        }, space = { Long.MAX_VALUE })
+        assertTrue(guard.look(listOf(alpha), "best", folder).isEmpty())
+        assertEquals("1", downloads.all.single().streamId)
+        assertTrue(guard.look(listOf(alpha), "best", folder).isEmpty())
+        current = stream("2")
+        assertEquals("2", guard.look(listOf(alpha), "best", folder).single().streamId)
+    }
+
     @Test fun oneTakenOffTheListDoesNotComeBack() {
         live = listOf(stream("1"))
         assertEquals(1, look())
@@ -218,6 +256,57 @@ class AlwaysRecordTest {
         space = Long.MAX_VALUE
         now += 10 * AlwaysRecord.AGAIN_MS
         assertEquals(0, look())
+    }
+
+    @Test fun aNaturalEndRejectsLateStopsBeforeTheFileMoveButAllowsRetry() {
+        live = listOf(stream("1"))
+        assertEquals(1, look())
+        val recording = downloads.all.single()
+        recording.endRecording()
+        space = 0L
+        look()
+        assertFalse(recording.stop.isCompleted)
+        assertNull(recording.message)
+        recording.status = DownloadStatus.Done
+        space = Long.MAX_VALUE
+        assertEquals(0, look())
+        now += AlwaysRecord.AGAIN_MS
+        assertEquals(1, look())
+    }
+
+    @Test fun aManualStopBeforeTheFileMoveStillPreventsRetry() {
+        live = listOf(stream("1"))
+        assertEquals(1, look())
+        val recording = downloads.all.single()
+        recording.status = DownloadStatus.Running
+        recording.endRecording()
+        downloads.stop(recording)
+        assertTrue(recording.stop.isCompleted)
+        assertNull(recording.message)
+        recording.status = DownloadStatus.Done
+        assertEquals(0, look())
+        now += AlwaysRecord.AGAIN_MS
+        assertEquals(0, look())
+    }
+
+    @Test fun aSlowDiskCheckCannotRelabelARecordingThatAlreadyReachedItsCap() = runBlocking {
+        val broadcast = stream("1")
+        var finish: (() -> Unit)? = null
+        val guard = AlwaysRecord(downloads, { listOf(broadcast) }, {}, space = {
+            finish?.invoke()
+            if (finish == null) Long.MAX_VALUE else 0L
+        })
+        val cap = RecordingLimit.HalfHour
+        val recording = guard.look(listOf(alpha), "best", folder, mapOf("7" to cap)).single()
+        finish = {
+            recording.mark = DownloadMark(savedMillis = cap.millis)
+            downloads.stop(recording)
+            recording.status = DownloadStatus.Done
+        }
+        assertTrue(guard.look(listOf(alpha), "best", folder).isEmpty())
+        assertTrue(recording.limitReached)
+        assertTrue(recording.stop.isCompleted)
+        assertNull(recording.message)
     }
 
     @Test fun startsOnlyWhatCanBeSaved() {
