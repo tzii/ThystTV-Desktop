@@ -268,6 +268,22 @@ class TwitchDownloadsTest {
         assertTrue(always.look(listOf(channel), "best", folder).isEmpty())
     }
 
+    @Test fun aCappedWaitFromAnOldStreamCardKeepsTheActualBroadcastAfterRestart() = test { folder, create ->
+        val store = TwitchDownloadStore(folder.resolve("queue.json"))
+        files["https://cdn.example/hi/index.m3u8"] = { liveParts(0..1, ended = true).replace("EXTINF:2.000", "EXTINF:1800").toByteArray() }
+        files["https://cdn.example/live/0.ts"] = { "[0]".toByteArray() }
+        val download = create(store).start(DownloadRequest(stream, chat = false, wait = true, limit = RecordingLimit.HalfHour), folder)
+        download.job!!.join()
+        assertEquals(DownloadStatus.Done, download.status, download.message)
+        assertEquals("s1", download.item.id)
+        assertEquals("71", download.streamId)
+        assertTrue(download.limitReached)
+        val restored = create(store)
+        assertEquals("71", restored.all.single().streamId)
+        val always = AlwaysRecord(restored, { listOf(stream.copy(id = "71")) }, { error("already capped") }, space = { Long.MAX_VALUE })
+        assertTrue(always.look(listOf(assertNotNull(channelOf(stream))), "best", folder).isEmpty())
+    }
+
     @Test fun aReconnectSkipsGapsAndRepeatedPartsAndFinishesTheCrossingSegment() = test { folder, create ->
         val polls = AtomicInteger()
         files["https://cdn.example/hi/index.m3u8"] = {

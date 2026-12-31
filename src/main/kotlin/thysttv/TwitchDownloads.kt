@@ -692,7 +692,10 @@ internal class TwitchDownloadStore(private val file: Path = LocalData.path("twit
             (row["wait"] as? JsonPrimitive)?.booleanOrNull == true, limit,
             number("previousMillis")?.takeIf { limit != null && it < limit.millis } ?: 0)
         TwitchDownload(checkNotNull(text("id")), request, checkNotNull(path("target"))).apply {
-            if (item.kind == HelixKind.CHANNEL) streamId = text("streamId")?.takeIf { it.isNotBlank() }
+            // Waiting can start from an offline stream card. Its id predates the captured broadcast.
+            if (limit != null && (item.kind == HelixKind.CHANNEL || request.wait)) {
+                streamId = text("streamId")?.takeIf { it.isNotBlank() } ?: streamId
+            }
             status = DownloadStatus.valueOf(checkNotNull(text("status")))
             message = text("message")
             extension = text("extension")?.takeIf { it == "ts" || it == "mp4" } ?: "ts"
