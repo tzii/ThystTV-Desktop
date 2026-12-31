@@ -133,6 +133,22 @@ class AlwaysRecordTest {
         assertEquals(1, look())
     }
 
+    @Test fun aPendingPlaylistCheckUsesTheLatestRecordingRule() = runBlocking {
+        var shelf = TwitchShelf().withRecording(alpha, true, null)
+        var enabled = false
+        val guard = AlwaysRecord(downloads, { listOf(stream("1")) }, {
+            shelf = shelf.withRecording(alpha, enabled, RecordingLimit.HalfHour)
+        }, space = { Long.MAX_VALUE })
+        val channels = shelf.recorded
+        assertTrue(guard.look(channels, "best", folder) { shelf }.isEmpty())
+        assertTrue(downloads.all.isEmpty())
+
+        enabled = true
+        shelf = shelf.withRecording(alpha, true, null)
+        val started = guard.look(channels, "best", folder) { shelf }.single()
+        assertEquals(RecordingLimit.HalfHour, started.request.limit)
+    }
+
     @Test fun oneThatEndedByItselfGoesOnLater() {
         live = listOf(stream("1"))
         repeat(AlwaysRecord.TIMES) {

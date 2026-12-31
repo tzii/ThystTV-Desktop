@@ -672,7 +672,7 @@ fun main(args: Array<String>) {
                 val always = AlwaysRecord(twitchAccount.downloads)
                 while (true) {
                     val (shelf, quality, target) = record
-                    try { always.look(shelf.recorded, quality, target, shelf.recordingLimits) } catch (e: CancellationException) { throw e } catch (_: Exception) {}
+                    try { always.look(shelf.recorded, quality, target) { twitchAccount.shelf } } catch (e: CancellationException) { throw e } catch (_: Exception) {}
                     delay(AlwaysRecord.EVERY_MS)
                 }
             }

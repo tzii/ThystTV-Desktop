@@ -24,6 +24,7 @@ internal class AlwaysRecord(
     /** Looks once. Returns what it started. */
     suspend fun look(
         channels: List<HelixItem>, quality: String, folder: Path, limits: Map<String, RecordingLimit> = emptyMap(),
+        currentShelf: () -> TwitchShelf = { TwitchShelf(recorded = channels, recordingLimits = limits) },
     ): List<TwitchDownload> {
         leaveSpace()
         if (channels.isEmpty()) return emptyList()
@@ -48,8 +49,11 @@ internal class AlwaysRecord(
             try { playable(stream.login) } catch (_: HelixException) { return@mapNotNull null } catch (_: PlaybackUnavailable) { return@mapNotNull null }
             // It can have been started by hand meanwhile. The next look sees that.
             if (running(stream) != null || completed(stream)) return@mapNotNull null
+            // The viewer may have changed the rule while Twitch or the disk was answering.
+            val shelf = currentShelf()
+            if (!shelf.records(stream.broadcasterId)) return@mapNotNull null
             val previous = last?.download ?: downloads.all.firstOrNull { it.streamId == stream.id && it.request.limit != null }
-            val limit = previous?.request?.limit ?: limits[stream.broadcasterId]
+            val limit = previous?.request?.limit ?: shelf.recordingLimits[stream.broadcasterId]
             val alreadySaved = if (previous?.request?.limit != null) previous.request.previousMillis + previous.mark.savedMillis else 0
             val download = downloads.start(DownloadRequest(stream, quality, limit = limit, previousMillis = alreadySaved), folder)
             if (last == null) remember(stream.id, Recorded(download, true)) else { last.download = download; last.ours = true; last.times++; last.endedAt = null }
