@@ -83,6 +83,7 @@ internal class TwitchDownload(val id: String, val request: DownloadRequest, targ
     val active get() = status == DownloadStatus.Waiting || status == DownloadStatus.Running
     /** Nothing happens until the channel goes live. */
     val idle get() = request.wait && status == DownloadStatus.Waiting
+    internal fun stopRecording() = live && active && stop.complete(Unit)
     val fraction get() = if (live || totalMillis <= 0) null else (savedMillis.toFloat() / totalMillis).coerceIn(0f, 1f)
     val part: Path get() = target.resolveSibling("${target.fileName}.part")
     val chatPart: Path get() = target.resolveSibling("${target.fileName}.chat.part")
@@ -207,7 +208,7 @@ internal class TwitchDownloads(
     /** Pauses a download. A recording can't continue later, so it ends and keeps what it has. */
     fun stop(download: TwitchDownload) {
         if (!download.active) return
-        if (download.live) { download.stop.complete(Unit); return }
+        if (download.live) { download.stopRecording(); return }
         download.job?.cancel()
         download.status = DownloadStatus.Paused
         persist()
