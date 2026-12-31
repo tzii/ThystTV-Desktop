@@ -170,6 +170,22 @@ class AlwaysRecordTest {
         assertFalse(byHand.stop.isCompleted)
     }
 
+    @Test fun theDiskGuardCanStopACappedRecordingBeforeItsLimit() {
+        live = listOf(stream("1"))
+        val download = runBlocking {
+            always.look(listOf(alpha), "best", folder, mapOf("7" to RecordingLimit.HalfHour)).single()
+        }
+        space = AlwaysRecord.LEFT - 1
+        assertEquals(0, look())
+        assertTrue(download.stop.isCompleted)
+        assertFalse(download.limitReached)
+        assertNotNull(download.message)
+        download.status = DownloadStatus.Done
+        space = Long.MAX_VALUE
+        now += 10 * AlwaysRecord.AGAIN_MS
+        assertEquals(0, look())
+    }
+
     @Test fun startsOnlyWhatCanBeSaved() {
         live = listOf(stream("1"))
         offline = true
@@ -184,6 +200,21 @@ class AlwaysRecordTest {
         downloads.all[0].run { stop.complete(Unit); status = DownloadStatus.Done }
         now += AlwaysRecord.AGAIN_MS * 9
         assertEquals(0, look())
+    }
+
+    @Test fun recordingLimitsAreSavedPerChannelAndRemovedWithTheRule() {
+        val store = TwitchShelfStore(folder.resolve("shelf.json"))
+        val beta = alpha.copy(id = "8", broadcasterId = "8", login = "beta")
+        val shelf = TwitchShelf().withRecording(stream("1"), true, RecordingLimit.Hour).toggleRecorded(beta)
+        assertTrue(store.save(shelf))
+        val restored = store.load()
+        assertEquals(shelf, restored)
+        assertEquals(mapOf("7" to RecordingLimit.Hour), restored.recordingLimits)
+        assertEquals(listOf("7", "8"), restored.withRecording(alpha, true, null).recorded.map { it.id })
+        assertTrue(restored.withRecording(alpha, true, null).recordingLimits.isEmpty())
+        assertTrue(restored.toggleRecorded(alpha).recordingLimits.isEmpty())
+        assertNull(RecordingLimit.of(45))
+        assertNull(RecordingLimit.of(null))
     }
 
     @Test fun theChannelsAreKept() {

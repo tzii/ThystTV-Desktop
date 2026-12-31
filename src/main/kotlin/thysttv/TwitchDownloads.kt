@@ -25,11 +25,24 @@ import javax.net.ssl.HttpsURLConnection
 
 internal enum class DownloadStatus { Waiting, Running, Paused, Done, Failed }
 
+internal enum class RecordingLimit(val minutes: Int) {
+    HalfHour(30), Hour(60), TwoHours(120);
+
+    val millis get() = minutes * 60_000L
+
+    companion object {
+        fun of(minutes: Long?) = entries.find { it.minutes.toLong() == minutes }
+    }
+}
+
 /** What the viewer asked for. A null [to] means up to the end. */
 internal data class DownloadRequest(
     val item: HelixItem, val quality: String = "", val from: Long = 0, val to: Long? = null, val chat: Boolean = true,
     /** Start once the channel goes live. */
     val wait: Boolean = false,
+    val limit: RecordingLimit? = null,
+    /** A retry of the same broadcast may already have saved part of its budget in a separate file. */
+    val previousMillis: Long = 0,
 ) {
     val live get() = item.kind == HelixKind.STREAM || item.kind == HelixKind.CHANNEL
 }
@@ -59,6 +72,11 @@ internal class TwitchDownload(val id: String, val request: DownloadRequest, targ
     internal var extension = "ts"
     internal var job: Job? = null
     internal var stop = CompletableDeferred<Unit>()
+
+    /** A channel id does not identify a broadcast. Resolve it when the channel goes live. */
+    @Volatile var streamId: String? = request.item.id.takeIf { request.item.kind == HelixKind.STREAM }
+        internal set
+    val limitReached get() = live && request.limit?.let { mark.savedMillis >= it.millis - request.previousMillis } == true
 
     val item get() = request.item
     val live get() = request.live
@@ -344,6 +362,13 @@ internal class TwitchDownloads(
             download.target = freeName(download.target.parent, downloadName(download.request, false), download)
             persist()
         }
+        if (download.request.limit != null && download.streamId == null) {
+            try {
+                gql.live(listOf(download.item.broadcasterId)).firstOrNull()?.let { download.streamId = it.id }
+            } catch (_: HelixException) {
+                // A failed listing must not prevent capture. AlwaysRecord also sees the id on its next poll.
+            }
+        }
         val chat = if (!download.request.chat) null else launch {
             try { recordChat(download, login) } catch (_: IOException) { download.message = tr("The chat couldn’t be saved.") }
         }
@@ -387,6 +412,12 @@ internal class TwitchDownloads(
                         write(out, download, timeline.align(data, download.savedMillis, segment.millis))
                         download.savedMillis += segment.millis
                         download.mark = DownloadMark(0, download.bytes, download.savedMillis)
+                        // Only committed media counts. Finish the crossing segment and close chat like a manual stop.
+                        if (download.limitReached) {
+                            stop(download)
+                            persist()
+                            break@recording
+                        }
                         persistSoon()
                     }
                     failures = 0
@@ -415,7 +446,9 @@ internal class TwitchDownloads(
     private suspend fun goesLive(download: TwitchDownload): Boolean {
         while (!download.stop.isCompleted) {
             try {
-                if (gql.live(listOf(download.item.broadcasterId)).isNotEmpty()) {
+                val stream = gql.live(listOf(download.item.broadcasterId)).firstOrNull()
+                if (stream != null) {
+                    download.streamId = stream.id
                     streams.live(download.item.login)
                     return true
                 }
@@ -502,8 +535,9 @@ internal class TwitchDownloads(
                         if (!seen.add(line.id)) continue
                         if (seen.size > 2_000) seen.remove(seen.first())
                         // While an ad runs before the first saved part there is nothing to show it next to.
-                        if (line.notice || download.savedMillis == 0L || messages >= CHAT_LIMIT) continue
-                        out.add(line, download.savedMillis / 1000)
+                        val saved = download.mark.savedMillis
+                        if (line.notice || saved == 0L || messages >= CHAT_LIMIT || download.stop.isCompleted || download.limitReached) continue
+                        out.add(line, saved / 1000)
                         messages++
                     }
                 }
@@ -625,6 +659,11 @@ internal class TwitchDownloadStore(private val file: Path = LocalData.path("twit
                 download.to?.let { put("to", it) }
                 put("chat", download.request.chat)
                 if (download.request.wait) put("wait", true)
+                download.request.limit?.let { limit ->
+                    put("limitMinutes", limit.minutes)
+                    if (download.request.previousMillis > 0) put("previousMillis", download.request.previousMillis)
+                    download.streamId?.let { put("streamId", it) }
+                }
                 put("status", download.status.name)
                 download.message?.let { put("message", it) }
                 put("target", download.target.toString())
@@ -648,9 +687,12 @@ internal class TwitchDownloadStore(private val file: Path = LocalData.path("twit
         fun number(key: String) = (row[key] as? JsonPrimitive)?.longOrNull?.takeIf { it >= 0 }
         fun path(key: String) = text(key)?.let { Path.of(it) }?.takeIf { it.isAbsolute }
         val item = checkNotNull(helixItem(row.getValue("item")))
+        val limit = RecordingLimit.of(number("limitMinutes")).takeIf { item.kind == HelixKind.STREAM || item.kind == HelixKind.CHANNEL }
         val request = DownloadRequest(item, text("quality").orEmpty(), number("from") ?: 0, number("to"), (row["chat"] as? JsonPrimitive)?.booleanOrNull == true,
-            (row["wait"] as? JsonPrimitive)?.booleanOrNull == true)
+            (row["wait"] as? JsonPrimitive)?.booleanOrNull == true, limit,
+            number("previousMillis")?.takeIf { limit != null && it < limit.millis } ?: 0)
         TwitchDownload(checkNotNull(text("id")), request, checkNotNull(path("target"))).apply {
+            if (item.kind == HelixKind.CHANNEL) streamId = text("streamId")?.takeIf { it.isNotBlank() }
             status = DownloadStatus.valueOf(checkNotNull(text("status")))
             message = text("message")
             extension = text("extension")?.takeIf { it == "ts" || it == "mp4" } ?: "ts"

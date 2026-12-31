@@ -667,12 +667,12 @@ fun main(args: Array<String>) {
                 delay(5_000)
                 System.gc()
             }
-            val record by rememberUpdatedState(Triple(twitchAccount.shelf.recorded, settings.quality, downloadFolder(settings)))
+            val record by rememberUpdatedState(Triple(twitchAccount.shelf, settings.quality, downloadFolder(settings)))
             LaunchedEffect(Unit) {
                 val always = AlwaysRecord(twitchAccount.downloads)
                 while (true) {
-                    val (channels, quality, target) = record
-                    try { always.look(channels, quality, target) } catch (e: CancellationException) { throw e } catch (_: Exception) {}
+                    val (shelf, quality, target) = record
+                    try { always.look(shelf.recorded, quality, target, shelf.recordingLimits) } catch (e: CancellationException) { throw e } catch (_: Exception) {}
                     delay(AlwaysRecord.EVERY_MS)
                 }
             }
@@ -1697,7 +1697,9 @@ fun main(args: Array<String>) {
                                         }
                                     },
                                     onDismiss = { twitchAccount.downloading = null },
-                                    always = twitchAccount.shelf.records(item.broadcasterId), onAlways = { twitchAccount.toggleRecorded(item) })
+                                    always = twitchAccount.shelf.records(item.broadcasterId),
+                                    initialLimit = twitchAccount.shelf.recordingLimits[item.broadcasterId],
+                                    onAlways = { enabled, limit -> twitchAccount.setRecording(item, enabled, limit) })
                             }
                         }
                         if (twitchAccount.showDownloads) DownloadsDialog(twitchAccount.downloads, twitchAccount.shield, settings,

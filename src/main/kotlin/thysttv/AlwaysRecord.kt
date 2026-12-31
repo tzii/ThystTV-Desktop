@@ -21,14 +21,19 @@ internal class AlwaysRecord(
     private val recorded = LinkedHashMap<String, Recorded>()
 
     /** Looks once. Returns what it started. */
-    suspend fun look(channels: List<HelixItem>, quality: String, folder: Path): List<TwitchDownload> {
+    suspend fun look(
+        channels: List<HelixItem>, quality: String, folder: Path, limits: Map<String, RecordingLimit> = emptyMap(),
+    ): List<TwitchDownload> {
         leaveSpace()
         if (channels.isEmpty()) return emptyList()
         val streams = try { live(channels.map { it.broadcasterId }) } catch (_: HelixException) { return emptyList() }
         return streams.mapNotNull { stream ->
+            if (completed(stream)) return@mapNotNull null
             val last = recorded[stream.id]
             val running = running(stream)
             if (running != null) {
+                if (running.idle || (running.streamId != null && running.streamId != stream.id)) return@mapNotNull null
+                if (running.streamId == null) running.streamId = stream.id
                 if (last == null) recorded[stream.id] = Recorded(running, false) else if (last.download !== running) { last.download = running; last.ours = false }
                 return@mapNotNull null
             }
@@ -41,12 +46,24 @@ internal class AlwaysRecord(
             if (withContext(Dispatchers.IO) { space(folder) } < SPACE) return@mapNotNull null
             try { playable(stream.login) } catch (_: HelixException) { return@mapNotNull null } catch (_: PlaybackUnavailable) { return@mapNotNull null }
             // It can have been started by hand meanwhile. The next look sees that.
-            if (running(stream) != null) return@mapNotNull null
-            val download = downloads.start(DownloadRequest(stream, quality), folder)
+            if (running(stream) != null || completed(stream)) return@mapNotNull null
+            val previous = last?.download ?: downloads.all.firstOrNull { it.streamId == stream.id && it.request.limit != null }
+            val limit = previous?.request?.limit ?: limits[stream.broadcasterId]
+            val alreadySaved = if (previous?.request?.limit != null) previous.request.previousMillis + previous.mark.savedMillis else 0
+            val download = downloads.start(DownloadRequest(stream, quality, limit = limit, previousMillis = alreadySaved), folder)
             if (last == null) recorded[stream.id] = Recorded(download, true) else { last.download = download; last.ours = true; last.times++; last.endedAt = null }
             while (recorded.size > KEPT) recorded.remove(recorded.keys.first())
             download
         }
+    }
+
+    /** A cap can be reached between polls or before a restart. Remember the id even if the file leaves the list. */
+    private fun completed(stream: HelixItem): Boolean {
+        if (recorded[stream.id]?.download?.limitReached == true) return true
+        val capped = downloads.all.firstOrNull { it.streamId == stream.id && it.limitReached } ?: return false
+        recorded[stream.id] = Recorded(capped, false)
+        while (recorded.size > KEPT) recorded.remove(recorded.keys.first())
+        return true
     }
 
     private fun running(stream: HelixItem) = downloads.all.firstOrNull { it.live && it.active && it.item.broadcasterId == stream.broadcasterId }

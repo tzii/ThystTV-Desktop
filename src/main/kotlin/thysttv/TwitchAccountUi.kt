@@ -218,6 +218,7 @@ internal class TwitchAccountState(
             openPage("https://www.twitch.tv/${item.login}")
         }
     }
+    fun setRecording(item: HelixItem, enabled: Boolean, limit: RecordingLimit?) = updateShelf(shelf.withRecording(item, enabled, limit))
     fun toggleRecorded(item: HelixItem) = updateShelf(shelf.toggleRecorded(item))
     fun toggleNotices(item: HelixItem) = updateShelf(shelf.toggleNotices(item.broadcasterId))
     fun toggleFavorite(item: HelixItem) = updateShelf(shelf.toggleFavorite(item.broadcasterId))

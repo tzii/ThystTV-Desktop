@@ -231,6 +231,98 @@ class TwitchDownloadsTest {
         assertEquals("hi there", replay.visible(replay.window(12_000)).single().text)
     }
 
+    @Test fun waitingCostsNothingAndTheExactBoundaryClosesMediaAndChat() = test { folder, create ->
+        listed = false
+        val store = TwitchDownloadStore(folder.resolve("queue.json"))
+        val downloads = create(store)
+        val channel = assertNotNull(channelOf(stream))
+        val download = downloads.start(DownloadRequest(channel, wait = true, limit = RecordingLimit.HalfHour), folder)
+        drops.set(2)
+        while (drops.get() != 0) delay(2)
+        assertTrue(download.idle)
+        assertEquals(0L, download.savedMillis)
+        assertTrue(downloadState(download).contains("30 min"))
+        assertFalse(Files.exists(download.part))
+        files["https://cdn.example/hi/index.m3u8"] = { liveParts(0..4, adAt = 0).replace("EXTINF:2.000", "EXTINF:900").toByteArray() }
+        files["https://cdn.example/live/1.ts"] = { "[1]".toByteArray() }
+        files["https://cdn.example/live/2.ts"] = afterChat { "[2]".toByteArray() }
+        listed = true
+        download.job!!.join()
+        assertEquals(DownloadStatus.Done, download.status, download.message)
+        assertEquals("[1][2]", Files.readString(assertNotNull(download.file)))
+        assertEquals(1_800_000L, download.savedMillis)
+        assertTrue(download.limitReached && download.stop.isCompleted)
+        assertTrue(downloadState(download).contains("Limit reached"))
+        assertFalse(Files.exists(download.part) || Files.exists(download.chatPart))
+        assertFalse("https://cdn.example/live/3.ts" in requests.keys)
+        val sidecar = Json.parseToJsonElement(Files.readString(assertNotNull(download.chatFile))).jsonObject
+        assertEquals(900, sidecar.getValue("comments").jsonArray.single().jsonObject.getValue("contentOffsetSeconds").jsonPrimitive.int)
+        val reopened = create(store)
+        val loaded = reopened.all.single()
+        assertEquals(RecordingLimit.HalfHour, loaded.request.limit)
+        assertEquals("71", loaded.streamId)
+        assertTrue(loaded.limitReached)
+        val always = AlwaysRecord(reopened, { listOf(stream.copy(id = "71")) }, { error("already capped") }, space = { Long.MAX_VALUE })
+        assertTrue(always.look(listOf(channel), "best", folder).isEmpty())
+        reopened.remove(loaded)
+        assertTrue(always.look(listOf(channel), "best", folder).isEmpty())
+    }
+
+    @Test fun aReconnectSkipsGapsAndRepeatedPartsAndFinishesTheCrossingSegment() = test { folder, create ->
+        val polls = AtomicInteger()
+        files["https://cdn.example/hi/index.m3u8"] = {
+            when (polls.getAndIncrement()) {
+                0 -> liveParts(0..1)
+                in 1..3 -> { drops.set(2); throw IOException("offline") }
+                else -> liveParts(1..6)
+            }.replace("EXTINF:2.000", "EXTINF:899.5").toByteArray()
+        }
+        // Part 2 is unavailable. Neither it nor the repeated part 1 uses any of the hour.
+        for (i in listOf(0, 1, 3, 4, 5, 6)) files["https://cdn.example/live/$i.ts"] = { "[$i]".toByteArray() }
+        val download = create(null).start(DownloadRequest(stream, chat = false, limit = RecordingLimit.Hour), folder)
+        download.job!!.join()
+        assertEquals(DownloadStatus.Done, download.status, download.message)
+        assertEquals(0, drops.get())
+        assertEquals(4_497_500L, download.savedMillis)
+        assertEquals("[0][1][3][4][5]", Files.readString(assertNotNull(download.file)))
+        assertFalse("https://cdn.example/live/6.ts" in requests.keys)
+        assertTrue(download.limitReached)
+        assertNull(download.chatFile)
+    }
+
+    @Test fun aRetryUsesOnlyTheRemainingTimeAndThenLeavesTheNextBroadcastAlone() = test { folder, create ->
+        val store = TwitchDownloadStore(folder.resolve("queue.json"))
+        val downloads = create(store)
+        var live = stream
+        var now = 0L
+        val always = AlwaysRecord(downloads, { listOf(live) }, {}, { now }, { Long.MAX_VALUE })
+        suspend fun look() = always.look(listOf(assertNotNull(channelOf(stream))), "best", folder, mapOf("7" to RecordingLimit.TwoHours))
+        files["https://cdn.example/hi/index.m3u8"] = { liveParts(0..0, ended = true).replace("EXTINF:2.000", "EXTINF:3600").toByteArray() }
+        files["https://cdn.example/live/0.ts"] = { "[0]".toByteArray() }
+        val first = look().single()
+        first.job!!.join()
+        assertFalse(first.limitReached)
+        assertTrue(look().isEmpty())
+        now += AlwaysRecord.AGAIN_MS
+        files["https://cdn.example/hi/index.m3u8"] = { liveParts(1..3).replace("EXTINF:2.000", "EXTINF:3600").toByteArray() }
+        for (i in 1..3) files["https://cdn.example/live/$i.ts"] = { "[$i]".toByteArray() }
+        val retry = look().single()
+        retry.job!!.join()
+        assertEquals(3_600_000L, retry.request.previousMillis)
+        assertEquals("[1]", Files.readString(assertNotNull(retry.file)))
+        assertTrue(store.load().first().limitReached)
+        repeat(3) {
+            now += AlwaysRecord.AGAIN_MS * 10
+            assertTrue(look().isEmpty())
+        }
+        live = stream.copy(id = "s2")
+        val next = look().single()
+        next.job!!.join()
+        assertEquals(0L, next.request.previousMillis)
+        assertEquals("[1][2]", Files.readString(assertNotNull(next.file)))
+        assertTrue(next.limitReached)
+    }
+
     @Test fun aRecordingOutlivesAShortNetworkOutage() = test { folder, create ->
         for (i in 0..5) files["https://cdn.example/live/$i.ts"] = { "[$i]".toByteArray() }
         val polls = AtomicInteger()

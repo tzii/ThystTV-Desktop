@@ -58,7 +58,8 @@ internal fun DownloadDialog(
     item: HelixItem, downloads: TwitchDownloads, settings: DesktopSettings, hideTitle: Boolean,
     onFolder: () -> Unit, onStarted: () -> Unit, onDismiss: () -> Unit,
     /** Whether every stream of the channel is recorded, and how to change it. */
-    always: Boolean = false, onAlways: () -> Unit = {},
+    always: Boolean = false, initialLimit: RecordingLimit? = null,
+    onAlways: (Boolean, RecordingLimit?) -> Unit = { _, _ -> },
 ) {
     val live = item.kind == HelixKind.STREAM || item.kind == HelixKind.CHANNEL
     val video = item.kind == HelixKind.VIDEO
@@ -68,6 +69,8 @@ internal fun DownloadDialog(
     var quality by remember { mutableStateOf<TwitchQuality?>(null) }
     var choosing by remember { mutableStateOf(false) }
     var chat by remember { mutableStateOf(true) }
+    var limit by remember { mutableStateOf(initialLimit.takeIf { live }) }
+    var choosingLimit by remember { mutableStateOf(false) }
     var offline by remember { mutableStateOf(false) }
     val length = item.vodDurationMillis
     var from by remember { mutableStateOf(clockText(0)) }
@@ -100,10 +103,31 @@ internal fun DownloadDialog(
         text = {
             Column(Modifier.fillMaxWidth().verticalScroll(rememberScrollState()), verticalArrangement = Arrangement.spacedBy(12.dp)) {
                 if (offline) Text(tr("@{0} is offline. ThystTV can wait and start recording once the channel goes live. Keep ThystTV open and the PC on until then.", item.login), style = ThystType.bodySmall)
-                else if (live) Text(tr("Records from now until the stream ends or you stop it. Ads aren’t saved. Keep ThystTV open while it records."), style = ThystType.bodySmall)
+                else if (live) Text(
+                    if (limit == null) tr("Records from now until the stream ends or you stop it. Ads aren’t saved. Keep ThystTV open while it records.")
+                    else tr("Keep ThystTV open while it records. Ads aren’t saved."),
+                    style = ThystType.bodySmall,
+                )
                 else Text(if (hideTitle) "@${item.login}" else item.title, maxLines = 2, overflow = TextOverflow.Ellipsis, style = ThystType.cardTitle)
                 if (qualities == null && problem == null && !offline) { LinearProgressIndicator(Modifier.fillMaxWidth()); Text(tr("Loading qualities…"), style = ThystType.bodySmall) }
                 problem?.let { Text(it, color = MaterialTheme.colorScheme.error, style = ThystType.bodySmall) }
+                if (live) {
+                    fun label(value: RecordingLimit?) = value?.let { tr("{0} min", it.minutes) } ?: tr("Unlimited")
+                    Row(verticalAlignment = Alignment.CenterVertically) {
+                        Text(tr("Recording length"), Modifier.weight(1f), style = ThystType.body)
+                        Box {
+                            TButton(label(limit), ButtonVariant.Secondary, trailingIcon = TIcon.ChevronDown, compact = true) { choosingLimit = true }
+                            DropdownMenu(choosingLimit, { choosingLimit = false }) {
+                                for (option in listOf(null) + RecordingLimit.entries) DropdownMenuItem({ Text(label(option)) }, {
+                                    limit = option
+                                    if (always) onAlways(true, option)
+                                    choosingLimit = false
+                                })
+                            }
+                        }
+                    }
+                    if (limit != null) Text(tr("Only saved video counts. Recording stops at the end of the segment that reaches the limit."), style = ThystType.bodySmall)
+                }
                 if (offline) {
                     Text(tr("Quality: {0}", settings.quality.takeUnless { it == AUTO_QUALITY || it == BEST_QUALITY } ?: tr("the best available")), style = ThystType.bodySmall)
                     SettingSwitch(tr("Save the chat with it"), chat) { chat = it }
@@ -124,16 +148,16 @@ internal fun DownloadDialog(
                     }
                     rangeProblem?.let { Text(it, color = MaterialTheme.colorScheme.error, style = ThystType.bodySmall) }
                     if (item.kind != HelixKind.CLIP || item.sourceVodId.isNotEmpty()) SettingSwitch(tr("Save the chat with it"), chat) { chat = it }
-                    val span = if (video && start != null) (end ?: length)?.minus(start)?.takeIf { it > 0 } else null
+                    val span = if (video && start != null) (end ?: length)?.minus(start)?.takeIf { it > 0 } else limit?.millis
                     val size = span?.let { time -> chosen.bitrate?.let { it / 8 * (time / 1000) } }
                     val sizeColor = if (size != null && free != null && size > free!!) MaterialTheme.colorScheme.error else MaterialTheme.colorScheme.onSurfaceVariant
                     if (size != null || free != null) Row(horizontalArrangement = Arrangement.spacedBy(12.dp)) {
-                        size?.let { Text(tr("Up to {0}", sizeText(it)), style = ThystType.bodySmall, color = sizeColor) }
+                        size?.let { Text(if (live) tr("About {0}", sizeText(it)) else tr("Up to {0}", sizeText(it)), style = ThystType.bodySmall, color = sizeColor) }
                         free?.let { Text(tr("{0} free", sizeText(it)), style = ThystType.bodySmall, color = sizeColor) }
                     }
                 }
                 if (live && item.broadcasterId.isNotBlank())
-                    SettingSwitch(tr("Record every stream of this channel"), always, tr("From now on, while ThystTV is open or next to the clock")) { onAlways() }
+                    SettingSwitch(tr("Record every stream of this channel"), always, tr("From now on, while ThystTV is open or next to the clock")) { onAlways(!always, limit) }
                 Row(verticalAlignment = Alignment.CenterVertically) {
                     Text(tr("Saved in {0}", folder), Modifier.weight(1f), style = ThystType.bodySmall, maxLines = 2, overflow = TextOverflow.Ellipsis)
                     TextButton(onFolder) { Text(tr("Change")) }
@@ -145,7 +169,7 @@ internal fun DownloadDialog(
             if (offline && always) Button(onDismiss) { Text(tr("Done")) } else Button({
                 // It can have started by itself while this was open.
                 if (!live || downloads.all.none { it.live && it.active && it.item.login == item.login }) downloads.start(DownloadRequest(item, if (offline) settings.quality else quality!!.name, start ?: 0, end,
-                    chat && (item.kind != HelixKind.CLIP || item.sourceVodId.isNotEmpty()), wait = offline), folder, hideTitle)
+                    chat && (item.kind != HelixKind.CLIP || item.sourceVodId.isNotEmpty()), wait = offline, limit = limit.takeIf { live }), folder, hideTitle)
                 onStarted()
             }, enabled = offline || quality != null && rangeProblem == null) { Text(if (offline) tr("Wait and record") else if (live) tr("Start recording") else tr("Download")) }
         },
@@ -272,13 +296,14 @@ internal fun DownloadsContent(
 
 internal fun downloadState(download: TwitchDownload): String {
     val saved = download.savedMillis.takeIf { it > 0 }?.let(::clockText)
+    val limit = download.request.limit?.let { tr("{0} min limit", it.minutes) }
     val size = download.bytes.takeIf { it > 0 }?.let(::sizeText)
     val percent = download.fraction?.let { "${(it * 100).toInt()}%" }
     return when (download.status) {
-        DownloadStatus.Waiting -> listOf(if (download.idle) tr("Waiting for the channel to go live") else tr("Waiting"))
-        DownloadStatus.Running -> if (download.live) listOf(if (saved == null) tr("Waiting for the stream") else tr("Recording"), saved, size) else listOf(tr("Downloading"), percent, size)
+        DownloadStatus.Waiting -> listOf(if (download.idle) tr("Waiting for the channel to go live") else tr("Waiting"), limit)
+        DownloadStatus.Running -> if (download.live) listOf(if (saved == null) tr("Waiting for the stream") else tr("Recording"), saved, size, limit) else listOf(tr("Downloading"), percent, size)
         DownloadStatus.Paused -> listOf(tr("Paused"), percent, size)
         DownloadStatus.Failed -> listOf(tr("Stopped"), percent)
-        DownloadStatus.Done -> listOf(if (download.chatFile != null) tr("Saved with chat") else tr("Saved"), download.quality, saved, size)
+        DownloadStatus.Done -> listOf(if (download.chatFile != null) tr("Saved with chat") else tr("Saved"), download.quality, saved, size, if (download.limitReached) tr("Limit reached") else null)
     }.filterNotNull().filter { it.isNotEmpty() }.joinToString(" · ")
 }
