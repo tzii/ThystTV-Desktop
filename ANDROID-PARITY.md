@@ -43,7 +43,7 @@ Compared with ThystTV for Android 1.8.2. "Seen" means it was used in the running
 | Follows on this device, saved items, history, links | Saved recordings show how long Twitch still keeps them | Seen, tested |
 | Spoiler Shield with channel, category and timed rules | | Seen, tested |
 | Downloads and live recording with chat | | Seen, tested |
-| Recording once a channel goes live | Waits as long as the app is running, for one stream or for every stream of a channel. No time limit to set | Waiting seen; starting tested with sample answers and on streams already live |
+| Recording once a channel goes live | Waits as long as the app is running, for one stream or for every stream of a channel. Optional 30, 60 or 120 minutes of saved video per broadcast, rounded up to a whole segment | Waiting seen; starting tested with sample answers and on streams already live |
 | Watch stats with channels, categories and streaks | | Seen, tested |
 | Mini player with chat, channel switcher, sleep timer, fullscreen | The sleep timer pauses; it doesn't lock the PC | Seen |
 | Evening out loud and quiet sound | **Even sound** next to the volume, about as strong as Android's | Seen, measured |

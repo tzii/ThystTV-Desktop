@@ -26,6 +26,8 @@ internal data class TwitchShelf(
     val reminders: List<PlannedStream> = emptyList(),
     /** Channels shown first and large on Following, by id, in the order they were added. */
     val favorites: Set<String> = emptySet(),
+    /** Only channels with a time limit need an entry. */
+    val recordingLimits: Map<String, RecordingLimit> = emptyMap(),
 ) {
     fun isFollowing(item: HelixItem) = if (item.kind == HelixKind.GAME) games.any { it.id == item.id }
         else item.broadcasterId.isNotBlank() && follows.any { it.id == item.broadcasterId }
@@ -54,8 +56,18 @@ internal data class TwitchShelf(
 
     fun records(channelId: String) = recorded.any { it.id == channelId }
     fun toggleRecorded(item: HelixItem): TwitchShelf {
-        if (records(item.broadcasterId)) return copy(recorded = recorded.filterNot { it.id == item.broadcasterId })
-        return copy(recorded = (recorded + (channelOf(item) ?: return this)).takeLast(MAX_RECORDED))
+        return withRecording(item, !records(item.broadcasterId), null)
+    }
+
+    fun withRecording(item: HelixItem, enabled: Boolean, limit: RecordingLimit?): TwitchShelf {
+        val channel = channelOf(item) ?: return this
+        val channels = when {
+            !enabled -> recorded.filterNot { it.id == channel.id }
+            records(channel.id) -> recorded
+            else -> (recorded + channel).takeLast(MAX_RECORDED)
+        }
+        val limits = recordingLimits.filterKeys { id -> id != channel.id && channels.any { it.id == id } }
+        return copy(recorded = channels, recordingLimits = if (enabled && limit != null) limits + (channel.id to limit) else limits)
     }
 
     fun searched(text: String) = copy(searches = (listOf(text) + searches.filterNot { it.equals(text, true) }).take(MAX_SEARCHES))
@@ -104,6 +116,7 @@ internal class TwitchShelfStore(private val file: Path = LocalData.path("twitch-
         put("format", FORMAT)
         for ((name, items) in listOf("follows" to shelf.follows, "saved" to shelf.saved, "history" to shelf.history, "games" to shelf.games, "recorded" to shelf.recorded))
             putJsonArray(name) { items.forEach { add(helixItemJson(it)) } }
+        putJsonObject("recordingLimits") { shelf.recordingLimits.forEach { (id, limit) -> put(id, limit.minutes) } }
         putJsonArray("quiet") { shelf.quiet.forEach { add(it) } }
         putJsonArray("favorites") { shelf.favorites.forEach { add(it) } }
         putJsonArray("reminders") { shelf.reminders.forEach { add(it.json()) } }
@@ -124,6 +137,8 @@ internal class TwitchShelfStore(private val file: Path = LocalData.path("twitch-
             .distinctBy { it.kind to it.id }.take(limit)
         fun JsonObject.texts(name: String) = (get(name) as? JsonArray).orEmpty().mapNotNull { (it as? JsonPrimitive)?.takeIf { text -> text.isString }?.content }
         fun channelIds(name: String) = root.texts(name).filter { it.length <= 20 && it.isNotEmpty() && it.all(Char::isDigit) }.take(TwitchShelf.MAX_FOLLOWS).toSet()
+        val recorded = items("recorded", TwitchShelf.MAX_RECORDED).filter { it.kind == HelixKind.CHANNEL && it.broadcasterId.isNotBlank() && it.login.isNotBlank() }
+        val limits = root["recordingLimits"] as? JsonObject
         return TwitchShelf(items("follows", TwitchShelf.MAX_FOLLOWS).filter { it.kind == HelixKind.CHANNEL },
             items("saved", TwitchShelf.MAX_ITEMS), items("history", TwitchShelf.MAX_ITEMS),
             items("games", TwitchShelf.MAX_ITEMS).filter { it.kind == HelixKind.GAME },
@@ -135,9 +150,12 @@ internal class TwitchShelfStore(private val file: Path = LocalData.path("twitch-
                     row.texts("languages").filter { it in streamLanguages }.toSet(), row.texts("tags").filter(streamTag::matches).take(MAX_TAGS).toSet()))
             }.distinctBy { it.name }.take(TwitchShelf.MAX_FILTERS),
             channelIds("quiet"),
-            items("recorded", TwitchShelf.MAX_RECORDED).filter { it.kind == HelixKind.CHANNEL && it.broadcasterId.isNotBlank() && it.login.isNotBlank() },
+            recorded,
             (root["reminders"] as? JsonArray).orEmpty().mapNotNull(PlannedStream::of).distinctBy { it.id }.take(TwitchShelf.MAX_REMINDERS),
-            channelIds("favorites"))
+            channelIds("favorites"),
+            recorded.mapNotNull { item ->
+                RecordingLimit.of((limits?.get(item.id) as? JsonPrimitive)?.longOrNull)?.let { item.id to it }
+            }.toMap())
     }
 
     private companion object {
