@@ -14,6 +14,7 @@ internal class AlwaysRecord(
     private val playable: suspend (String) -> Unit = { TwitchStreams(TwitchGql()).live(it) },
     private val clock: () -> Long = { System.nanoTime() / 1_000_000L },
     private val space: (Path) -> Long = ::freeSpace,
+    private val historyLimit: Int = 500,
 ) {
     /** [ours] is false for one that the viewer started. */
     private class Recorded(var download: TwitchDownload, var ours: Boolean, var times: Int = 1, var endedAt: Long? = null)
@@ -23,6 +24,7 @@ internal class AlwaysRecord(
     /** Looks once. Returns what it started. */
     suspend fun look(
         channels: List<HelixItem>, quality: String, folder: Path, limits: Map<String, RecordingLimit> = emptyMap(),
+        currentShelf: () -> TwitchShelf = { TwitchShelf(recorded = channels, recordingLimits = limits) },
     ): List<TwitchDownload> {
         leaveSpace()
         if (channels.isEmpty()) return emptyList()
@@ -34,7 +36,7 @@ internal class AlwaysRecord(
             if (running != null) {
                 if (running.idle || (running.streamId != null && running.streamId != stream.id)) return@mapNotNull null
                 if (running.streamId == null) running.streamId = stream.id
-                if (last == null) recorded[stream.id] = Recorded(running, false) else if (last.download !== running) { last.download = running; last.ours = false }
+                if (last == null) remember(stream.id, Recorded(running, false)) else if (last.download !== running) { last.download = running; last.ours = false }
                 return@mapNotNull null
             }
             if (last != null) {
@@ -47,12 +49,14 @@ internal class AlwaysRecord(
             try { playable(stream.login) } catch (_: HelixException) { return@mapNotNull null } catch (_: PlaybackUnavailable) { return@mapNotNull null }
             // It can have been started by hand meanwhile. The next look sees that.
             if (running(stream) != null || completed(stream)) return@mapNotNull null
+            // The viewer may have changed the rule while Twitch or the disk was answering.
+            val shelf = currentShelf()
+            if (!shelf.records(stream.broadcasterId)) return@mapNotNull null
             val previous = last?.download ?: downloads.all.firstOrNull { it.streamId == stream.id && it.request.limit != null }
-            val limit = previous?.request?.limit ?: limits[stream.broadcasterId]
+            val limit = previous?.request?.limit ?: shelf.recordingLimits[stream.broadcasterId]
             val alreadySaved = if (previous?.request?.limit != null) previous.request.previousMillis + previous.mark.savedMillis else 0
             val download = downloads.start(DownloadRequest(stream, quality, limit = limit, previousMillis = alreadySaved), folder)
-            if (last == null) recorded[stream.id] = Recorded(download, true) else { last.download = download; last.ours = true; last.times++; last.endedAt = null }
-            while (recorded.size > KEPT) recorded.remove(recorded.keys.first())
+            if (last == null) remember(stream.id, Recorded(download, true)) else { last.download = download; last.ours = true; last.times++; last.endedAt = null }
             download
         }
     }
@@ -61,9 +65,17 @@ internal class AlwaysRecord(
     private fun completed(stream: HelixItem): Boolean {
         if (recorded[stream.id]?.download?.limitReached == true) return true
         val capped = downloads.all.firstOrNull { it.streamId == stream.id && it.limitReached } ?: return false
-        recorded[stream.id] = Recorded(capped, false)
-        while (recorded.size > KEPT) recorded.remove(recorded.keys.first())
+        remember(stream.id, Recorded(capped, false))
         return true
+    }
+
+    private fun remember(id: String, entry: Recorded) {
+        recorded[id] = entry
+        // Never lose the disk guard for an ongoing automatic recording to make room for history.
+        while (recorded.size > historyLimit) {
+            val oldest = recorded.entries.firstOrNull { !it.value.ours || !it.value.download.active } ?: break
+            recorded.remove(oldest.key)
+        }
     }
 
     private fun running(stream: HelixItem) = downloads.all.firstOrNull { it.live && it.active && it.item.broadcasterId == stream.broadcasterId }
@@ -89,7 +101,6 @@ internal class AlwaysRecord(
         /** A full disk would take more with it than the recording. */
         const val SPACE = 3_000_000_000L
         const val LEFT = 1_000_000_000L
-        private const val KEPT = 500
 
         fun freeSpace(folder: Path): Long = try {
             generateSequence(folder.toAbsolutePath()) { it.parent }.firstOrNull { Files.isDirectory(it) }?.let { Files.getFileStore(it).usableSpace } ?: 0

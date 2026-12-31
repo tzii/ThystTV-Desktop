@@ -133,6 +133,22 @@ class AlwaysRecordTest {
         assertEquals(1, look())
     }
 
+    @Test fun aPendingPlaylistCheckUsesTheLatestRecordingRule() = runBlocking {
+        var shelf = TwitchShelf().withRecording(alpha, true, null)
+        var enabled = false
+        val guard = AlwaysRecord(downloads, { listOf(stream("1")) }, {
+            shelf = shelf.withRecording(alpha, enabled, RecordingLimit.HalfHour)
+        }, space = { Long.MAX_VALUE })
+        val channels = shelf.recorded
+        assertTrue(guard.look(channels, "best", folder) { shelf }.isEmpty())
+        assertTrue(downloads.all.isEmpty())
+
+        enabled = true
+        shelf = shelf.withRecording(alpha, true, null)
+        val started = guard.look(channels, "best", folder) { shelf }.single()
+        assertEquals(RecordingLimit.HalfHour, started.request.limit)
+    }
+
     @Test fun oneThatEndedByItselfGoesOnLater() {
         live = listOf(stream("1"))
         repeat(AlwaysRecord.TIMES) {
@@ -153,6 +169,24 @@ class AlwaysRecordTest {
         assertEquals(0, look())
         now += AlwaysRecord.AGAIN_MS * 9
         assertEquals(0, look())
+    }
+
+    @Test fun cappedHistoryCannotEvictTheDiskGuardForAnOngoingRecording() = runBlocking<Unit> {
+        val guard = AlwaysRecord(downloads, { live }, {}, space = { space }, historyLimit = 2)
+        live = listOf(stream("1"))
+        val own = guard.look(listOf(alpha), "best", folder).single()
+        val beta = alpha.copy(id = "8", broadcasterId = "8", login = "beta")
+        for (id in listOf("2", "3")) {
+            live = listOf(stream(id).copy(broadcasterId = "8", login = "beta"))
+            val capped = downloads.start(DownloadRequest(live.single(), limit = RecordingLimit.HalfHour), folder)
+            capped.mark = DownloadMark(savedMillis = RecordingLimit.HalfHour.millis)
+            capped.status = DownloadStatus.Done
+            assertTrue(guard.look(listOf(alpha, beta), "best", folder).isEmpty())
+        }
+        space = AlwaysRecord.LEFT - 1
+        guard.look(emptyList(), "best", folder)
+        assertTrue(own.stop.isCompleted)
+        assertNotNull(own.message)
     }
 
     @Test fun anAlmostFullDiskEndsItsOwnRecordings() {
