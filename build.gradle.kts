@@ -32,7 +32,7 @@ dependencies {
     implementation("org.jetbrains.compose.foundation:foundation-desktop:1.13.0")
     implementation("org.jetbrains.compose.material3:material3-desktop:1.13.0")
     implementation("org.jetbrains.compose.ui:ui-desktop:1.13.0")
-    implementation("org.openani.mediamp:mediamp-mpv:0.6.0")
+    implementation("org.openani.mediamp:mediamp-mpv:0.7.0")
     implementation("net.java.dev.jna:jna:5.19.1")
     implementation("net.java.dev.jna:jna-platform:5.19.1")
     implementation("org.jetbrains.kotlinx:kotlinx-serialization-json:1.13.0")
@@ -46,8 +46,8 @@ dependencies {
     runtimeOnly("org.jetbrains.skiko:skiko-awt-runtime-$platform:0.156.1")
     runtimeOnly("org.openani.mediamp:mediamp-mpv-runtime-$platform:0.6.0")
     add(windows.name, "org.jetbrains.compose.desktop:desktop-jvm-windows-x64:1.13.0")
-    add(windows.name, "org.jetbrains.skiko:skiko-awt-runtime-windows-x64:0.156.1")
-    add(windows.name, "org.openani.mediamp:mediamp-mpv-runtime-windows-x64:0.6.0")
+    add(windows.name, "org.jetbrains.skiko:skiko-awt-runtime-windows-x64:0.158.0")
+    add(windows.name, "org.openani.mediamp:mediamp-mpv-runtime-windows-x64:0.7.0")
     testImplementation(kotlin("test"))
 }
 
