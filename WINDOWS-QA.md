@@ -26,6 +26,19 @@ Use the exact ZIP that will be shared. Note its SHA-256, the Windows version, GP
 
 These name the steps by the numbers above.
 
+**2 January 2027, a ZIP built on this PC from the last commit before the 0.10.0 version change** (`cff14b9`, SHA-256 `9cc03de3bf5f574a6a4bad8434ab6306c605860adf4d362f588f0af3289082ee`, it still calls itself 0.9.0), Windows 11 (26300), 100% scale, one monitor. A test driver did the clicking, signed out, muted and with the PC locked:
+
+- Step 1 passes by the launcher, except for the warning after a download with a browser. Nothing was left behind after closing.
+- Step 2: Popular, Games and search load. A live stream plays with chat, rewinds and returns to live. A recording plays, and **Continue watching** in the history finds it. The language filter, **About**, clips, captions and **Even sound** were not tried.
+- Step 3: only the library was tried. Two live favorites fit side by side at 1560×960, and one at 1420×900.
+- Step 5: a recording with a 30 minute limit was stopped by hand after 44 seconds and plays. No recording ran until its limit, and waiting for an offline channel was not tried.
+- Step 9: a backup was saved and restored with the restart. The theme and the follows were as before, and the copy of the replaced data was there.
+- Step 15: closing to the clock, coming back by the icon and by a second start, and **Close ThystTV** pass. Starting with Windows was not tried.
+- Step 16: after ending the app during a recording, the recording was in the list at the next start and plays. Recording every stream was not tried.
+- The links to twitch.tv are in the player's menu, but were not opened. A full disk was not tried.
+- Steps 4, 6 to 8, 10 to 14, 17 and 18 were not done with this ZIP.
+- The full test suite passes, with the player.
+
 **28 December 2026, the ZIP of the 0.9.0 release** (SHA-256 `f3ea05565fcc519ceb5b38efcf1b95cf6fb43dd5fca89c4bb41d6e4c48bebc3f`), Windows 11 (26300):
 
 - `tools/verify-windows-zip.py` passes (62 JARs, 38 player DLLs with captions and **Even sound**, WebView2 helper, and bundled Java 21).
