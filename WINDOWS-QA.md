@@ -26,6 +26,15 @@ Use the exact ZIP that will be shared. Note its SHA-256, the Windows version, GP
 
 These name the steps by the numbers above.
 
+**2 January 2027, the ZIP of the 0.10.0 release** (SHA-256 `8170b37a7bfe5541cba413513314fb57099f835ffebee4d1122fac83e79953e3`), Windows 11 (26300). A test driver did the clicking, signed out:
+
+- `tools/verify-windows-zip.py` passes, and the checksum matches `SHA256SUMS.txt` and the one GitHub lists.
+- Step 1: two starts through `Start-ThystTV.cmd` (`Measure-ThystTV.ps1 -Runs 2`) reach the first visible paint in 6,861 ms and 2,927 ms. Nothing was left behind after closing.
+- Step 2: only **Popular** and a live stream with chat were tried.
+- Step 10 passes from the real 0.9.0, with the files of this release served on the same PC. The volume, a follow and a file of the user's own in the folder were kept, 0.10.0 started by itself, and the old version was removed after a minute.
+- The other steps were not repeated with this ZIP. The build before the version change had the checks below.
+- The full test suite passes in the release workflow, with the player.
+
 **2 January 2027, a ZIP built on this PC from the last commit before the 0.10.0 version change** (`cff14b9`, SHA-256 `9cc03de3bf5f574a6a4bad8434ab6306c605860adf4d362f588f0af3289082ee`, it still calls itself 0.9.0), Windows 11 (26300), 100% scale, one monitor. A test driver did the clicking, signed out, muted and with the PC locked:
 
 - Step 1 passes by the launcher, except for the warning after a download with a browser. Nothing was left behind after closing.
